@@ -1824,39 +1824,15 @@ Includes: `additionalProperties`
 }
 ```
 
-<a id="apiresponseseatviewpreviewdto"></a>
-## ApiResponseSeatViewPreviewDto
-Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/SeatViewPreviewDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+<a id="apiresponserolechangeresponsedto"></a>
+## ApiResponseRoleChangeResponseDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/RoleChangeResponseDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
-| `data` | no | [SeatViewPreviewDto](openapi-schemas.md#seatviewpreviewdto) | — | — |
-| `errors` | no | `composition` | — | — |
-| `message` | no | `string` | — | — |
-| `success` | no | `boolean` | — | — |
-
-#### Property composition: `errors`
-Includes: `additionalProperties`
-```json
-{
-  "additionalProperties" : {
-    "type" : "string"
-  },
-  "type" : "object"
-}
-```
-
-<a id="apiresponseseatviewsubmissiondto"></a>
-## ApiResponseSeatViewSubmissionDto
-Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/SeatViewSubmissionDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
-
-### Properties
-| Property | Required | Schema | Description | Constraints |
-| --- | --- | --- | --- | --- |
-| `code` | no | `string` | — | — |
-| `data` | no | [SeatViewSubmissionDto](openapi-schemas.md#seatviewsubmissiondto) | — | — |
+| `data` | no | [RoleChangeResponseDto](openapi-schemas.md#rolechangeresponsedto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
