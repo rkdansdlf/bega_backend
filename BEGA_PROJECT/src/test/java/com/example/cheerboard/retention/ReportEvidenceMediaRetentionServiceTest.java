@@ -633,8 +633,11 @@ class ReportEvidenceMediaRetentionServiceTest {
         assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.ACTIVE);
         verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
 
+        // Reopened case past the window: the row goes through one urgent review grace before deletion.
         service.expireDueRows(BASE.plusDays(31));
-        assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(1);
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.URGENT_REVIEW);
+        service.expireUrgentRows(BASE.plusDays(32));
+        assertThat(service.deleteDueObjects(BASE.plusDays(32))).isEqualTo(1);
         assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
     }
 
