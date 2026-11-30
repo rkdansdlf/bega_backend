@@ -2042,13 +2042,36 @@
         },
         "type" : "object"
       },
-      "ApiResponseRoleChangeResponseDto" : {
+      "ApiResponseSeatViewPreviewDto" : {
         "properties" : {
           "code" : {
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/RoleChangeResponseDto"
+            "$ref" : "#/components/schemas/SeatViewPreviewDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseSeatViewSubmissionDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SeatViewSubmissionDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -15145,6 +15168,7 @@
       "get" : {
         "operationId" : "getBootstrap",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15172,6 +15196,7 @@
       "get" : {
         "operationId" : "getNavigation",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15188,6 +15213,7 @@
             "type" : "string"
           }
         }, {
+          "description" : "1982년부터 2030년까지의 시즌 연도",
           "in" : "query",
           "name" : "seasonYear",
           "required" : false,
@@ -15215,6 +15241,7 @@
       "get" : {
         "operationId" : "getWidgets",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15223,6 +15250,7 @@
             "type" : "string"
           }
         }, {
+          "description" : "1982년부터 2030년까지의 시즌 연도",
           "in" : "query",
           "name" : "seasonYear",
           "required" : false,
