@@ -55,7 +55,7 @@ class PasswordResetServiceTest {
 
     @Test
     void requestPasswordReset_suppressesUnknownEmail() {
-        when(userRepository.findByEmail("missing@example.com")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailForWrite("missing@example.com")).thenReturn(Optional.empty());
 
         assertThatCode(() -> passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("missing@example.com", null)))
@@ -77,7 +77,7 @@ class PasswordResetServiceTest {
                 .handle("@social")
                 .password(null)
                 .build();
-        when(userRepository.findByEmail("social@example.com")).thenReturn(Optional.of(socialUser));
+        when(userRepository.findByEmailForWrite("social@example.com")).thenReturn(Optional.of(socialUser));
 
         assertThatCode(() -> passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("social@example.com", null)))
@@ -103,7 +103,7 @@ class PasswordResetServiceTest {
         ArgumentCaptor<String> rawTokenCaptor = ArgumentCaptor.forClass(String.class);
         LocalDateTime beforeRequest = LocalDateTime.now();
 
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.findByEmailForWrite("user@example.com")).thenReturn(Optional.of(user));
 
         passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("user@example.com", "/mypage?view=accountSettings"));

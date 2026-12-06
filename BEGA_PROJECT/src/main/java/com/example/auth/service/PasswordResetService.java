@@ -45,7 +45,7 @@ public class PasswordResetService {
     @Transactional
     public void requestPasswordReset(PasswordResetRequestDto request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
-        Optional<UserEntity> userOpt = userRepository.findByEmail(normalizedEmail);
+        Optional<UserEntity> userOpt = userRepository.findByEmailForWrite(normalizedEmail);
         if (userOpt.isEmpty()) {
             authSecurityMonitoringService.recordPasswordResetSuppressed();
             log.info("Password reset request suppressed for unknown email");
