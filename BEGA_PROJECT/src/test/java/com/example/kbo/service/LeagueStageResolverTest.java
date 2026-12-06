@@ -81,6 +81,54 @@ class LeagueStageResolverTest {
         verify(gameRepository, times(1)).findConfiguredStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2025);
     }
 
+    @Test
+    @DisplayName("빈 season_id 조회 결과는 짧은 TTL 후 만료되어 신규 kbo_seasons 보정을 반영한다")
+    void emptyRawLeagueTypeExpiresAfterShortTtl() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-10-10T03:00:00Z"), SEOUL);
+        LeagueStageResolver resolver = new LeagueStageResolver(gameRepository, clock);
+        when(gameRepository.findLeagueTypeCodeBySeasonId(9901)).thenReturn(Optional.empty());
+
+        assertThat(resolver.resolveRawLeagueTypeCode(9901)).isNull();
+
+        when(gameRepository.findLeagueTypeCodeBySeasonId(9901)).thenReturn(Optional.of(5));
+        clock.advance(Duration.ofSeconds(30));
+        assertThat(resolver.resolveRawLeagueTypeCode(9901)).isNull();
+
+        clock.advance(LeagueStageResolver.EMPTY_STAGE_START_DATE_TTL);
+        assertThat(resolver.resolveRawLeagueTypeCode(9901)).isEqualTo(5);
+        verify(gameRepository, times(2)).findLeagueTypeCodeBySeasonId(9901);
+    }
+
+    @Test
+    @DisplayName("clearCache 호출 시 확정된 포스트시즌 시작일과 season_id 매핑 캐시가 즉시 무효화된다")
+    void clearCacheEvictsConfirmedStageStartDatesAndRawLeagueTypes() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-10-20T03:00:00Z"), SEOUL);
+        LeagueStageResolver resolver = new LeagueStageResolver(gameRepository, clock);
+        LocalDate gameDate = LocalDate.of(2026, 10, 26);
+
+        when(gameRepository.findLeagueTypeCodeBySeasonId(2604)).thenReturn(Optional.of(4));
+        when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(anyInt(), eq(2026)))
+                .thenReturn(Optional.empty());
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(anyInt(), eq(2026)))
+                .thenReturn(Optional.empty());
+        when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026))
+                .thenReturn(Optional.of(LocalDate.of(2026, 10, 28)));
+
+        assertThat(resolver.resolveEffectiveLeagueTypeCode(null, gameDate, 2604, "20261026LGHH0"))
+                .isEqualTo(PLAYOFF);
+
+        // repair_season_classification updates kbo_seasons start_date to 10-26
+        when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026))
+                .thenReturn(Optional.of(LocalDate.of(2026, 10, 26)));
+
+        resolver.clearCache();
+
+        assertThat(resolver.resolveEffectiveLeagueTypeCode(null, gameDate, 2604, "20261026LGHH0"))
+                .isEqualTo(KOREAN_SERIES);
+        verify(gameRepository, times(2)).findLeagueTypeCodeBySeasonId(2604);
+        verify(gameRepository, times(2)).findConfiguredStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026);
+    }
+
     private Integer resolve(LeagueStageResolver resolver, LocalDate gameDate) {
         return resolver.resolveEffectiveLeagueTypeCode(PLAYOFF, gameDate, 20264, "20261027LGHH0");
     }
