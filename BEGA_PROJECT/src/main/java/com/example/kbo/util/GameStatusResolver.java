@@ -50,6 +50,9 @@ public final class GameStatusResolver {
         if ("POSTPONED".equals(normalizedStatus) || "CANCELLED".equals(normalizedStatus)) {
             return normalizedStatus;
         }
+        if ("UNRESOLVED_MISSING".equals(normalizedStatus)) {
+            return "UNRESOLVED_MISSING";
+        }
         if ("DRAW".equals(normalizedStatus)) {
             return "DRAW";
         }
