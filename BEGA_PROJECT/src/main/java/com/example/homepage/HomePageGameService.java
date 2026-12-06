@@ -360,6 +360,12 @@ public class HomePageGameService {
                 return "경기 연기";
             case "DRAW":
                 return "무승부";
+            case "UNRESOLVED_MISSING":
+                return "결과 확인 중";
+            case "DELAYED":
+                return "경기 지연";
+            case "SUSPENDED":
+                return "경기 중단";
             default:
                 return status;
         }

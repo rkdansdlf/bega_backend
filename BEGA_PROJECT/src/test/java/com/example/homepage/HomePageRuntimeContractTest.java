@@ -233,11 +233,26 @@ class HomePageRuntimeContractTest {
     Stream<DynamicTest> navigationPropagatesDatabaseErrorsThroughActualController() {
         return Stream.of("sql", "transient", "connection").map(error -> dynamicTest(error, () -> {
             try (Fixture fixture = new Fixture(false)) {
-                when(fixture.gameRepository.findScopedGameDateOnOrAfter(eq(SELECTED_DATE), eq(2026), anyList(), anyList()))
+                when(fixture.gameRepository.findCanonicalAdjacentGameDates(eq(SELECTED_DATE), anyList()))
                         .thenThrow(databaseFailure(error));
 
                 assertDatabaseError(fixture.mvc.perform(get("/api/home/navigation")
                         .param("date", SELECTED_DATE.toString()).param("seasonYear", "2026")), error);
+            }
+        }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> explicitScopeNavigationPropagatesDatabaseErrorsThroughActualController() {
+        return Stream.of("sql", "transient", "connection").map(error -> dynamicTest(error, () -> {
+            try (Fixture fixture = new Fixture(false)) {
+                when(fixture.gameRepository.findScopedGameDateOnOrAfter(eq(SELECTED_DATE), eq(2026), anyList(), anyList()))
+                        .thenThrow(databaseFailure(error));
+
+                assertDatabaseError(fixture.mvc.perform(get("/api/home/navigation")
+                        .param("date", SELECTED_DATE.toString())
+                        .param("scope", "regular")
+                        .param("seasonYear", "2026")), error);
             }
         }));
     }
@@ -340,7 +355,8 @@ class HomePageRuntimeContractTest {
             switch (section) {
                 case "leagueStartDates" -> when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(0, regularStart.getYear()))
                         .thenThrow(failure);
-                case "navigation" -> when(gameRepository.findPrevGameDate(SELECTED_DATE)).thenThrow(failure);
+                case "navigation" -> when(gameRepository.findCanonicalAdjacentGameDates(eq(SELECTED_DATE), anyList()))
+                        .thenThrow(failure);
                 case "games" -> when(gameRepository.findCanonicalRangeProjectionByGameDate(eq(SELECTED_DATE), anyList()))
                         .thenThrow(failure);
                 case "scheduledGamesWindow" -> when(gameRepository.findScheduledWindowProjectionByDateRange(

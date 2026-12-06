@@ -23,12 +23,12 @@ public class LeagueStageResolver {
     private final GameRepository gameRepository;
     private final Clock clock;
 
-    private final Map<Integer, Optional<Integer>> rawLeagueTypeCache = new ConcurrentHashMap<>();
+    private final Map<Integer, CachedRawLeagueType> rawLeagueTypeCache = new ConcurrentHashMap<>();
     /**
      * (시즌 연도, 단계) 별 시작일 캐시.
      * <ul>
-     *   <li>확인된 시작일: 영구 캐시</li>
-     *   <li>지난 시즌의 빈 결과: 더 이상 바뀌지 않으므로 영구 캐시</li>
+     *   <li>확인된 시작일: 명시적 무효화({@link #clearCache()} / {@link #evictSeason(int)}) 전까지 캐시</li>
+     *   <li>지난 시즌의 빈 결과: 더 이상 바뀌지 않으므로 명시적 무효화 전까지 캐시</li>
      *   <li>현재/미래 시즌의 빈 결과: 첫 경기가 진행되면 바로 반영되도록 짧은 TTL 동안만 캐시</li>
      * </ul>
      */
@@ -93,9 +93,10 @@ public class LeagueStageResolver {
         if (seasonId == null) {
             return null;
         }
-        Optional<Integer> cached = rawLeagueTypeCache.get(seasonId);
-        if (cached != null) {
-            return cached.orElse(null);
+        Instant now = clock.instant();
+        CachedRawLeagueType cached = rawLeagueTypeCache.get(seasonId);
+        if (cached != null && cached.isValidAt(now)) {
+            return cached.leagueTypeCode().orElse(null);
         }
 
         Optional<Integer> fetched = Optional.empty();
@@ -103,8 +104,30 @@ public class LeagueStageResolver {
         if (repositoryValue != null) {
             fetched = repositoryValue;
         }
-        rawLeagueTypeCache.put(seasonId, fetched);
+        Instant expiresAt = fetched.isPresent() ? null : now.plus(EMPTY_STAGE_START_DATE_TTL);
+        rawLeagueTypeCache.put(seasonId, new CachedRawLeagueType(fetched, expiresAt));
         return fetched.orElse(null);
+    }
+
+    /**
+     * repair_season_classification 등 외부 시즌 보정 작업 후 캐시된 시즌/단계 매핑을 즉시 비운다.
+     */
+    public void clearCache() {
+        int rawEntries = rawLeagueTypeCache.size();
+        int stageEntries = postseasonStartDateCache.size();
+        rawLeagueTypeCache.clear();
+        postseasonStartDateCache.clear();
+        log.info(
+                "[LeagueStageResolver] Cleared stage caches rawLeagueTypeEntries={} postseasonStartDateEntries={}",
+                rawEntries,
+                stageEntries);
+    }
+
+    public void evictSeason(int seasonYear) {
+        for (int code = 2; code <= 5; code++) {
+            postseasonStartDateCache.remove(seasonYear * 10L + code);
+        }
+        rawLeagueTypeCache.clear();
     }
 
     private Integer inferRegularSeasonLeagueTypeCode(LocalDate gameDate, Integer seasonId) {
@@ -147,7 +170,14 @@ public class LeagueStageResolver {
         return fetched;
     }
 
-    /** expiresAt이 null이면 만료되지 않는다. */
+    /** expiresAt이 null이면 명시적 무효화 전까지 만료되지 않는다. */
+    private record CachedRawLeagueType(Optional<Integer> leagueTypeCode, Instant expiresAt) {
+        private boolean isValidAt(Instant now) {
+            return expiresAt == null || now.isBefore(expiresAt);
+        }
+    }
+
+    /** expiresAt이 null이면 명시적 무효화 전까지 만료되지 않는다. */
     private record CachedStageStartDate(LocalDate startDate, Instant expiresAt) {
         private boolean isValidAt(Instant now) {
             return expiresAt == null || now.isBefore(expiresAt);

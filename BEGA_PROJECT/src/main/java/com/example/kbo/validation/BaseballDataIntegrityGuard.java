@@ -384,6 +384,8 @@ public class BaseballDataIntegrityGuard {
         };
         boolean unresolvedPastStatus = isPastDate && switch (normalizedStatus) {
             case "", "UNKNOWN", "SCHEDULED", "LIVE", "IN_PROGRESS", "INPROGRESS", "DELAYED", "SUSPENDED" -> true;
+            // KBO_playwright가 원천 부재로 확정한 결과 미확정 경기는 정상 API 반환 대상이므로 차단하지 않는다.
+            case "UNRESOLVED_MISSING" -> false;
             default -> false;
         };
 
@@ -412,7 +414,7 @@ public class BaseballDataIntegrityGuard {
             Integer awayScore) {
         String normalizedStatus = normalizeStatus(rawGameStatus);
         boolean noSummaryExpectedStatus = switch (normalizedStatus) {
-            case "CANCELLED", "POSTPONED", "SUSPENDED", "DELAYED" -> true;
+            case "CANCELLED", "POSTPONED", "SUSPENDED", "DELAYED", "UNRESOLVED_MISSING" -> true;
             default -> false;
         };
         if (noSummaryExpectedStatus) {
