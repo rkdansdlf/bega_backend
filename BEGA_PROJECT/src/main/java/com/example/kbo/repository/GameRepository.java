@@ -224,6 +224,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
         AND g.game_id NOT LIKE 'MOCK%'
         AND g.home_team IN :canonicalTeams
         AND g.away_team IN :canonicalTeams
+        AND (
+            UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+            )
+            OR (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                AND g.game_date < CURRENT_DATE
+            )
+        )
       """, nativeQuery = true)
   List<PredictionStatsGameProjection> findPredictionStatsGameSummaries(
       @Param("gameIds") Collection<String> gameIds,
@@ -479,6 +488,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
           UNION ALL
           SELECT
               UPPER(TRIM(g.home_team)) AS home_team_id,
@@ -493,6 +511,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
       ),
       team_games AS (
           SELECT
@@ -594,6 +621,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
           UNION ALL
           SELECT
               UPPER(TRIM(g.home_team)) AS home_team_id,
@@ -610,6 +646,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
       ),
       team_games AS (
           SELECT
@@ -679,6 +724,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
       ),
       team_games AS (
           SELECT
@@ -770,6 +824,15 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
+            AND (
+                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
+                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
+                )
+                OR (
+                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
+                    AND g.game_date < CURRENT_DATE
+                )
+            )
       ),
       team_games AS (
           SELECT

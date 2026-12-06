@@ -210,6 +210,71 @@ class BaseballDataIntegrityGuardTest {
                 });
     }
 
+    @Test
+    @DisplayName("과거 UNRESOLVED_MISSING 경기는 정상 API 반환을 위해 수동 데이터 예외로 차단하지 않는다")
+    void ensurePredictionDateMatchesAllowsPastUnresolvedMissingWithoutScores() {
+        LocalDate gameDate = LocalDate.now().minusDays(1);
+        MatchRangeProjection unresolvedMatch = mock(MatchRangeProjection.class);
+        when(unresolvedMatch.getGameId()).thenReturn("20260426LGKT0");
+        when(unresolvedMatch.getGameDate()).thenReturn(gameDate);
+        when(unresolvedMatch.getHomeTeam()).thenReturn("LG");
+        when(unresolvedMatch.getAwayTeam()).thenReturn("KT");
+        when(unresolvedMatch.getSeasonId()).thenReturn(gameDate.getYear());
+        when(unresolvedMatch.getRawLeagueTypeCode()).thenReturn(0);
+        when(unresolvedMatch.getGameStatus()).thenReturn("UNRESOLVED_MISSING");
+        when(unresolvedMatch.getHomeScore()).thenReturn(null);
+        when(unresolvedMatch.getAwayScore()).thenReturn(null);
+        SeasonInfoProjection seasonInfo = seasonInfo(gameDate.getYear());
+        when(gameRepository.findSeasonInfoBySeasonId(gameDate.getYear()))
+                .thenReturn(Optional.of(seasonInfo));
+
+        assertThatCode(() -> baseballDataIntegrityGuard.ensurePredictionDateMatches(
+                "home.schedule",
+                gameDate,
+                List.of(unresolvedMatch)))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("UNRESOLVED_MISSING 경기는 점수가 우연히 존재하더라도 경기 주요 기록을 요구하지 않는다")
+    void ensurePredictionGameSummaryRecordsAllowsUnresolvedMissingEvenWithScores() {
+        LocalDate gameDate = LocalDate.now().minusDays(1);
+
+        assertThatCode(() -> baseballDataIntegrityGuard.ensurePredictionGameSummaryRecords(
+                "prediction.game_detail.summary",
+                "20260426LGKT0",
+                gameDate,
+                "UNRESOLVED_MISSING",
+                0,
+                0,
+                List.of()))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 경기와 UNRESOLVED_MISSING 경기를 구분한다")
+    void requireValidGameDistinguishesMissingGameFromUnresolvedMissing() {
+        LocalDate gameDate = LocalDate.now().minusDays(1);
+        GameEntity unresolved = GameEntity.builder()
+                .gameId("20260426LGKT0")
+                .gameDate(gameDate)
+                .homeTeam("LG")
+                .awayTeam("KT")
+                .seasonId(gameDate.getYear())
+                .gameStatus("UNRESOLVED_MISSING")
+                .build();
+        SeasonInfoProjection seasonInfo = seasonInfo(gameDate.getYear());
+
+        when(gameRepository.findByGameId("20260426NONE0")).thenReturn(Optional.empty());
+        when(gameRepository.findByGameId("20260426LGKT0")).thenReturn(Optional.of(unresolved));
+        when(gameRepository.findSeasonInfoBySeasonId(gameDate.getYear())).thenReturn(Optional.of(seasonInfo));
+
+        assertThatThrownBy(() -> baseballDataIntegrityGuard.requireValidGame("prediction.game_detail", "20260426NONE0"))
+                .isInstanceOf(ManualBaseballDataRequiredException.class);
+        assertThat(baseballDataIntegrityGuard.requireValidGame("prediction.game_detail", "20260426LGKT0"))
+                .isSameAs(unresolved);
+    }
+
     private GameEntity validGame(String gameId, LocalDate gameDate) {
         return GameEntity.builder()
                 .gameId(gameId)

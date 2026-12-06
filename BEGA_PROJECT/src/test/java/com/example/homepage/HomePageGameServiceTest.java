@@ -448,6 +448,36 @@ class HomePageGameServiceTest {
     }
 
     @Test
+    @DisplayName("UNRESOLVED_MISSING 경기는 정상 반환되며 한국어 상태 라벨 '결과 확인 중'을 제공한다")
+    void getGamesByDate_mapsUnresolvedMissingToResultCheckingLabel() {
+        LocalDate date = LocalDate.now().minusDays(2);
+        MatchRangeProjection game = projection(
+                "20260403LGKT0",
+                date,
+                "잠실",
+                "LG",
+                "KT",
+                null,
+                null,
+                date.getYear(),
+                0,
+                "UNRESOLVED_MISSING",
+                LocalTime.of(18, 30));
+
+        when(homePageTeamRepository.findAll()).thenReturn(List.of());
+        when(gameRepository.findCanonicalRangeProjectionByGameDate(eq(date), anyList()))
+                .thenReturn(List.of(game));
+
+        List<HomePageGameDto> games = homePageGameService.getGamesByDate(date);
+
+        assertThat(games).hasSize(1);
+        assertThat(games.get(0).getGameStatus()).isEqualTo("UNRESOLVED_MISSING");
+        assertThat(games.get(0).getGameStatusKr()).isEqualTo("결과 확인 중");
+        assertThat(games.get(0).getHomeScore()).isNull();
+        assertThat(games.get(0).getAwayScore()).isNull();
+    }
+
+    @Test
     @DisplayName("bootstrap partial 조회는 수동 데이터가 필요한 경기만 제외하고 유효한 완료 경기를 반환한다")
     void getGamesByDateAllowingPartialManualDataKeepsValidCompletedGames() {
         LocalDate date = LocalDate.of(2026, 6, 26);
