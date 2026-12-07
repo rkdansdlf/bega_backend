@@ -407,11 +407,14 @@ class AccountDeletionServiceTest {
     }
 
     @Test
-    void recoveryInfoReturnsNullForPendingAccountWithoutSchedule() {
+    void recoveryInfoReturnsNullForPendingAccountWithoutSchedule() throws Exception {
         String raw = "123e4567-e89b-12d3-a456-426614174000";
+        String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         UserEntity user = UserEntity.builder().id(55L).pendingDeletion(true).build();
         AccountDeletionToken token = AccountDeletionToken.builder().token(raw).user(user)
                 .expiryDate(java.time.LocalDateTime.now().plusDays(1)).build();
+        when(accountDeletionTokenRepository.findByToken(digest)).thenReturn(Optional.empty());
         when(accountDeletionTokenRepository.findByToken(raw)).thenReturn(Optional.of(token));
 
         assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNull();
