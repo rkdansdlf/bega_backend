@@ -366,7 +366,8 @@ class HomePageRuntimeContractTest {
         }
 
         private void failRankings(RuntimeException failure) {
-            when(gameRepository.findTeamRankingsBySeasonFast(eq(2026), any(LocalDate.class), any(LocalDate.class)))
+            when(gameRepository.findTeamRankingsBySeasonFast(
+                    eq(2026), any(LocalDate.class), any(LocalDate.class), any(LocalDate.class)))
                     .thenThrow(failure);
         }
 

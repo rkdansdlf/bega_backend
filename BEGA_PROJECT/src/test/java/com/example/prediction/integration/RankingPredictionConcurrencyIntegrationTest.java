@@ -1,6 +1,7 @@
 package com.example.prediction.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
@@ -17,6 +18,7 @@ import com.example.prediction.RankingPredictionResponseDto;
 import com.example.prediction.RankingPredictionService;
 import com.example.prediction.SeasonUtils;
 import jakarta.persistence.EntityManagerFactory;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
@@ -102,7 +104,7 @@ class RankingPredictionConcurrencyIntegrationTest {
         rankingPredictionRepository.deleteAll();
         ensureUniqueConstraint();
 
-        when(gameRepository.findTeamRankingsBySeason(anyInt())).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(anyInt(), any(LocalDate.class))).thenReturn(List.of());
         when(homePageTeamRepository.findAll()).thenReturn(List.of());
         when(userRepository.findById(anyLong())).thenReturn(Optional.empty());
     }

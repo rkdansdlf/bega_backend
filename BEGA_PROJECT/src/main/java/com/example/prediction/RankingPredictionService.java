@@ -6,6 +6,8 @@ import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -25,9 +27,12 @@ import com.example.common.exception.ConflictBusinessException;
 import com.example.common.exception.NotFoundBusinessException;
 import com.example.kbo.repository.GameRepository;
 import com.example.kbo.util.KboTeamCodePolicy;
+import com.example.kbo.util.KstDates;
 
+import lombok.AccessLevel;
 import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 
 @Service
 @RequiredArgsConstructor
@@ -49,6 +54,12 @@ public class RankingPredictionService {
 	private final UserRepository userRepository;
 	private final CacheManager cacheManager;
 	private final com.example.notification.service.NotificationService notificationService;
+	/**
+	 * KST 기준 "오늘"을 쿼리 파라미터로 바인딩할 때 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock.
+	 * Lombok 생성자 주입 대상이 아니므로 non-final 필드로 두고 테스트에서만 교체한다.
+	 */
+	@Setter(AccessLevel.PACKAGE)
+	private Clock clock = Clock.systemUTC();
 
 	// 순위 예측을 저장 (수정 불가, 1회만 가능)
 	@Transactional(transactionManager = "transactionManager")
@@ -153,8 +164,9 @@ public class RankingPredictionService {
 			return cachedSnapshot;
 		}
 
-		Map<String, Integer> currentRankMap = extractRankMap(gameRepository.findTeamRankingsBySeason(seasonYear));
-		Map<String, Integer> lastRankMap = extractRankMap(gameRepository.findTeamRankingsBySeason(seasonYear - 1));
+		LocalDate todayKst = KstDates.today(clock);
+		Map<String, Integer> currentRankMap = extractRankMap(gameRepository.findTeamRankingsBySeason(seasonYear, todayKst));
+		Map<String, Integer> lastRankMap = extractRankMap(gameRepository.findTeamRankingsBySeason(seasonYear - 1, todayKst));
 		// findAll() 대신 CANONICAL_TEAM_CODES에 해당하는 10개 팀만 조회 (불필요한 행 로드 방지)
 		Map<String, String> teamNameMap = new HashMap<>();
 		homePageTeamRepository.findAllById(CANONICAL_TEAM_CODES).forEach(t -> teamNameMap.put(t.getTeamId(), t.getTeamName()));
@@ -202,7 +214,8 @@ public class RankingPredictionService {
 			return 0;
 		}
 
-		Map<String, Integer> finalRankMap = extractRankMap(gameRepository.findTeamRankingsBySeason(seasonYear));
+		Map<String, Integer> finalRankMap = extractRankMap(
+				gameRepository.findTeamRankingsBySeason(seasonYear, KstDates.today(clock)));
 		if (finalRankMap.size() < RANKING_TEAM_COUNT) {
 			log.warn("MANUAL_BASEBALL_DATA_REQUIRED: {} 시즌 최종 순위 데이터가 불완전하여 정산을 건너뜁니다 (확보된 팀 수={})",
 					seasonYear, finalRankMap.size());
