@@ -45,7 +45,7 @@ public class PasswordResetService {
     @Transactional
     public void requestPasswordReset(PasswordResetRequestDto request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
-        Optional<UserEntity> userOpt = userRepository.findByEmail(normalizedEmail);
+        Optional<UserEntity> userOpt = userRepository.findByEmailForWrite(normalizedEmail);
         if (userOpt.isEmpty()) {
             authSecurityMonitoringService.recordPasswordResetSuppressed();
             log.info("Password reset request suppressed for unknown email");
@@ -101,10 +101,11 @@ public class PasswordResetService {
 
         // 토큰 조회
         String tokenHash = hashToken(request.getToken());
+        UserEntity user = tokenRepository.findUserIdByToken(tokenHash)
+                .flatMap(userRepository::findByIdForWrite)
+                .orElseThrow(() -> new IllegalArgumentException("유효하지 않은 토큰입니다."));
         PasswordResetToken resetToken = tokenRepository.findByTokenForUpdate(tokenHash)
-                .orElseThrow(() -> {
-                    return new IllegalArgumentException("유효하지 않은 토큰입니다.");
-                });
+                .orElseThrow(() -> new IllegalArgumentException("유효하지 않은 토큰입니다."));
 
         // 토큰 유효성 검증
         if (resetToken.isUsed()) {
@@ -116,7 +117,6 @@ public class PasswordResetService {
         }
 
         // 비밀번호 변경
-        UserEntity user = resetToken.getUser();
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setTokenVersion(Optional.ofNullable(user.getTokenVersion()).orElse(0) + 1);
         userRepository.save(Objects.requireNonNull(user));

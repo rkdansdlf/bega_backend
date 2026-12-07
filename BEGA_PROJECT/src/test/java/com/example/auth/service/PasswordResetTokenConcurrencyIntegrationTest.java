@@ -2,8 +2,7 @@ package com.example.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,9 +27,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.persistence.LockModeType;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
@@ -67,7 +68,7 @@ class PasswordResetTokenConcurrencyIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @MockitoSpyBean
-    private PasswordResetTokenRepository tokenRepositorySpy;
+    private UserRepository userRepositorySpy;
 
     @MockitoBean
     private PasswordEncoder passwordEncoder;
@@ -159,7 +160,39 @@ class PasswordResetTokenConcurrencyIntegrationTest {
     }
 
     @Test
-    void concurrentRequestsWithNoExistingTokenCanPersistMultipleResetTokens() throws Exception {
+    void expiredResetTokenCannotBeConsumed() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        UserEntity user = userRepository.saveAndFlush(UserEntity.builder()
+                .uniqueId(UUID.randomUUID())
+                .handle("pwre" + suffix)
+                .name("Password Reset Expiry Test")
+                .email("password-reset-expiry-" + suffix + "@example.test")
+                .password("old-encoded-password")
+                .role("ROLE_USER")
+                .enabled(true)
+                .locked(false)
+                .tokenVersion(0)
+                .build());
+        String rawToken = "synthetic-expired-reset-" + UUID.randomUUID();
+        PasswordResetToken token = tokenRepository.saveAndFlush(PasswordResetToken.builder()
+                .token(sha256Hex(rawToken))
+                .user(user)
+                .expiryDate(LocalDateTime.now().minusMinutes(1))
+                .used(false)
+                .build());
+
+        ResetAttempt result = attemptReset(rawToken, "NewPassword1!");
+
+        assertThat(result.succeeded()).isFalse();
+        assertThat(userRepository.findById(user.getId()).orElseThrow().getPassword())
+                .isEqualTo("old-encoded-password");
+        assertThat(tokenRepository.findById(token.getId()).orElseThrow().isUsed()).isFalse();
+        verify(passwordEncoder, never()).encode(anyString());
+        verify(refreshRepository, never()).deleteByEmail(anyString());
+    }
+
+    @Test
+    void concurrentRequestsWithNoExistingTokenKeepOnlyTheLatestToken() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         UserEntity user = userRepository.saveAndFlush(UserEntity.builder()
                 .uniqueId(UUID.randomUUID())
@@ -173,35 +206,41 @@ class PasswordResetTokenConcurrencyIntegrationTest {
                 .tokenVersion(0)
                 .build());
 
-        CountDownLatch bothDeleteChecksFinished = new CountDownLatch(2);
-        CountDownLatch releaseTokenInsertion = new CountDownLatch(1);
-        doAnswer(invocation -> {
-            bothDeleteChecksFinished.countDown();
-            if (!releaseTokenInsertion.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Timed out waiting for concurrent token issuance checks");
-            }
-            return null;
-        }).when(tokenRepositorySpy).deleteByUserId(anyLong());
-
+        CountDownLatch bothWorkersReady = new CountDownLatch(2);
+        CountDownLatch startRequests = new CountDownLatch(1);
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
-            Future<?> first = workers.submit(() -> passwordResetService.requestPasswordReset(
-                    new com.example.auth.dto.PasswordResetRequestDto(user.getEmail(), null)));
-            Future<?> second = workers.submit(() -> passwordResetService.requestPasswordReset(
-                    new com.example.auth.dto.PasswordResetRequestDto(user.getEmail(), null)));
+            Runnable requestReset = () -> {
+                bothWorkersReady.countDown();
+                try {
+                    if (!startRequests.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to start concurrent reset requests");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted while starting concurrent reset requests", exception);
+                }
+                passwordResetService.requestPasswordReset(
+                        new com.example.auth.dto.PasswordResetRequestDto(user.getEmail(), null));
+            };
+            Future<?> first = workers.submit(requestReset);
+            Future<?> second = workers.submit(requestReset);
 
-            assertThat(bothDeleteChecksFinished.await(5, TimeUnit.SECONDS)).isTrue();
-            releaseTokenInsertion.countDown();
+            assertThat(bothWorkersReady.await(5, TimeUnit.SECONDS)).isTrue();
+            startRequests.countDown();
             first.get(10, TimeUnit.SECONDS);
             second.get(10, TimeUnit.SECONDS);
 
             Integer tokenCount = jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM password_reset_tokens WHERE user_id = ?", Integer.class, user.getId());
-            assertThat(tokenCount).isEqualTo(2);
+            assertThat(tokenCount).isEqualTo(1);
+            verify(userRepositorySpy, org.mockito.Mockito.times(2)).findByEmailForWrite(user.getEmail());
+            assertThat(UserRepository.class.getMethod("findByEmailForWrite", String.class)
+                    .getAnnotation(Lock.class).value()).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
             verify(emailService, org.mockito.Mockito.times(2))
                     .sendPasswordResetEmail(anyString(), anyString(), org.mockito.ArgumentMatchers.isNull());
         } finally {
-            releaseTokenInsertion.countDown();
+            startRequests.countDown();
             workers.shutdownNow();
         }
     }

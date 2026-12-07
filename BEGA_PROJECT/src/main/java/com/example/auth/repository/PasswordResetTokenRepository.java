@@ -11,6 +11,9 @@ import java.util.Optional;
 public interface PasswordResetTokenRepository extends JpaRepository<PasswordResetToken, Long> {
     Optional<PasswordResetToken> findByToken(String token);
 
+    @Query("select resetToken.user.id from PasswordResetToken resetToken where resetToken.token = :token")
+    Optional<Long> findUserIdByToken(@Param("token") String token);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select resetToken from PasswordResetToken resetToken where resetToken.token = :token")
     Optional<PasswordResetToken> findByTokenForUpdate(@Param("token") String token);

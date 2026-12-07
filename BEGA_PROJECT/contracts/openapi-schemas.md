@@ -9,12 +9,13 @@ Schemas: **329**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
-Schema: `{<br>  "properties" : {<br>    "scheduledFor" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "scheduledFor" : {<br>      "description" : "Scheduled deletion time in Asia/Seoul, or null when no time is recorded.",<br>      "format" : "date-time",<br>      "type" : [ "string", "null" ]<br>    }<br>  },<br>  "required" : [ "scheduledFor" ],<br>  "type" : "object"<br>}`
+Required properties: `scheduledFor`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
-| `scheduledFor` | no | `string` | — | — |
+| `scheduledFor` | yes | `{<br>  "description" : "Scheduled deletion time in Asia/Seoul, or null when no time is recorded.",<br>  "format" : "date-time",<br>  "type" : [ "string", "null" ]<br>}` | Scheduled deletion time in Asia/Seoul, or null when no time is recorded. | — |
 
 <a id="accountdeletionrecoveryrequestdto"></a>
 ## AccountDeletionRecoveryRequestDto

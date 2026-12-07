@@ -401,9 +401,20 @@ class AccountDeletionServiceTest {
                 .thenReturn(Optional.of(hashed), Optional.of(hashed), Optional.empty());
         when(accountDeletionTokenRepository.findByToken(raw)).thenReturn(Optional.of(legacy));
         ReflectionTestUtils.setField(accountDeletionService, "hashNewTokens", false);
-        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNotNull();
+        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).endsWith("+09:00");
         ReflectionTestUtils.setField(accountDeletionService, "hashNewTokens", true);
-        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNotNull();
+        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).endsWith("+09:00");
+    }
+
+    @Test
+    void recoveryInfoReturnsNullForPendingAccountWithoutSchedule() {
+        String raw = "123e4567-e89b-12d3-a456-426614174000";
+        UserEntity user = UserEntity.builder().id(55L).pendingDeletion(true).build();
+        AccountDeletionToken token = AccountDeletionToken.builder().token(raw).user(user)
+                .expiryDate(java.time.LocalDateTime.now().plusDays(1)).build();
+        when(accountDeletionTokenRepository.findByToken(raw)).thenReturn(Optional.of(token));
+
+        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNull();
     }
 
     @Test
@@ -418,7 +429,7 @@ class AccountDeletionServiceTest {
         when(accountDeletionTokenRepository.findByToken(digest)).thenReturn(Optional.empty(), Optional.of(hashed));
         when(accountDeletionTokenRepository.findByToken(raw)).thenReturn(Optional.empty());
 
-        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNotNull();
+        assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).endsWith("+09:00");
     }
 
     @ParameterizedTest

@@ -47,14 +47,27 @@ class AccountDeletionRecoveryInfoHttpTest {
     @Test
     void readsRecoveryInfoFromJsonBody() throws Exception {
         when(deletionService.getRecoveryInfo("synthetic-token"))
-                .thenReturn(new AccountDeletionRecoveryInfoDto("2099-12-31T09:00:00"));
+                .thenReturn(new AccountDeletionRecoveryInfoDto("2099-12-31T09:00:00+09:00"));
 
         mockMvc.perform(post("/api/auth/account/deletion/recovery/info")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"token\":\"synthetic-token\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.scheduledFor").value("2099-12-31T09:00:00"));
+                .andExpect(jsonPath("$.data.scheduledFor").value("2099-12-31T09:00:00+09:00"));
         verify(deletionService).getRecoveryInfo("synthetic-token");
+    }
+
+    @Test
+    void writesExplicitNullWhenNoScheduleExists() throws Exception {
+        when(deletionService.getRecoveryInfo("synthetic-token"))
+                .thenReturn(new AccountDeletionRecoveryInfoDto(null));
+
+        mockMvc.perform(post("/api/auth/account/deletion/recovery/info")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"synthetic-token\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.scheduledFor").hasJsonPath())
+                .andExpect(jsonPath("$.data.scheduledFor").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test

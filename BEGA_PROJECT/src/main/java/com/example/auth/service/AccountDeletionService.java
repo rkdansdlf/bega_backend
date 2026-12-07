@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
@@ -131,7 +133,8 @@ public class AccountDeletionService {
         AccountDeletionToken deletionToken = validateRecoveryToken(token);
         LocalDateTime scheduledFor = deletionToken.getUser().getDeletionScheduledFor();
         return AccountDeletionRecoveryInfoDto.builder()
-                .scheduledFor(scheduledFor == null ? null : scheduledFor.toString())
+                .scheduledFor(scheduledFor == null ? null : DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                        .format(scheduledFor.atZone(ZoneId.of("Asia/Seoul"))))
                 .build();
     }
 
@@ -149,7 +152,12 @@ public class AccountDeletionService {
                 .or(() -> legacyFallback(storedToken, token)
                         .flatMap(digest -> accountDeletionTokenRepository.findByTokenAndUser_Id(digest, userId)))
                 .orElseThrow(() -> new BadRequestBusinessException("INVALID_RECOVERY_LINK", "유효하지 않은 복구 링크입니다."));
-        validateRecoverableDeletion(deletionToken, user, LocalDateTime.now());
+        validateRecoveryState(deletionToken, user, LocalDateTime.now());
+        if (user.getDeletionScheduledFor() == null) {
+            throw new BadRequestBusinessException(
+                    "RECOVERABLE_DELETION_NOT_FOUND",
+                    "복구 가능한 계정 삭제 예약을 찾을 수 없습니다.");
+        }
         // A locked account must not be reactivated from an emailed link: the lock is what stops the account.
         if (!AccountStatusUtil.isAccountUsable(user)) {
             if (user.getLockExpiresAt() != null) {
@@ -190,7 +198,7 @@ public class AccountDeletionService {
                 .or(() -> legacyFallback(storedToken, token)
                         .flatMap(accountDeletionTokenRepository::findByToken))
                 .orElseThrow(() -> new BadRequestBusinessException("INVALID_RECOVERY_LINK", "유효하지 않은 복구 링크입니다."));
-        validateRecoverableDeletion(deletionToken, deletionToken.getUser(), LocalDateTime.now());
+        validateRecoveryState(deletionToken, deletionToken.getUser(), LocalDateTime.now());
         return deletionToken;
     }
 
@@ -217,7 +225,7 @@ public class AccountDeletionService {
         return storedToken.equals(rawToken) ? Optional.of(hashRecoveryToken(rawToken)) : Optional.empty();
     }
 
-    private void validateRecoverableDeletion(
+    private void validateRecoveryState(
             AccountDeletionToken deletionToken,
             UserEntity user,
             LocalDateTime now) {
@@ -228,7 +236,7 @@ public class AccountDeletionService {
             throw new BadRequestBusinessException("RECOVERY_LINK_EXPIRED", "복구 링크가 만료되었습니다.");
         }
         if (user == null || user.getId() == null || !user.isPendingDeletion()
-                || user.getDeletionScheduledFor() == null || !user.getDeletionScheduledFor().isAfter(now)) {
+                || (user.getDeletionScheduledFor() != null && !user.getDeletionScheduledFor().isAfter(now))) {
             throw new BadRequestBusinessException(
                     "RECOVERABLE_DELETION_NOT_FOUND",
                     "복구 가능한 계정 삭제 예약을 찾을 수 없습니다.");
