@@ -199,7 +199,9 @@ class EmailServiceTest {
 
         verify(mailSender).send(messageCaptor.capture());
         assertThat(messageCaptor.getValue().getText())
-                .contains("https://frontend.test/password/reset/confirm?token=token&redirect=/mypage?view%3DaccountSettings");
+                .contains("https://frontend.test/password/reset/confirm?redirect=/mypage?view%3DaccountSettings#token=token")
+                .contains("15분 동안 유효합니다")
+                .doesNotContain("30분 동안 유효합니다");
     }
 
     @Test
@@ -242,8 +244,21 @@ class EmailServiceTest {
 
         verify(mailSender).send(messageCaptor.capture());
         assertThat(messageCaptor.getValue().getText())
-                .contains("https://frontend.test/password/reset/confirm?token=token")
+                .contains("https://frontend.test/password/reset/confirm#token=token")
                 .doesNotContain("redirect=");
+    }
+
+    @Test
+    void passwordResetEmailEncodesFragmentToken() {
+        EmailService emailService = createEnabledEmailService(objectProvider(null));
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+
+        emailService.sendPasswordResetEmailJob("user@example.com", "token+with&reserved=chars", null);
+
+        verify(mailSender).send(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getText())
+                .contains("/password/reset/confirm#token=token%2Bwith%26reserved%3Dchars")
+                .doesNotContain("?token=");
     }
 
     private EmailService createEnabledEmailService(ObjectProvider<JobScheduler> provider) {

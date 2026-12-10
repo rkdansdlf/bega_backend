@@ -13,6 +13,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -45,7 +47,7 @@ public class PasswordResetService {
     @Transactional
     public void requestPasswordReset(PasswordResetRequestDto request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
-        Optional<UserEntity> userOpt = userRepository.findByEmail(normalizedEmail);
+        Optional<UserEntity> userOpt = userRepository.findByEmailForWrite(normalizedEmail);
         if (userOpt.isEmpty()) {
             authSecurityMonitoringService.recordPasswordResetSuppressed();
             log.info("Password reset request suppressed for unknown email");
@@ -76,12 +78,51 @@ public class PasswordResetService {
 
             tokenRepository.save(Objects.requireNonNull(resetToken));
 
-            // 이메일 발송
-            emailService.sendPasswordResetEmail(Objects.requireNonNull(user.getEmail()), token, request.getRedirect());
+            // 이메일 발송은 커밋 이후로 미룬다 (콜백에서 쓸 값은 effectively-final 로컬로 캡처).
+            // Defer the mail send until after commit: EmailService may fall back to a synchronous SMTP
+            // send, which must not run while the PESSIMISTIC_WRITE row lock is held, and nothing must
+            // be sent if the transaction rolls back.
+            final Long userId = user.getId();
+            final String recipient = Objects.requireNonNull(user.getEmail());
+            final String rawToken = token;
+            final String redirect = request.getRedirect();
+            sendPasswordResetEmailAfterCommit(userId, recipient, rawToken, redirect);
         } catch (RuntimeException e) {
             authSecurityMonitoringService.recordPasswordResetSuppressed();
-            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            // 트랜잭션이 없으면 currentTransactionStatus() 가 NoTransactionException 을 던지므로 가드한다.
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            }
             log.warn("Password reset request suppressed after internal failure: userId={}", user.getId(), e);
+        }
+    }
+
+    /**
+     * 트랜잭션 동기화가 활성화되어 있으면 afterCommit 에서, 아니면 즉시 메일을 발송한다.
+     * afterCommit 시점에는 롤백이 의미 없으므로 setRollbackOnly 는 호출하지 않고, 실패는 요청에 전파하지 않는다.
+     * Sends after commit when a transaction synchronization is active, otherwise immediately.
+     * Mail failures never propagate to the caller (and rollback-only is meaningless in afterCommit).
+     */
+    private void sendPasswordResetEmailAfterCommit(Long userId, String recipient, String rawToken, String redirect) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sendPasswordResetEmailSafely(userId, recipient, rawToken, redirect);
+                }
+            });
+        } else {
+            sendPasswordResetEmailSafely(userId, recipient, rawToken, redirect);
+        }
+    }
+
+    private void sendPasswordResetEmailSafely(Long userId, String recipient, String rawToken, String redirect) {
+        try {
+            emailService.sendPasswordResetEmail(recipient, rawToken, redirect);
+        } catch (RuntimeException e) {
+            authSecurityMonitoringService.recordPasswordResetSuppressed();
+            // raw token / email 은 로그에 남기지 않는다.
+            log.warn("Password reset email send failed after commit: userId={}", userId, e);
         }
     }
 

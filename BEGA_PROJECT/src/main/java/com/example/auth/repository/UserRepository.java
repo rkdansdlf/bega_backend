@@ -34,6 +34,10 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
   Optional<UserEntity> findByEmail(String email);
 
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT u FROM UserEntity u WHERE u.email = :email")
+  Optional<UserEntity> findByEmailForWrite(@Param("email") String email);
+
   default boolean existsFinalizedTombstoneById(Long userId) {
     if (userId == null) {
       return false;

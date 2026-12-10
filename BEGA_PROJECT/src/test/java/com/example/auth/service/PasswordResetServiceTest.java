@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +31,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 class PasswordResetServiceTest {
@@ -55,7 +60,7 @@ class PasswordResetServiceTest {
 
     @Test
     void requestPasswordReset_suppressesUnknownEmail() {
-        when(userRepository.findByEmail("missing@example.com")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailForWrite("missing@example.com")).thenReturn(Optional.empty());
 
         assertThatCode(() -> passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("missing@example.com", null)))
@@ -77,7 +82,7 @@ class PasswordResetServiceTest {
                 .handle("@social")
                 .password(null)
                 .build();
-        when(userRepository.findByEmail("social@example.com")).thenReturn(Optional.of(socialUser));
+        when(userRepository.findByEmailForWrite("social@example.com")).thenReturn(Optional.of(socialUser));
 
         assertThatCode(() -> passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("social@example.com", null)))
@@ -103,7 +108,7 @@ class PasswordResetServiceTest {
         ArgumentCaptor<String> rawTokenCaptor = ArgumentCaptor.forClass(String.class);
         LocalDateTime beforeRequest = LocalDateTime.now();
 
-        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.findByEmailForWrite("user@example.com")).thenReturn(Optional.of(user));
 
         passwordResetService.requestPasswordReset(
                 new PasswordResetRequestDto("user@example.com", "/mypage?view=accountSettings"));
@@ -122,6 +127,118 @@ class PasswordResetServiceTest {
         assertThat(savedToken.getToken()).doesNotContain(rawToken);
         assertThat(savedToken.getExpiryDate()).isAfterOrEqualTo(beforeRequest.plusMinutes(15).minusSeconds(1));
         assertThat(savedToken.getExpiryDate()).isBeforeOrEqualTo(LocalDateTime.now().plusMinutes(15).plusSeconds(1));
+    }
+
+    @Test
+    void requestPasswordReset_withActiveSynchronization_sendsMailOnlyAfterCommit() {
+        UserEntity user = passwordUser(31L, "sync@example.com");
+        when(userRepository.findByEmailForWrite("sync@example.com")).thenReturn(Optional.of(user));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            passwordResetService.requestPasswordReset(
+                    new PasswordResetRequestDto("sync@example.com", "/mypage"));
+
+            verify(tokenRepository).deleteByUserId(31L);
+            verify(tokenRepository).save(any(PasswordResetToken.class));
+            verify(emailService, never()).sendPasswordResetEmail(any(), any(), any());
+            List<TransactionSynchronization> synchronizations =
+                    TransactionSynchronizationManager.getSynchronizations();
+            assertThat(synchronizations).hasSize(1);
+
+            synchronizations.get(0).afterCommit();
+
+            ArgumentCaptor<String> rawTokenCaptor = ArgumentCaptor.forClass(String.class);
+            verify(emailService, times(1)).sendPasswordResetEmail(
+                    eq("sync@example.com"), rawTokenCaptor.capture(), eq("/mypage"));
+            assertThat(rawTokenCaptor.getValue()).matches("[A-Za-z0-9_-]{43}");
+            verify(authSecurityMonitoringService, never()).recordPasswordResetSuppressed();
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void requestPasswordReset_whenTransactionRollsBack_sendsNoMail() {
+        UserEntity user = passwordUser(32L, "rollback@example.com");
+        when(userRepository.findByEmailForWrite("rollback@example.com")).thenReturn(Optional.of(user));
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            passwordResetService.requestPasswordReset(
+                    new PasswordResetRequestDto("rollback@example.com", null));
+
+            // 롤백 시에는 afterCommit 이 호출되지 않고 afterCompletion(ROLLED_BACK) 만 호출된다.
+            for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+                synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            }
+
+            verify(emailService, never()).sendPasswordResetEmail(any(), any(), any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void requestPasswordReset_mailFailureInAfterCommit_doesNotPropagateAndIsRecorded() {
+        UserEntity user = passwordUser(33L, "fail@example.com");
+        when(userRepository.findByEmailForWrite("fail@example.com")).thenReturn(Optional.of(user));
+        doThrow(new IllegalStateException("smtp down"))
+                .when(emailService).sendPasswordResetEmail(any(), any(), any());
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            passwordResetService.requestPasswordReset(
+                    new PasswordResetRequestDto("fail@example.com", null));
+            TransactionSynchronization synchronization = TransactionSynchronizationManager.getSynchronizations().get(0);
+
+            assertThatCode(synchronization::afterCommit).doesNotThrowAnyException();
+
+            verify(emailService).sendPasswordResetEmail(eq("fail@example.com"), any(), any());
+            verify(authSecurityMonitoringService).recordPasswordResetSuppressed();
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void requestPasswordReset_mailFailureWithoutTransaction_doesNotPropagateAndIsRecorded() {
+        UserEntity user = passwordUser(34L, "nofx@example.com");
+        when(userRepository.findByEmailForWrite("nofx@example.com")).thenReturn(Optional.of(user));
+        doThrow(new IllegalStateException("smtp down"))
+                .when(emailService).sendPasswordResetEmail(any(), any(), any());
+
+        assertThatCode(() -> passwordResetService.requestPasswordReset(
+                new PasswordResetRequestDto("nofx@example.com", null)))
+                .doesNotThrowAnyException();
+
+        verify(authSecurityMonitoringService).recordPasswordResetSuppressed();
+    }
+
+    @Test
+    void requestPasswordReset_dbFailureWithoutTransaction_doesNotThrowNoTransactionException() {
+        UserEntity user = passwordUser(35L, "dbfail@example.com");
+        when(userRepository.findByEmailForWrite("dbfail@example.com")).thenReturn(Optional.of(user));
+        doThrow(new IllegalStateException("db down")).when(tokenRepository).deleteByUserId(35L);
+
+        assertThatCode(() -> passwordResetService.requestPasswordReset(
+                new PasswordResetRequestDto("dbfail@example.com", null)))
+                .doesNotThrowAnyException();
+
+        verify(authSecurityMonitoringService).recordPasswordResetSuppressed();
+        verify(emailService, never()).sendPasswordResetEmail(any(), any(), any());
+    }
+
+    private UserEntity passwordUser(Long id, String email) {
+        return UserEntity.builder()
+                .id(id)
+                .uniqueId(UUID.randomUUID())
+                .email(email)
+                .role("ROLE_USER")
+                .name("user")
+                .handle("@user" + id)
+                .password("hashed-password")
+                .build();
     }
 
     @Test
