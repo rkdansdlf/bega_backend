@@ -24,6 +24,7 @@ import com.example.kbo.validation.ManualBaseballDataRequest;
 import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import com.example.kbo.util.GameStatusResolver;
 import com.example.kbo.util.KboTeamCodePolicy;
+import com.example.kbo.util.KstDates;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -42,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -81,6 +83,8 @@ public class PredictionService {
     private final ManualBaseballDataOverrideService manualBaseballDataOverrideService;
     private final CacheManager cacheManager;
     private final PlatformTransactionManager transactionManager;
+    /** KST 기준 "오늘"을 쿼리 파라미터로 바인딩할 때 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock. */
+    private final Clock clock;
     private static final Set<String> BLOCKED_VOTE_STATUSES = Set.of(
             "COMPLETED",
             "CANCELLED",
@@ -126,6 +130,37 @@ public class PredictionService {
             CacheManager cacheManager,
             @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
             ManualBaseballDataOverrideService manualBaseballDataOverrideService) {
+        this(
+                predictionRepository,
+                gameRepository,
+                gameMetadataRepository,
+                gameInningScoreRepository,
+                gameSummaryRepository,
+                voteFinalResultRepository,
+                userRepository,
+                leagueStageResolver,
+                baseballDataIntegrityGuard,
+                cacheManager,
+                transactionManager,
+                manualBaseballDataOverrideService,
+                Clock.systemUTC());
+    }
+
+    PredictionService(
+            PredictionRepository predictionRepository,
+            GameRepository gameRepository,
+            GameMetadataRepository gameMetadataRepository,
+            GameInningScoreRepository gameInningScoreRepository,
+            GameSummaryRepository gameSummaryRepository,
+            VoteFinalResultRepository voteFinalResultRepository,
+            com.example.auth.repository.UserRepository userRepository,
+            LeagueStageResolver leagueStageResolver,
+            BaseballDataIntegrityGuard baseballDataIntegrityGuard,
+            CacheManager cacheManager,
+            PlatformTransactionManager transactionManager,
+            ManualBaseballDataOverrideService manualBaseballDataOverrideService,
+            Clock clock) {
+        this.clock = clock == null ? Clock.systemUTC() : clock;
         this.predictionRepository = predictionRepository;
         this.gameRepository = gameRepository;
         this.gameMetadataRepository = gameMetadataRepository;
@@ -1933,7 +1968,7 @@ public class PredictionService {
         }
 
         List<PredictionStatsGameProjection> loadedGames = gameRepository
-                .findPredictionStatsGameSummaries(gameIds, QUERYABLE_TEAM_CODES);
+                .findPredictionStatsGameSummaries(gameIds, QUERYABLE_TEAM_CODES, KstDates.today(clock));
         return loadedGames.stream()
                 .collect(Collectors.toMap(
                         PredictionStatsGameProjection::getGameId,

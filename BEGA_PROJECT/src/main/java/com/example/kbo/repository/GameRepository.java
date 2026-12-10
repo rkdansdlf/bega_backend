@@ -224,19 +224,11 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
         AND g.game_id NOT LIKE 'MOCK%'
         AND g.home_team IN :canonicalTeams
         AND g.away_team IN :canonicalTeams
-        AND (
-            UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-            )
-            OR (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                AND g.game_date < CURRENT_DATE
-            )
-        )
-      """, nativeQuery = true)
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER, nativeQuery = true)
   List<PredictionStatsGameProjection> findPredictionStatsGameSummaries(
       @Param("gameIds") Collection<String> gameIds,
-      @Param("canonicalTeams") List<String> canonicalTeams);
+      @Param("canonicalTeams") List<String> canonicalTeams,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * 특정 날짜의 경기 목록 조회
@@ -488,15 +480,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
           UNION ALL
           SELECT
               UPPER(TRIM(g.home_team)) AS home_team_id,
@@ -511,15 +495,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
       ),
       team_games AS (
           SELECT
@@ -591,7 +567,8 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
   List<Object[]> findTeamRankingsBySeasonFast(
       @Param("seasonYear") int seasonYear,
       @Param("seasonStart") LocalDate seasonStart,
-      @Param("nextSeasonStart") LocalDate nextSeasonStart);
+      @Param("nextSeasonStart") LocalDate nextSeasonStart,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * 특정 시즌 팀별 최근 5경기 결과(W/L/D) 조회.
@@ -621,15 +598,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
           UNION ALL
           SELECT
               UPPER(TRIM(g.home_team)) AS home_team_id,
@@ -646,15 +615,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
       ),
       team_games AS (
           SELECT
@@ -698,7 +659,8 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
   List<Object[]> findRecentFormBySeasonAndTeams(
       @Param("seasonYear") int seasonYear,
       @Param("seasonStart") LocalDate seasonStart,
-      @Param("nextSeasonStart") LocalDate nextSeasonStart);
+      @Param("nextSeasonStart") LocalDate nextSeasonStart,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * 특정 시즌의 팀별 순위 데이터 조회 (game 테이블에서 집계)
@@ -724,15 +686,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
       ),
       team_games AS (
           SELECT
@@ -801,7 +755,9 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
       FROM ranked
       ORDER BY season_rank, team_id
       """, nativeQuery = true)
-  List<Object[]> findTeamRankingsBySeason(@Param("seasonYear") int seasonYear);
+  List<Object[]> findTeamRankingsBySeason(
+      @Param("seasonYear") int seasonYear,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * 시즌 연도로 팀 순위를 집계하는 폴백 쿼리
@@ -824,15 +780,7 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
             AND g.away_score IS NOT NULL
             AND g.is_dummy IS NOT TRUE
             AND g.game_id NOT LIKE 'MOCK%'
-            AND (
-                UPPER(TRIM(COALESCE(g.game_status, ''))) IN (
-                    'COMPLETED', 'DRAW', 'FINAL', 'FINISHED', 'DONE', 'END', 'E', 'F', 'TIE', 'D'
-                )
-                OR (
-                    UPPER(TRIM(COALESCE(g.game_status, ''))) IN ('', 'SCHEDULED')
-                    AND g.game_date < CURRENT_DATE
-                )
-            )
+      """ + GameStatusSql.COMPLETED_RESULT_FILTER + """
       ),
       team_games AS (
           SELECT
@@ -901,7 +849,9 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
       FROM ranked
       ORDER BY season_rank, team_id
       """, nativeQuery = true)
-  List<Object[]> findTeamRankingsBySeasonFallback(@Param("seasonYear") int seasonYear);
+  List<Object[]> findTeamRankingsBySeasonFallback(
+      @Param("seasonYear") int seasonYear,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * 한국시리즈 우승팀 조회
@@ -1019,13 +969,14 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
                 UPPER(TRIM(g.game_status)) = 'SCHEDULED'
                 AND g.home_score IS NOT NULL
                 AND g.away_score IS NOT NULL
-                AND g.game_date < CURRENT_DATE
+                AND g.game_date < :todayKst
             )
         )
       """, nativeQuery = true)
   Optional<LocalDate> findFirstStartDateByTypeFromSeasonYear(
       @Param("leagueTypeCode") int leagueTypeCode,
-      @Param("seasonYear") int seasonYear);
+      @Param("seasonYear") int seasonYear,
+      @Param("todayKst") LocalDate todayKst);
 
   /**
    * kbo_seasons 테이블 기준 시즌/리그 타입 시작일 조회
@@ -1198,6 +1149,17 @@ public interface GameRepository extends JpaRepository<GameEntity, Long> {
 	      WHERE s.season_id = :seasonId
 	      """, nativeQuery = true)
 	  Optional<Integer> findLeagueTypeCodeBySeasonId(@Param("seasonId") Integer seasonId);
+
+  /**
+   * 시즌 연도에 속한 모든 season_id(정규시즌/포스트시즌 단계별 행) 조회.
+   * season_id 는 단계마다 값이 달라 연도에서 계산할 수 없으므로 LeagueStageResolver 캐시 무효화에 쓴다.
+   */
+  @Query(value = """
+      SELECT s.season_id
+      FROM kbo_seasons s
+      WHERE s.season_year = :seasonYear
+      """, nativeQuery = true)
+  List<Integer> findSeasonIdsBySeasonYear(@Param("seasonYear") int seasonYear);
 
   @Query(value = """
       SELECT

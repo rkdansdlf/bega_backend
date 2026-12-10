@@ -295,7 +295,7 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
         assertThat(matches.get(0).getGameId()).isEqualTo("202605050001");
         verify(gameRepository, never()).findByGameDate(targetDate);
         verify(gameRepository, never()).findConfiguredStartDateByTypeFromSeasonYear(anyInt(), anyInt());
-        verify(gameRepository, never()).findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt());
+        verify(gameRepository, never()).findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt(), any(LocalDate.class));
     }
 
     @Test
@@ -395,7 +395,7 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
                 org.mockito.ArgumentMatchers.eq(targetDate),
                 org.mockito.ArgumentMatchers.anyList()))
                 .thenReturn(List.of(postseason));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(5, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(5), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 26)));
 
         List<MatchDto> matches = predictionService.getMatchesByDate(targetDate);
@@ -414,9 +414,9 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
                 org.mockito.ArgumentMatchers.eq(targetDate),
                 org.mockito.ArgumentMatchers.anyList()))
                 .thenReturn(List.of(inflated));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(4, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(4), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 18)));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(5, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(5), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 26)));
 
         List<MatchDto> matches = predictionService.getMatchesByDate(targetDate);

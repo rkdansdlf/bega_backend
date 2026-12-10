@@ -25,64 +25,32 @@ class PredictionStatsGameStatusIntegrationTest {
     @Autowired EntityManager entityManager;
     @Autowired GameRepository gameRepository;
 
+    /** KST 기준 오늘/과거 날짜를 고정해 실행 시각과 DB 세션 타임존에 의존하지 않게 한다. */
+    private static final LocalDate TODAY_KST = LocalDate.of(2026, 5, 20);
+    private static final LocalDate PAST_DATE = LocalDate.of(2026, 5, 18);
+    private static final int SEASON_YEAR = 2026;
+    private static final List<String> ALL_IDS = List.of(
+            "SYNTHETIC-COMPLETED",
+            "SYNTHETIC-DRAW",
+            "SYNTHETIC-LIVE",
+            "SYNTHETIC-SCHEDULED",
+            "SYNTHETIC-CANCELLED",
+            "SYNTHETIC-POSTPONED",
+            "SYNTHETIC-UNRESOLVED");
+
     @Test
     void onlyCompletedAndDrawGamesContributeToPredictionStatsAndRankings() {
-        LocalDate pastDate = LocalDate.now().minusDays(2);
-        LocalDate today = LocalDate.now();
-        int seasonYear = pastDate.getYear();
+        seedGames();
 
-        entityManager.createNativeQuery(
-                "CREATE TABLE IF NOT EXISTS kbo_seasons ("
-                        + "season_id INT PRIMARY KEY, "
-                        + "season_year INT NOT NULL, "
-                        + "league_type_code INT NOT NULL)")
-                .executeUpdate();
-        entityManager.createNativeQuery(
-                "MERGE INTO kbo_seasons (season_id, season_year, league_type_code) KEY (season_id) VALUES (260, :yr, 0)")
-                .setParameter("yr", seasonYear)
-                .executeUpdate();
-
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-COMPLETED")
-                .seasonId(260).gameDate(pastDate).homeTeam("LG").awayTeam("KT")
-                .homeScore(4).awayScore(1).gameStatus("COMPLETED").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-DRAW")
-                .seasonId(260).gameDate(pastDate).homeTeam("LG").awayTeam("KT")
-                .homeScore(2).awayScore(2).gameStatus("DRAW").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-LIVE")
-                .seasonId(260).gameDate(today).homeTeam("LG").awayTeam("KT")
-                .homeScore(3).awayScore(1).gameStatus("LIVE").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-SCHEDULED")
-                .seasonId(260).gameDate(today).homeTeam("LG").awayTeam("KT")
-                .homeScore(0).awayScore(0).gameStatus("SCHEDULED").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-CANCELLED")
-                .seasonId(260).gameDate(pastDate).homeTeam("LG").awayTeam("KT")
-                .homeScore(0).awayScore(0).gameStatus("CANCELLED").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-POSTPONED")
-                .seasonId(260).gameDate(pastDate).homeTeam("LG").awayTeam("KT")
-                .homeScore(0).awayScore(0).gameStatus("POSTPONED").isDummy(false).build());
-        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-UNRESOLVED")
-                .seasonId(260).gameDate(pastDate).homeTeam("LG").awayTeam("KT")
-                .homeScore(0).awayScore(0).gameStatus("UNRESOLVED_MISSING").isDummy(false).build());
-        entityManager.flush();
-        entityManager.clear();
-
-        List<String> allIds = List.of(
-                "SYNTHETIC-COMPLETED",
-                "SYNTHETIC-DRAW",
-                "SYNTHETIC-LIVE",
-                "SYNTHETIC-SCHEDULED",
-                "SYNTHETIC-CANCELLED",
-                "SYNTHETIC-POSTPONED",
-                "SYNTHETIC-UNRESOLVED");
-
-        assertThat(gameRepository.findPredictionStatsGameSummaries(allIds, List.of("LG", "KT")))
+        assertThat(gameRepository.findPredictionStatsGameSummaries(ALL_IDS, List.of("LG", "KT"), TODAY_KST))
                 .extracting(PredictionStatsGameProjection::getGameId)
                 .containsExactlyInAnyOrder("SYNTHETIC-COMPLETED", "SYNTHETIC-DRAW");
 
         List<Object[]> fastRankings = gameRepository.findTeamRankingsBySeasonFast(
-                seasonYear,
-                LocalDate.of(seasonYear, 1, 1),
-                LocalDate.of(seasonYear + 1, 1, 1));
+                SEASON_YEAR,
+                LocalDate.of(SEASON_YEAR, 1, 1),
+                LocalDate.of(SEASON_YEAR + 1, 1, 1),
+                TODAY_KST);
         assertThat(fastRankings).hasSize(2);
         Object[] lgRow = fastRankings.stream()
                 .filter(row -> "LG".equals(row[1]))
@@ -94,10 +62,67 @@ class PredictionStatsGameStatusIntegrationTest {
         assertThat(((Number) lgRow[7]).intValue()).isEqualTo(2); // games_played
 
         List<Object[]> recentForm = gameRepository.findRecentFormBySeasonAndTeams(
-                seasonYear,
-                LocalDate.of(seasonYear, 1, 1),
-                LocalDate.of(seasonYear + 1, 1, 1));
+                SEASON_YEAR,
+                LocalDate.of(SEASON_YEAR, 1, 1),
+                LocalDate.of(SEASON_YEAR + 1, 1, 1),
+                TODAY_KST);
         long lgRecentCount = recentForm.stream().filter(row -> "LG".equals(row[0])).count();
         assertThat(lgRecentCount).isEqualTo(2L);
+    }
+
+    @Test
+    void todayKstParameterDecidesWhenScheduledGamesBecomePastResults() {
+        seedGames();
+
+        // 경기일(2026-05-20)이 KST 오늘과 같으면 SCHEDULED 0:0 경기는 아직 결과가 아니다.
+        assertThat(gameRepository.findPredictionStatsGameSummaries(ALL_IDS, List.of("LG", "KT"), TODAY_KST))
+                .extracting(PredictionStatsGameProjection::getGameId)
+                .doesNotContain("SYNTHETIC-SCHEDULED");
+
+        // KST 날짜가 하루 넘어가면 같은 경기가 지난 경기로 취급된다. (DB 세션 날짜가 아닌 바인딩 값을 사용한다는 증거)
+        assertThat(gameRepository.findPredictionStatsGameSummaries(ALL_IDS, List.of("LG", "KT"), TODAY_KST.plusDays(1)))
+                .extracting(PredictionStatsGameProjection::getGameId)
+                .contains("SYNTHETIC-SCHEDULED")
+                .doesNotContain("SYNTHETIC-LIVE", "SYNTHETIC-CANCELLED", "SYNTHETIC-POSTPONED", "SYNTHETIC-UNRESOLVED");
+    }
+
+    private void seedGames() {
+        // ANSI SQL 만 사용한다 (H2 PostgreSQL 모드 / PostgreSQL 공통). H2 전용 MERGE ... KEY 는 쓰지 않는다.
+        entityManager.createNativeQuery(
+                "CREATE TABLE IF NOT EXISTS kbo_seasons ("
+                        + "season_id INT PRIMARY KEY, "
+                        + "season_year INT NOT NULL, "
+                        + "league_type_code INT NOT NULL)")
+                .executeUpdate();
+        entityManager.createNativeQuery("DELETE FROM kbo_seasons WHERE season_id = 260")
+                .executeUpdate();
+        entityManager.createNativeQuery(
+                "INSERT INTO kbo_seasons (season_id, season_year, league_type_code) VALUES (260, :yr, 0)")
+                .setParameter("yr", SEASON_YEAR)
+                .executeUpdate();
+
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-COMPLETED")
+                .seasonId(260).gameDate(PAST_DATE).homeTeam("LG").awayTeam("KT")
+                .homeScore(4).awayScore(1).gameStatus("COMPLETED").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-DRAW")
+                .seasonId(260).gameDate(PAST_DATE).homeTeam("LG").awayTeam("KT")
+                .homeScore(2).awayScore(2).gameStatus("DRAW").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-LIVE")
+                .seasonId(260).gameDate(TODAY_KST).homeTeam("LG").awayTeam("KT")
+                .homeScore(3).awayScore(1).gameStatus("LIVE").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-SCHEDULED")
+                .seasonId(260).gameDate(TODAY_KST).homeTeam("LG").awayTeam("KT")
+                .homeScore(0).awayScore(0).gameStatus("SCHEDULED").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-CANCELLED")
+                .seasonId(260).gameDate(PAST_DATE).homeTeam("LG").awayTeam("KT")
+                .homeScore(0).awayScore(0).gameStatus("CANCELLED").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-POSTPONED")
+                .seasonId(260).gameDate(PAST_DATE).homeTeam("LG").awayTeam("KT")
+                .homeScore(0).awayScore(0).gameStatus("POSTPONED").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId("SYNTHETIC-UNRESOLVED")
+                .seasonId(260).gameDate(PAST_DATE).homeTeam("LG").awayTeam("KT")
+                .homeScore(0).awayScore(0).gameStatus("UNRESOLVED_MISSING").isDummy(false).build());
+        entityManager.flush();
+        entityManager.clear();
     }
 }

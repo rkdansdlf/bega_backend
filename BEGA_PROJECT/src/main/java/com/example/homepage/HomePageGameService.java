@@ -1,5 +1,6 @@
 package com.example.homepage;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -28,10 +29,13 @@ import com.example.kbo.validation.ManualBaseballDataRequest;
 import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import com.example.kbo.util.GameStatusResolver;
 import com.example.kbo.util.KboTeamCodePolicy;
+import com.example.kbo.util.KstDates;
 import com.example.kbo.util.TeamCodeNormalizer;
 import com.example.kbo.util.TeamCodeResolver;
 
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 
@@ -85,6 +89,12 @@ public class HomePageGameService {
     private final DataSource stadiumDataSource;
     private final LeagueStageResolver leagueStageResolver;
     private final BaseballDataIntegrityGuard baseballDataIntegrityGuard;
+    /**
+     * KST 기준 "오늘"을 쿼리 파라미터로 바인딩할 때 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock.
+     * Lombok 생성자 주입 대상이 아니므로 non-final 필드로 두고 테스트에서만 교체한다.
+     */
+    @Setter(AccessLevel.PACKAGE)
+    private Clock clock = Clock.systemUTC();
 
 	private final Map<String, HomePageTeam> teamMap = new ConcurrentHashMap<>();
     private volatile long lastTeamLoadAttemptNanos;
@@ -416,19 +426,21 @@ public class HomePageGameService {
     public List<HomePageTeamRankingDto> getTeamRankings(int seasonYear) {
         LocalDate seasonStart = LocalDate.of(seasonYear, 1, 1);
         LocalDate nextSeasonStart = LocalDate.of(seasonYear + 1, 1, 1);
+        LocalDate todayKst = KstDates.today(clock);
         long fastStartedAt = System.nanoTime();
         List<Object[]> results = gameRepository.findTeamRankingsBySeasonFast(
                 seasonYear,
                 seasonStart,
-                nextSeasonStart);
+                nextSeasonStart,
+                todayKst);
         logTeamRankingQueryCompleted(seasonYear, "fast", results.size(), fastStartedAt);
         if (results.isEmpty()) {
             long legacyStartedAt = System.nanoTime();
-            results = gameRepository.findTeamRankingsBySeasonFallback(seasonYear);
+            results = gameRepository.findTeamRankingsBySeasonFallback(seasonYear, todayKst);
             logTeamRankingQueryCompleted(seasonYear, "legacy", results.size(), legacyStartedAt);
         }
 
-        Map<String, List<String>> recentFormByTeam = fetchRecentFormByTeam(seasonYear, seasonStart, nextSeasonStart);
+        Map<String, List<String>> recentFormByTeam = fetchRecentFormByTeam(seasonYear, seasonStart, nextSeasonStart, todayKst);
 
         return results.stream()
                 .map(row -> {
@@ -449,8 +461,10 @@ public class HomePageGameService {
                 .collect(Collectors.toList());
     }
 
-    private Map<String, List<String>> fetchRecentFormByTeam(int seasonYear, LocalDate seasonStart, LocalDate nextSeasonStart) {
-        List<Object[]> rows = gameRepository.findRecentFormBySeasonAndTeams(seasonYear, seasonStart, nextSeasonStart);
+    private Map<String, List<String>> fetchRecentFormByTeam(
+            int seasonYear, LocalDate seasonStart, LocalDate nextSeasonStart, LocalDate todayKst) {
+        List<Object[]> rows = gameRepository.findRecentFormBySeasonAndTeams(
+                seasonYear, seasonStart, nextSeasonStart, todayKst);
         Map<String, List<String>> recentFormByTeam = new LinkedHashMap<>();
         for (Object[] row : rows) {
             String teamId = (String) row[0];
