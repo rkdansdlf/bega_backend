@@ -70,7 +70,6 @@ public class AccountDeletionContentService {
         }
 
         Set<Long> reportedPostIds = new HashSet<>();
-        Set<String> registeredPaths = new HashSet<>();
         for (CheerPost post : authoredPosts) {
             // A reported post keeps its media linked and protected: its evidence is retained, so its storage
             // objects are not deleted. Its image rows are still cleared so the public image endpoint stops serving them.
@@ -90,7 +89,7 @@ public class AccountDeletionContentService {
             post.setSourceSnapshotType(null);
             if (post.getImages() != null) {
                 if (reported) {
-                    registerEvidenceRetention(post, userId, registeredPaths);
+                    registerEvidenceRetention(post, userId);
                 }
                 holdLegacyImages(post, userId, reported);
                 post.getImages().clear();
@@ -108,10 +107,11 @@ public class AccountDeletionContentService {
     /**
      * Registers each reported image for evidence retention before its row is cleared. The daily discovery job finds
      * images only through post_images, so an image cleared here would stay linked with no retention or review row.
+     * Shared storage paths retain one row per image so the object stays protected through the latest image deadline.
      * The base date follows the same rule as discovery: the first deletion request for evidence that predates the
      * current deletion cycle, otherwise the current cycle start. Without a first request the image goes to review.
      */
-    private void registerEvidenceRetention(CheerPost post, Long ownerUserId, Set<String> registeredPaths) {
+    private void registerEvidenceRetention(CheerPost post, Long ownerUserId) {
         UserEntity owner = post.getAuthor();
         LocalDateTime cycleStartedAt = owner == null ? null : owner.getDeletionCycleStartedAt();
         LocalDateTime baseRequestedAt = owner == null ? null : ReportEvidenceRetentionPolicy.evidenceBase(
@@ -121,9 +121,8 @@ public class AccountDeletionContentService {
         LocalDateTime now = LocalDateTime.now();
         for (PostImage image : post.getImages()) {
             String path = image.getStoragePath();
-            if (path == null || !registeredPaths.add(path)
-                    || evidenceRetention.existsByStoragePathAndStatusNot(
-                            path, ReportEvidenceMediaStatus.RESOLVED_RESTORED)) {
+            if (path == null || evidenceRetention.findFirstByPostImageIdAndStatusNot(
+                    image.getId(), ReportEvidenceMediaStatus.RESOLVED_RESTORED).isPresent()) {
                 continue;
             }
             evidenceRetention.save(baseRequestedAt == null

@@ -918,6 +918,36 @@ class ReportEvidenceMediaRetentionServiceTest {
         verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
     }
 
+    @Test
+    void sharedObjectDeletionWaitsUntilTheLatestPerImageRetentionDeadline() {
+        String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING, true, sharedPath);
+        Fixture later = reportedImage(BASE.plusDays(10), CheerPostReport.ReportStatus.PENDING, true, sharedPath);
+
+        assertThat(service.discover(BASE)).isEqualTo(2);
+        assertThat(rowForImage(first).getRetainUntil()).isEqualTo(BASE.plusDays(30));
+        assertThat(rowForImage(later).getRetainUntil()).isEqualTo(BASE.plusDays(40));
+        jdbcTemplate.update("DELETE FROM post_images WHERE id IN (?, ?)", first.postImageId(), later.postImageId());
+
+        service.expireDueRows(BASE.plusDays(31));
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.URGENT_REVIEW);
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.ACTIVE);
+        assertThat(service.expireUrgentRows(BASE.plusDays(32))).isEqualTo(1);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(service.deleteDueObjects(BASE.plusDays(32))).isZero();
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+
+        service.expireDueRows(BASE.plusDays(41));
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.URGENT_REVIEW);
+        assertThat(service.deleteDueObjects(BASE.plusDays(41))).isZero();
+        service.expireUrgentRows(BASE.plusDays(42));
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(service.deleteDueObjects(BASE.plusDays(42))).isEqualTo(2);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        verify(storageStrategy, times(2)).deleteChecked(anyString(), anyString());
+    }
+
     /**
      * A live reference committed before the deletion check keeps the object. A reference that appears only while the
      * storage call is running cannot be stopped: the call is outside any row lock by design, and the service logs an
@@ -1041,6 +1071,11 @@ class ReportEvidenceMediaRetentionServiceTest {
                 .filter(row -> row.getStatus() != ReportEvidenceMediaStatus.RESOLVED_RESTORED)
                 .findFirst()
                 .orElseGet(() -> rowsFor(fixture).get(0));
+    }
+
+    private ReportEvidenceMediaRetention rowForImage(Fixture fixture) {
+        return retentionRepository.findFirstByPostImageIdAndStatusNot(
+                fixture.postImageId(), ReportEvidenceMediaStatus.RESOLVED_RESTORED).orElseThrow();
     }
 
     private List<ReportEvidenceMediaRetention> rowsFor(Fixture fixture) {
