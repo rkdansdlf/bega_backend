@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.example.auth.entity.RefreshToken;
 import com.example.auth.service.ExpiredRefreshTokenCleanupService;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -32,7 +33,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     @Test
     void activeSessionQueryExcludesExpiredRowsAndCleanupQueryFindsExpiredOrMissingExpiryRows() {
         String email = "refresh-expiry-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken expired = token(email, now.minusMinutes(1));
         RefreshToken missingExpiry = token(email, null);
         RefreshToken active = token(email, now.plusMinutes(5));
@@ -48,7 +49,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     @Test
     void cleanupDeletesExpiredRowsInBoundedBatchesAndPreservesActiveRows() {
         String email = "refresh-cleanup-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         List<RefreshToken> tokens = List.of(
                 token(email, now.minusMinutes(5)),
                 token(email, now.minusMinutes(4)),
@@ -67,14 +68,14 @@ class RefreshRepositoryExpiryIntegrationTest {
                 .get()
                 .extracting(RefreshToken::getId)
                 .isEqualTo(tokens.get(6).getId());
-        assertThat(refreshRepository.findExpiredTokenIds(LocalDateTime.now(), PageRequest.of(0, 10)))
+        assertThat(refreshRepository.findExpiredTokenIds(LocalDateTime.now().truncatedTo(ChronoUnit.MICROS), PageRequest.of(0, 10)))
                 .isEmpty();
     }
 
     @Test
     void conditionalCleanupKeepsTokenThatWasRenewedAfterExpiryIdsWereSelected() {
         String email = "refresh-renewal-race-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime cutoff = LocalDateTime.now();
+        LocalDateTime cutoff = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken token = token(email, cutoff.minusMinutes(1));
         refreshRepository.saveAndFlush(token);
         List<Long> selectedExpiredIds = refreshRepository.findExpiredTokenIds(cutoff, PageRequest.of(0, 10));
@@ -94,7 +95,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     void sessionRevocationDeletesMatchingRowsInDatabaseWithoutReturningExpiredRows() {
         String email = "refresh-session-revoke-" + UUID.randomUUID() + "@example.invalid";
         String otherEmail = "refresh-session-other-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken expired = token(email, now.minusMinutes(1));
         expired.setSessionId("session-a");
         RefreshToken missingExpiry = token(email, null);
@@ -123,7 +124,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     void bulkOtherSessionRevocationDeletesOnlyActiveRowsOutsideCurrentSession() {
         String email = "refresh-session-bulk-" + UUID.randomUUID() + "@example.invalid";
         String otherEmail = "refresh-session-bulk-other-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken current = token(email, now.plusMinutes(5));
         current.setSessionId("session-current");
         RefreshToken otherActive = token(email, now.plusMinutes(5));
@@ -148,7 +149,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     @Test
     void bulkOtherSessionRevocationPreservesLegacyCurrentTokenById() {
         String email = "refresh-session-legacy-bulk-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken current = token(email, now.plusMinutes(5));
         RefreshToken otherActive = token(email, now.plusMinutes(5));
         RefreshToken otherExpired = token(email, now.minusMinutes(1));
@@ -165,7 +166,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     @Test
     void boundedSessionContextLookupPreservesIdDescendingFallbackOrder() {
         String email = "refresh-session-context-order-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken lowerId = token(email, now.plusMinutes(5));
         setSessionContext(lowerId, now.plusMinutes(1));
         RefreshToken higherId = token(email, now.plusMinutes(5));
