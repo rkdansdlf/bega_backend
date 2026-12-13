@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.example.auth.entity.RefreshToken;
 import com.example.auth.service.ExpiredRefreshTokenCleanupService;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -74,7 +75,7 @@ class RefreshRepositoryExpiryIntegrationTest {
     @Test
     void conditionalCleanupKeepsTokenThatWasRenewedAfterExpiryIdsWereSelected() {
         String email = "refresh-renewal-race-" + UUID.randomUUID() + "@example.invalid";
-        LocalDateTime cutoff = LocalDateTime.now();
+        LocalDateTime cutoff = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         RefreshToken token = token(email, cutoff.minusMinutes(1));
         refreshRepository.saveAndFlush(token);
         List<Long> selectedExpiredIds = refreshRepository.findExpiredTokenIds(cutoff, PageRequest.of(0, 10));
