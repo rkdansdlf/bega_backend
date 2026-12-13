@@ -63,7 +63,10 @@ public class MediaQuotaService {
     }
 
     public void assertWithinQuota(Long userId, MediaDomain domain, long requestedBytes) {
-        LocalDateTime startOfDay = LocalDate.now(SEOUL).atStartOfDay();
+        LocalDateTime startOfDay = LocalDate.now(SEOUL)
+                .atStartOfDay(SEOUL)
+                .withZoneSameInstant(ZoneId.systemDefault())
+                .toLocalDateTime();
         long usedBytes = mediaAssetRepository.sumDailyUsageBytes(
                 userId,
                 startOfDay,
