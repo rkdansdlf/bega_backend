@@ -121,7 +121,7 @@ class MediaUploadQuotaConcurrencyIntegrationTest {
                         assertThat(asset.getFinalizeLeaseUntil()).isAfter(asset.getUploadExpiresAt());
                         assertThat(asset.getUploadExpiresAt()).isNotNull();
                     });
-            assertThat(assets.sumDailyUsageBytes(user.getId(), java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).atStartOfDay(),
+            assertThat(assets.sumDailyUsageBytes(user.getId(), quota.currentQuotaDayStart(),
                     com.example.media.entity.MediaAssetStatus.DELETED,
                     MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)).isZero();
         } finally {

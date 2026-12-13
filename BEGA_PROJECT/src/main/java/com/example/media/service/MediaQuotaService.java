@@ -9,7 +9,7 @@ import com.example.auth.repository.UserRepository;
 import com.example.common.exception.NotFoundBusinessException;
 import com.example.media.dto.InitMediaUploadRequest;
 import com.example.media.entity.MediaAsset;
-import java.time.LocalDate;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Objects;
@@ -62,8 +62,20 @@ public class MediaQuotaService {
         asset.setFinalizeCleanupVerifiedAt(null);
     }
 
+    static LocalDateTime startOfQuotaDay(Instant now, ZoneId persistenceZone) {
+        return now.atZone(SEOUL)
+                .toLocalDate()
+                .atStartOfDay(SEOUL)
+                .withZoneSameInstant(persistenceZone)
+                .toLocalDateTime();
+    }
+
+    LocalDateTime currentQuotaDayStart() {
+        return startOfQuotaDay(Instant.now(), ZoneId.systemDefault());
+    }
+
     public void assertWithinQuota(Long userId, MediaDomain domain, long requestedBytes) {
-        LocalDateTime startOfDay = LocalDate.now(SEOUL).atStartOfDay();
+        LocalDateTime startOfDay = currentQuotaDayStart();
         long usedBytes = mediaAssetRepository.sumDailyUsageBytes(
                 userId,
                 startOfDay,

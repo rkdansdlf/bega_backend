@@ -13,6 +13,10 @@ import com.example.media.entity.MediaAssetStatus;
 import com.example.media.entity.MediaDomain;
 import com.example.media.exception.MediaQuotaExceededException;
 import com.example.media.repository.MediaAssetRepository;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -90,5 +94,18 @@ class MediaQuotaServiceTest {
                 .thenReturn(3L);
 
         assertDoesNotThrow(() -> mediaQuotaService.assertWithinQuota(5L, MediaDomain.CHAT, 200L));
+    }
+
+    @Test
+    @DisplayName("일일 quota 기준 시각은 KST 자정을 persistence 타임존 벽시계로 변환한다")
+    void startOfQuotaDay_alignsKstMidnightWithPersistenceZone() {
+        Instant beforeKstMorningUtcDate = Instant.parse("2026-12-13T18:12:29Z");
+
+        assertEquals(
+                LocalDateTime.of(2026, 12, 13, 15, 0),
+                MediaQuotaService.startOfQuotaDay(beforeKstMorningUtcDate, ZoneOffset.UTC));
+        assertEquals(
+                LocalDateTime.of(2026, 12, 14, 0, 0),
+                MediaQuotaService.startOfQuotaDay(beforeKstMorningUtcDate, ZoneId.of("Asia/Seoul")));
     }
 }
