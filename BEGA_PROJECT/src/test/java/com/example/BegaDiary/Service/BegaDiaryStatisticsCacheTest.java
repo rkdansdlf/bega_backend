@@ -15,6 +15,7 @@ import com.example.kbo.service.TicketVerificationTokenStore;
 import com.example.mate.repository.PartyApplicationRepository;
 import com.example.media.service.MediaLinkService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -93,7 +94,7 @@ class BegaDiaryStatisticsCacheTest {
                 "KT");
         when(diaryRepository.findStatisticsRowsByUserIdOrderByDiaryDateDesc(userId))
                 .thenReturn(List.of(row), List.of());
-        when(diaryRepository.findByIdAndUserId(100L, userId)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, userId)).thenReturn(Optional.of(diary));
         when(userRepository.findById(userId)).thenReturn(Optional.empty());
         when(cheerPostRepository.countByUserId(userId)).thenReturn(0);
         when(partyApplicationRepository.countCheckedInPartiesByUserId(userId)).thenReturn(0);
@@ -321,6 +322,11 @@ class BegaDiaryStatisticsCacheTest {
 
     @Configuration
     static class TestConfig {
+
+        @Bean
+        EntityManagerFactory entityManagerFactory() {
+            return mock(EntityManagerFactory.class);
+        }
 
         @Bean
         RedisSerializer<Object> redisValueSerializer() {

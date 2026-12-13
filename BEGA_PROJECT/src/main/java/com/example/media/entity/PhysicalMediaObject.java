@@ -18,6 +18,7 @@ import lombok.NoArgsConstructor;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PhysicalMediaObject {
+    public enum PurgeFenceState { UNKNOWN, CLEAR, FENCED }
     @Id
     @Column(name = "object_hash", length = 64, nullable = false, updatable = false)
     private String objectHash;
@@ -31,6 +32,11 @@ public class PhysicalMediaObject {
     @Enumerated(EnumType.STRING)
     @Column(name = "state", length = 24, nullable = false, updatable = false)
     private PhysicalObjectLifecycle.State state;
+
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.ColumnDefault("'UNKNOWN'")
+    @Column(name = "purge_fence_state", length = 16, nullable = false, updatable = false)
+    private PurgeFenceState purgeFenceState;
 
     @Column(name = "audit_generation", nullable = false, updatable = false)
     private long auditGeneration;

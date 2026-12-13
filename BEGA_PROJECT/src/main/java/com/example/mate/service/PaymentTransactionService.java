@@ -384,6 +384,7 @@ public class PaymentTransactionService {
         }
         return providerCancellation(
                 tx.getGrossAmount(),
+                response.getStatus(),
                 response.getTotalAmount(),
                 response.getBalanceAmount(),
                 response.getCancels());
@@ -397,6 +398,7 @@ public class PaymentTransactionService {
         }
         return providerCancellation(
                 tx.getGrossAmount(),
+                response.getStatus(),
                 response.getTotalAmount(),
                 response.getBalanceAmount(),
                 response.getCancels());
@@ -404,6 +406,7 @@ public class PaymentTransactionService {
 
     private ProviderCancellation providerCancellation(
             Integer expectedGrossAmount,
+            String paymentStatus,
             Integer totalAmount,
             Integer balanceAmount,
             List<com.example.mate.dto.TossPaymentDTO.CancelDetail> cancels) {
@@ -411,6 +414,16 @@ public class PaymentTransactionService {
                 || expectedGrossAmount < 0
                 || totalAmount == null
                 || !expectedGrossAmount.equals(totalAmount)) {
+            return ProviderCancellation.unverified();
+        }
+        if ("DONE".equalsIgnoreCase(paymentStatus)) {
+            if ((balanceAmount != null && !balanceAmount.equals(totalAmount))
+                    || (cancels != null && !cancels.isEmpty())) {
+                return ProviderCancellation.unverified();
+            }
+            return new ProviderCancellation(0, true);
+        }
+        if (!isCanceledProviderStatus(paymentStatus)) {
             return ProviderCancellation.unverified();
         }
         if (cancels != null && !cancels.isEmpty()) {
@@ -436,6 +449,12 @@ public class PaymentTransactionService {
             return new ProviderCancellation(totalAmount - balanceAmount, true);
         }
         return ProviderCancellation.unverified();
+    }
+
+    private boolean isCanceledProviderStatus(String paymentStatus) {
+        return paymentStatus != null
+                && ("CANCELED".equalsIgnoreCase(paymentStatus)
+                        || "PARTIAL_CANCELED".equalsIgnoreCase(paymentStatus));
     }
 
     private boolean isCompletedProviderCancellation(String cancelStatus) {

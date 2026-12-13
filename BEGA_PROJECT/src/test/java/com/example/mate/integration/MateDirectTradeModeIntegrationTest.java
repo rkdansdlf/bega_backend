@@ -17,6 +17,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,6 +36,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -172,6 +176,27 @@ class MateDirectTradeModeIntegrationTest {
         assertThat(createdNode.get("depositAmount").asInt()).isEqualTo(50000);
         assertThat(createdNode.get("isPaid").asBoolean()).isFalse();
         assertThat(createdNode.get("isApproved").asBoolean()).isFalse();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { "   " })
+    void directTradeSellingApplicationRejectsAnOmittedOrBlankMessage(String message) throws Exception {
+        UserEntity host = userRepository.findByEmail(HOST_EMAIL).orElseThrow();
+        Party party = partyRepository.save(MateTestFixtureFactory.sellingParty(host.getId(), host.getName(), 2, 50000));
+        var request = objectMapper.createObjectNode().put("partyId", party.getId());
+        if (message != null) {
+            request.put("message", message);
+        }
+        mockMvc.perform(post("/api/applications")
+                        .with(MateTestTokenHelper.principalAs(APPLICANT_EMAIL))
+                        .contentType("application/json")
+                        .content(request.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_APPLICATION_MESSAGE"));
+
+        assertThat(partyApplicationRepository.findAll()).isEmpty();
+        verifyNoInteractions(tossPaymentService);
     }
 
     @Test

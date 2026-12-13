@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -42,6 +43,8 @@ import org.springframework.transaction.annotation.Propagation;
 public class MediaUploadService {
 
     private static final long STAGING_UPLOAD_QUIESCENCE_MINUTES = 15;
+    private static final Pattern LEGACY_CHEER_STAGING_PLACEHOLDER = Pattern.compile(
+            "staging/cheer-upload/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
 
     private static final int ACCOUNT_ASSET_CLEANUP_BATCH_SIZE = 100;
     private static final Set<MediaDomain> ACCOUNT_FINALIZATION_MEDIA_DOMAINS = Set.of(
@@ -60,50 +63,44 @@ public class MediaUploadService {
     private final MediaRateLimitService mediaRateLimitService;
     private final ImageUtil imageUtil;
     private final ImageOptimizationMetricsService metricsService;
+    private final MediaCleanupReferenceGuard cleanupReferences;
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public InitMediaUploadResponse initUpload(Long userId, InitMediaUploadRequest request) {
         mediaRateLimitService.assertUploadAllowed(userId, request.domain());
         validationService.validateInitRequest(request);
-        mediaQuotaService.assertWithinQuota(userId, request.domain(), request.contentLength());
-        metricsService.recordMediaInit(request.domain().name());
+        MediaAsset asset = mediaQuotaService.reserveUpload(userId, request);
+        try {
+            metricsService.recordMediaInit(request.domain().name());
+            String stagingObjectKey = asset.getStagingObjectKey();
+            PresignedUpload presignedUpload = storageStrategy
+                    .presignPut(
+                            request.domain().resolveBucket(storageConfig),
+                            stagingObjectKey,
+                            request.contentType(),
+                            request.contentLength(),
+                            storageConfig.getMediaUploadUrlTtlSeconds())
+                    .block();
+            if (presignedUpload == null || presignedUpload.url() == null || presignedUpload.url().isBlank()) {
+                throw new InternalServerBusinessException("MEDIA_UPLOAD_INIT_FAILED", "업로드 URL 생성에 실패했습니다.");
+            }
 
-        LocalDateTime expiresAt = LocalDateTime.now().plusSeconds(storageConfig.getMediaUploadUrlTtlSeconds());
-        MediaAsset asset = mediaAssetRepository.saveAndFlush(MediaAsset.builder()
-                .ownerUserId(userId)
-                .domain(request.domain())
-                .status(MediaAssetStatus.PENDING)
-                .originalFileName(request.fileName())
-                .declaredContentType(request.contentType())
-                .declaredBytes(request.contentLength())
-                .declaredWidth(request.width())
-                .declaredHeight(request.height())
-                .stagingObjectKey("pending")
-                .uploadExpiresAt(expiresAt)
-                .build());
-
-        String stagingObjectKey = request.domain().buildStagingObjectKey(userId, asset.getId(), request.fileName());
-        asset.setStagingObjectKey(stagingObjectKey);
-        mediaAssetRepository.save(asset);
-
-        PresignedUpload presignedUpload = storageStrategy
-                .presignPut(
-                        request.domain().resolveBucket(storageConfig),
-                        stagingObjectKey,
-                        request.contentType(),
-                        request.contentLength(),
-                        storageConfig.getMediaUploadUrlTtlSeconds())
-                .block();
-        if (presignedUpload == null || presignedUpload.url() == null || presignedUpload.url().isBlank()) {
-            throw new InternalServerBusinessException("MEDIA_UPLOAD_INIT_FAILED", "업로드 URL 생성에 실패했습니다.");
+            return new InitMediaUploadResponse(
+                    asset.getId(),
+                    presignedUpload.url(),
+                    stagingObjectKey,
+                    asset.getUploadExpiresAt().toInstant(ZoneOffset.UTC),
+                    presignedUpload.requiredHeaders());
+        } catch (RuntimeException failure) {
+            try {
+                mediaQuotaService.cancelUnissuedReservation(userId, asset.getId());
+            } catch (RuntimeException cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+                log.warn("Unissued media reservation cleanup will retry: assetId={}, error={}",
+                        asset.getId(), cleanupFailure.getClass().getSimpleName());
+            }
+            throw failure;
         }
-
-        return new InitMediaUploadResponse(
-                asset.getId(),
-                presignedUpload.url(),
-                stagingObjectKey,
-                expiresAt.toInstant(ZoneOffset.UTC),
-                presignedUpload.requiredHeaders());
     }
 
     /**
@@ -144,8 +141,10 @@ public class MediaUploadService {
         String finalObjectKey = null;
         String feedObjectKey = null;
         try {
-            boolean previousObjectsDeleted = tryDelete(bucket, asset.getFinalizeObjectKey());
-            previousObjectsDeleted &= tryDelete(bucket, asset.getFinalizeFeedObjectKey());
+            boolean previousObjectsDeleted = canDeleteOutput(bucket, asset.getFinalizeObjectKey())
+                    && tryDelete(bucket, asset.getFinalizeObjectKey());
+            previousObjectsDeleted &= canDeleteOutput(bucket, asset.getFinalizeFeedObjectKey())
+                    && tryDelete(bucket, asset.getFinalizeFeedObjectKey());
             if (!previousObjectsDeleted) {
                 throw new ServiceUnavailableBusinessException(
                         "MEDIA_STORAGE_TEMPORARILY_UNAVAILABLE", "이전 이미지 처리 정리 중입니다. 잠시 후 다시 시도해 주세요.");
@@ -261,7 +260,7 @@ public class MediaUploadService {
         // DB가 READY로 커밋된 뒤에만 공유 staging 객체를 지운다. 실패하면 별도 cleanup이 재시도한다.
         // The presigned PUT may still be in flight or replayed until its expiry. Keep the
         // staging key for the scheduled cleanup even if this eager delete currently succeeds.
-        deleteAndConfirmAbsent(bucket, asset.getStagingObjectKey());
+        deleteAndConfirmAbsentStaging(bucket, asset);
         metricsService.recordMediaFinalize(asset.getDomain().name(), "success");
         return buildFinalizeResponse(asset);
     }
@@ -390,6 +389,7 @@ public class MediaUploadService {
         }
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public MediaCleanupTargetReport cleanupExpiredPendingAssets() {
         LocalDateTime cutoff = LocalDateTime.now().minusHours(storageConfig.getMediaPendingRetentionHours());
         List<MediaAsset> expiredAssets = mediaAssetRepository.findByStatusAndUploadExpiresAtBeforeOrderByUploadExpiresAtAscIdAsc(
@@ -405,7 +405,7 @@ public class MediaUploadService {
             if (cleanupClaim == null) {
                 continue;
             }
-            if (cleanupExpiredFinalizeObjects(asset, cleanupClaim)) {
+            if (cleanupExpiredFinalizeObjects(cleanupClaim)) {
                 metricsService.recordMediaCleanup("pending", "deleted");
                 deletedCount++;
             } else {
@@ -428,7 +428,7 @@ public class MediaUploadService {
             if (cleanupClaim == null) {
                 continue;
             }
-            if (cleanupExpiredFinalizeObjects(asset, cleanupClaim)) {
+            if (cleanupExpiredFinalizeObjects(cleanupClaim)) {
                 metricsService.recordMediaCleanup("pending", "deleted");
                 deletedCount++;
             } else {
@@ -441,13 +441,12 @@ public class MediaUploadService {
                 MediaCleanupTarget.PENDING, expiredAssets.size() + expiredFinalizingAssets.size(), deletedCount, errorCount);
     }
 
-    private boolean cleanupExpiredFinalizeObjects(
-            MediaAsset asset,
-            MediaFinalizeClaimService.FinalizeCleanupClaim cleanupClaim) {
+    private boolean cleanupExpiredFinalizeObjects(MediaFinalizeClaimService.FinalizeCleanupClaim cleanupClaim) {
+        MediaAsset asset = cleanupClaim.asset();
         String bucket = asset.getDomain().resolveBucket(storageConfig);
-        boolean allDeleted = deleteAndConfirmAbsent(bucket, asset.getStagingObjectKey());
-        allDeleted &= deleteAndConfirmAbsent(bucket, asset.getFinalizeObjectKey());
-        allDeleted &= deleteAndConfirmAbsent(bucket, asset.getFinalizeFeedObjectKey());
+        boolean allDeleted = deleteAndConfirmAbsentStaging(bucket, asset);
+        allDeleted &= deleteOutputAndConfirmAbsent(bucket, asset.getFinalizeObjectKey());
+        allDeleted &= deleteOutputAndConfirmAbsent(bucket, asset.getFinalizeFeedObjectKey());
         allDeleted &= finalizeAttemptCleanupService.cleanupForAsset(asset.getId());
         return allDeleted && finalizeClaimService.markExpiredCleanupComplete(cleanupClaim);
     }
@@ -471,7 +470,7 @@ public class MediaUploadService {
             for (MediaAsset asset : batch) {
                 afterId = asset.getId();
                 String stagingKey = asset.getStagingObjectKey();
-                if (deleteAndConfirmAbsent(asset.getDomain().resolveBucket(storageConfig), stagingKey)) {
+                if (deleteAndConfirmAbsentStaging(asset.getDomain().resolveBucket(storageConfig), asset)) {
                     mediaAssetRepository.clearReadyStagingObjectKey(
                             asset.getId(),
                             stagingKey,
@@ -489,6 +488,7 @@ public class MediaUploadService {
         return finalizeAttemptCleanupService.cleanupDueAttempts();
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void cleanupDeletedFinalizeTombstones() {
         List<MediaAsset> tombstones = mediaAssetRepository
                 .findByStatusAndFinalizeTokenIsNotNullAndFinalizeLeaseUntilBeforeOrderByFinalizeLeaseUntilAscIdAsc(
@@ -500,14 +500,9 @@ public class MediaUploadService {
             if (cleanupClaim == null) {
                 continue;
             }
-            String bucket = asset.getDomain().resolveBucket(storageConfig);
-            boolean allAbsent = deleteAndConfirmAbsent(bucket, asset.getStagingObjectKey());
-            allAbsent &= deleteAndConfirmAbsent(bucket, asset.getObjectKey());
-            allAbsent &= deleteAndConfirmAbsent(bucket, asset.getFinalizeObjectKey());
-            allAbsent &= deleteAndConfirmAbsent(bucket, asset.getFinalizeFeedObjectKey());
-            allAbsent &= finalizeAttemptCleanupService.cleanupForAsset(asset.getId());
+            boolean allAbsent = deleteTombstoneObjects(cleanupClaim.asset());
             if (allAbsent) {
-                if (asset.getFinalizeCleanupVerifiedAt() == null) {
+                if (cleanupClaim.asset().getFinalizeCleanupVerifiedAt() == null) {
                     finalizeClaimService.updateDeletedTombstoneVerification(cleanupClaim, LocalDateTime.now());
                 } else {
                     finalizeClaimService.clearDeletedTombstone(cleanupClaim);
@@ -518,17 +513,17 @@ public class MediaUploadService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public MediaCleanupTargetReport cleanupUnlinkedReadyAssets() {
         LocalDateTime cutoff = LocalDateTime.now().minusHours(storageConfig.getMediaOrphanRetentionHours());
-        List<MediaAsset> orphanAssets = mediaAssetRepository.findUnlinkedAssetsOlderThan(
-                MediaAssetStatus.READY,
-                cutoff,
-                cleanupPageRequest());
+        PageRequest page = cleanupPageRequest();
+        int scannedCount = 0;
         int deletedCount = 0;
         int errorCount = 0;
-        for (MediaAsset asset : orphanAssets) {
-            if (asset.getDomain() != null) {
+        List<MediaAsset> candidates = mediaAssetRepository.findUnlinkedAssetsOlderThan(MediaAssetStatus.READY, cutoff, page);
+        while (!candidates.isEmpty()) {
+            for (MediaAsset asset : candidates) {
+                scannedCount++;
                 try {
                     var claim = finalizeClaimService.claimUnlinkedMediaForCleanup(
                             asset.getId(), asset.getOwnerUserId(), asset.getDomain(), cutoff).orElse(null);
@@ -545,24 +540,19 @@ public class MediaUploadService {
                     log.warn("Media orphan cleanup failed: assetId={}, cause={}", asset.getId(), ex.getMessage());
                     errorCount++;
                 }
-                continue;
+                if (deletedCount + errorCount == page.getPageSize()) {
+                    return new MediaCleanupTargetReport(MediaCleanupTarget.ORPHAN, scannedCount, deletedCount, errorCount);
+                }
             }
-            MediaAssetStatus previousStatus = asset.getStatus();
-            try {
-                asset.markOrphaned();
-                mediaAssetRepository.save(asset);
-                deleteAssetObject(asset);
-                metricsService.recordMediaCleanup("orphan", "deleted");
-                deletedCount++;
-            } catch (RuntimeException ex) {
-                // 객체 삭제에 실패했으면 ORPHANED로 남기지 않는다. READY 조회 대상에서 빠져 다시 시도되지 않는다.
-                asset.setStatus(previousStatus);
-                metricsService.recordMediaCleanup("orphan", "error");
-                log.warn("Orphan media cleanup failed: assetId={}, cause={}", asset.getId(), ex.getMessage());
-                errorCount++;
+            if (candidates.size() < page.getPageSize()) {
+                break;
             }
+            MediaAsset last = candidates.getLast();
+            // Skipped rows remain READY, so advance by their stable sort keys.
+            candidates = mediaAssetRepository.findUnlinkedAssetsOlderThanAfter(
+                    MediaAssetStatus.READY, cutoff, last.getCreatedAt(), last.getId(), page);
         }
-        return new MediaCleanupTargetReport(MediaCleanupTarget.ORPHAN, orphanAssets.size(), deletedCount, errorCount);
+        return new MediaCleanupTargetReport(MediaCleanupTarget.ORPHAN, scannedCount, deletedCount, errorCount);
     }
 
     private PageRequest cleanupPageRequest() {
@@ -589,33 +579,6 @@ public class MediaUploadService {
     private ServiceUnavailableBusinessException finalizeClaimLost() {
         return new ServiceUnavailableBusinessException(
                 "MEDIA_FINALIZATION_CLAIM_LOST", "이미지 처리 권한이 만료되었습니다. 다시 시도해 주세요.");
-    }
-
-    /** 객체 삭제에 실패하면 {@link StorageOperationException}이 전파되어 markDeleted까지 가지 않는다. */
-    private void deleteAssetObject(MediaAsset asset) {
-        String bucket = asset.getDomain().resolveBucket(storageConfig);
-        boolean finalizationWasActive = asset.getStatus() == MediaAssetStatus.FINALIZING;
-        deleteObject(bucket, asset.getStagingObjectKey());
-        if (asset.getObjectKey() != null && !asset.getObjectKey().isBlank()) {
-            deleteObject(bucket, asset.getObjectKey());
-        }
-        deleteObject(bucket, asset.getFinalizeObjectKey());
-        deleteObject(bucket, asset.getFinalizeFeedObjectKey());
-        if (finalizationWasActive) {
-            asset.setStatus(MediaAssetStatus.DELETED);
-            asset.setFinalizeLeaseUntil(LocalDateTime.now().plusMinutes(15));
-            asset.setFinalizeCleanupVerifiedAt(null);
-        } else {
-            asset.markDeleted();
-        }
-        mediaAssetRepository.save(asset);
-    }
-
-    private void deleteObject(String bucket, String objectKey) {
-        if (objectKey == null || objectKey.isBlank()) {
-            return;
-        }
-        storageStrategy.deleteChecked(bucket, objectKey).block();
     }
 
     /** @return 삭제됐거나 지울 것이 없으면 true, 실패하면 false */
@@ -647,16 +610,68 @@ public class MediaUploadService {
         }
     }
 
+    private boolean deleteAndConfirmAbsentStaging(String bucket, MediaAsset asset) {
+        String stagingKey = asset.getStagingObjectKey();
+        // Direct cheer uploads historically wrote this placeholder to the DB but uploaded only the final object.
+        if (asset.getDomain() == MediaDomain.CHEER && stagingKey != null
+                && Integer.valueOf(0).equals(asset.getDeclaredWidth())
+                && Integer.valueOf(0).equals(asset.getDeclaredHeight())
+                && LEGACY_CHEER_STAGING_PLACEHOLDER.matcher(stagingKey).matches()) {
+            return true;
+        }
+        if (!isSafeStagingKey(stagingKey)) {
+            log.error("Media staging key requires manual review; storage object retained");
+            return false;
+        }
+        return MediaAsset.CLEARED_STAGING_OBJECT_KEY.equals(stagingKey)
+                || deleteAndConfirmAbsent(bucket, stagingKey);
+    }
+
+    private boolean isSafeStagingKey(String stagingKey) {
+        return stagingKey == null || stagingKey.isBlank() || MediaAsset.CLEARED_STAGING_OBJECT_KEY.equals(stagingKey)
+                || (stagingKey.startsWith("media/staging/") && stagingKey.length() > "media/staging/".length());
+    }
+
     private boolean cleanupTombstoneObjects(MediaFinalizeClaimService.FinalizeCleanupClaim claim) {
-        MediaAsset asset = claim.asset();
-        String bucket = asset.getDomain().resolveBucket(storageConfig);
-        boolean allAbsent = deleteAndConfirmAbsent(bucket, asset.getStagingObjectKey());
-        allAbsent &= deleteAndConfirmAbsent(bucket, asset.getObjectKey());
-        allAbsent &= deleteAndConfirmAbsent(bucket, asset.getFinalizeObjectKey());
-        allAbsent &= deleteAndConfirmAbsent(bucket, asset.getFinalizeFeedObjectKey());
-        allAbsent &= finalizeAttemptCleanupService.cleanupForAsset(asset.getId());
+        boolean allAbsent = deleteTombstoneObjects(claim.asset());
         finalizeClaimService.updateDeletedTombstoneVerification(
                 claim, allAbsent ? LocalDateTime.now() : null);
         return allAbsent;
+    }
+
+    private boolean deleteTombstoneObjects(MediaAsset asset) {
+        String bucket = asset.getDomain().resolveBucket(storageConfig);
+        try {
+            if (mediaAssetLinkRepository.existsByAssetId(asset.getId())) {
+                log.warn("Media tombstone cleanup deferred because the asset may still be referenced: assetId={}", asset.getId());
+                return false;
+            }
+        } catch (RuntimeException exception) {
+            log.warn("Media tombstone reference check will retry: assetId={}, cause={}",
+                    asset.getId(), exception.getClass().getSimpleName());
+            return false;
+        }
+        boolean allAbsent = true;
+        allAbsent &= deleteOutputAndConfirmAbsent(bucket, asset.getObjectKey());
+        allAbsent &= deleteOutputAndConfirmAbsent(bucket, asset.getFinalizeObjectKey());
+        allAbsent &= deleteOutputAndConfirmAbsent(bucket, asset.getFinalizeFeedObjectKey());
+        allAbsent &= finalizeAttemptCleanupService.cleanupForAsset(asset.getId());
+        // A presigned PUT can still finish while output cleanup is running. Check staging last,
+        // so that any late object is deleted before its tombstone can be cleared.
+        allAbsent &= deleteAndConfirmAbsentStaging(bucket, asset);
+        return allAbsent;
+    }
+
+    private boolean deleteOutputAndConfirmAbsent(String bucket, String key) {
+        return canDeleteOutput(bucket, key) && deleteAndConfirmAbsent(bucket, key);
+    }
+
+    private boolean canDeleteOutput(String bucket, String key) {
+        try {
+            return !cleanupReferences.hasReference(bucket, key);
+        } catch (RuntimeException exception) {
+            log.warn("Media output reference check will retry: cause={}", exception.getClass().getSimpleName());
+            return false;
+        }
     }
 }

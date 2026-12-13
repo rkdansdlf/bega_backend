@@ -142,7 +142,7 @@ public class DmRoomService {
     @Transactional(readOnly = true)
     public List<DmRoomDto.InboxItem> getMyRooms(Long userId) {
         requireCurrentUserId(userId);
-        List<DmRoom> rooms = dmRoomRepository.findAllByParticipantId(userId);
+        List<DmRoom> rooms = dmRoomRepository.findAllUnblockedByParticipantId(userId);
         if (rooms.isEmpty()) {
             return List.of();
         }
@@ -150,7 +150,10 @@ public class DmRoomService {
         List<Long> roomIds = rooms.stream().map(DmRoom::getId).toList();
         Map<Long, DmMessage> latestByRoom = dmMessageRepository.findLatestMessagePerRoom(roomIds)
                 .stream()
-                .collect(Collectors.toMap(DmMessage::getRoomId, Function.identity(), (a, b) -> a));
+                .collect(Collectors.toMap(
+                        DmMessage::getRoomId,
+                        Function.identity(),
+                        (a, b) -> a.getId() >= b.getId() ? a : b));
         Set<Long> unreadRoomIds = new HashSet<>(
                 dmMessageRepository.findUnreadRoomIdsForParticipant(userId, roomIds));
 

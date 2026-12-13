@@ -62,10 +62,9 @@ public class EmailService {
         String confirmationLink = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/oauth/email/confirm")
                 .queryParam("challengeId", challengeId)
-                .queryParam("token", rawToken)
                 .build()
                 .encode()
-                .toUriString();
+                .toUriString() + "#token=" + UriUtils.encode(rawToken, StandardCharsets.UTF_8);
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
         message.setSubject("[BEGA] 소셜 가입 이메일 확인");

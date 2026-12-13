@@ -279,10 +279,21 @@ public class PayoutClaimService {
         if (candidate == null) {
             return ClaimedPayout.none();
         }
-        PaymentTransaction payment = lockPayment(candidate.getPaymentTransactionId());
+        PaymentTransaction payment = paymentTransactionRepository
+                .findByIdForUpdate(candidate.getPaymentTransactionId())
+                .orElse(null);
         PayoutTransaction payout = payoutTransactionRepository.findByIdForUpdate(payoutId).orElse(null);
         if (payout == null || payout.getStatus() != SettlementStatus.REQUESTED) {
             return ClaimedPayout.none();
+        }
+        if (payment == null) {
+            reconciliationCaseRecorder.record(
+                    null,
+                    null,
+                    candidate.getPaymentTransactionId(),
+                    MateLinkReconciliationReasonCode.PAYMENT_TRANSACTION_MISSING);
+            holdPayoutWithoutPayment(payout, "원 결제 트랜잭션을 찾을 수 없어 지급 수동 대사가 필요합니다.");
+            return new ClaimedPayout(null, payout, ClaimAction.NONE);
         }
         if (PayoutStateService.MANUAL_RECONCILIATION_FAILURE_CODE.equals(payout.getFailureCode())) {
             return new ClaimedPayout(payment, payout, ClaimAction.NONE);

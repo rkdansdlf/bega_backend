@@ -102,8 +102,8 @@ class ReissueServiceTest {
                     .extracting(ILoggingEvent::getFormattedMessage)
                     .singleElement()
                     .asString()
-                    .contains("security_event=REFRESH_REISSUE_REJECT", "email=[REDACTED]", "userId=1", "ip=127.0.0.1")
-                    .doesNotContain(email);
+                    .contains("security_event=REFRESH_REISSUE_REJECT", "email=[REDACTED]", "userId=1", "ip=[REDACTED]")
+                    .doesNotContain(email, "127.0.0.1");
         } finally {
             logger.detachAppender(appender);
             appender.stop();
@@ -175,11 +175,32 @@ class ReissueServiceTest {
         when(revocationService.revokeSessionAfterReuse(17L, "session-17"))
                 .thenReturn(new RefreshTokenRevocationService.RevokedRefreshSessions(17L, user.getEmail()));
 
-        assertThatThrownBy(() -> service.reissue(refreshToken, request, tokens -> { }))
-                .isInstanceOfSatisfying(BadRequestBusinessException.class, exception -> {
-                    assertThat(exception.getCode()).isEqualTo("REFRESH_TOKEN_REUSE_DETECTED");
-                    assertThat(exception.getMessage()).contains("해당 세션");
-                });
+        Logger logger = (Logger) LoggerFactory.getLogger(ReissueService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThatThrownBy(() -> service.reissue(refreshToken, request, tokens -> { }))
+                    .isInstanceOfSatisfying(BadRequestBusinessException.class, exception -> {
+                        assertThat(exception.getCode()).isEqualTo("REFRESH_TOKEN_REUSE_DETECTED");
+                        assertThat(exception.getMessage()).contains("해당 세션");
+                    });
+
+            assertThat(appender.list)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .singleElement()
+                    .asString()
+                    .contains(
+                            "security_event=REFRESH_REISSUE_REJECT",
+                            "code=REFRESH_TOKEN_REUSE_DETECTED",
+                            "email=[REDACTED]",
+                            "userId=17",
+                            "ip=[REDACTED]")
+                    .doesNotContain(user.getEmail(), "127.0.0.1");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
 
         verify(revocationService).revokeSessionAfterReuse(17L, "session-17");
         verify(revocationService, never()).revokeAllSessionsAfterReuse(17L);

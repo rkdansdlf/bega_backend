@@ -1,5 +1,6 @@
 package com.example.stadium.service;
 
+import com.example.auth.repository.UserRepository;
 import com.example.stadium.dto.PlaceDto;
 import com.example.stadium.dto.StadiumDetailDto;
 import com.example.stadium.dto.StadiumDto;
@@ -37,6 +38,9 @@ class StadiumServiceTest {
 
     @Mock
     private PlaceRepository placeRepository;
+
+    @Mock
+    private UserRepository userRepository;
 
     @Mock
     private UserStadiumFavoriteRepository favoriteRepository;

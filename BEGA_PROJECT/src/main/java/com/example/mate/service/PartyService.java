@@ -16,6 +16,7 @@ import com.example.mate.dto.PartyDTO;
 import com.example.mate.entity.Party;
 import com.example.mate.entity.PartyApplication;
 import com.example.mate.exception.InvalidApplicationStatusException;
+import com.example.mate.exception.InvalidPartySearchQueryException;
 import com.example.mate.exception.PartyFullException;
 import com.example.mate.exception.PartyNotFoundException;
 import com.example.mate.repository.PartyApplicationRepository;
@@ -23,6 +24,7 @@ import com.example.mate.repository.PartyRepository;
 import com.example.kbo.util.TeamCodeNormalizer;
 import com.example.kbo.util.TicketTeamNormalizer;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -36,6 +38,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -230,48 +233,50 @@ public class PartyService {
 
     // 상태별 파티 조회
     @Transactional(readOnly = true)
-    public List<PartyDTO.PublicResponse> getPartiesByStatus(Party.PartyStatus status, Long currentUserId) {
-        List<Party> visibleParties = filterVisiblePublicParties(
-                partyRepository.findByStatusOrderByCreatedAtDesc(status),
-                currentUserId);
-        List<PartyDTO.PublicResponse> responses = partyMapper.toPublicResponses(visibleParties);
-        applyFavoriteState(responses, currentUserId);
-        return responses;
+    public Page<PartyDTO.PublicResponse> getPartiesByStatus(
+            Party.PartyStatus status,
+            Long currentUserId,
+            Pageable pageable) {
+        Page<Party> parties = partyRepository.findVisiblePublicPartiesWithCriteria(
+                null, null, null, null, List.of(), status, null, null, currentUserId, pageable);
+        return toPublicResponsePage(parties, currentUserId);
     }
 
     @Transactional(readOnly = true)
-    public List<PartyDTO.PublicResponse> getPartiesByHostHandle(String handle, Long currentUserId) {
+    public Page<PartyDTO.PublicResponse> getPartiesByHostHandle(
+            String handle,
+            Long currentUserId,
+            Pageable pageable) {
         UserEntity host = HandleNormalizer.candidates(handle).stream()
                 .map(userRepository::findByHandle)
                 .flatMap(java.util.Optional::stream)
                 .findFirst()
                 .orElseThrow(() -> new UserNotFoundException("handle", handle));
         publicVisibilityVerifier.validate(host, currentUserId, "파티");
-        Long hostId = host.getId();
-        List<PartyDTO.PublicResponse> responses = partyMapper.toPublicResponses(partyRepository.findByHostId(hostId));
-        applyFavoriteState(responses, currentUserId);
-        return responses;
+        Page<Party> parties = partyRepository.findVisiblePublicPartiesWithCriteria(
+                null, null, null, null, List.of(), null, host.getId(), null, currentUserId, pageable);
+        return toPublicResponsePage(parties, currentUserId);
     }
 
     // 검색
     @Transactional(readOnly = true)
-    public List<PartyDTO.PublicResponse> searchParties(String query, Long currentUserId) {
-        List<Party> visibleParties = filterVisiblePublicParties(partyRepository.searchParties(query), currentUserId);
-        List<PartyDTO.PublicResponse> responses = partyMapper.toPublicResponses(visibleParties);
-        applyFavoriteState(responses, currentUserId);
-        return responses;
+    public Page<PartyDTO.PublicResponse> searchParties(String query, Long currentUserId, Pageable pageable) {
+        if (query == null || query.isBlank()) {
+            throw new InvalidPartySearchQueryException();
+        }
+
+        Page<Party> parties = partyRepository.findVisiblePublicPartiesWithCriteria(
+                null, null, null, query, List.of(), null, null, null, currentUserId, pageable);
+        return toPublicResponsePage(parties, currentUserId);
     }
 
     // 경기 날짜 이후 파티 조회
     @Transactional(readOnly = true)
-    public List<PartyDTO.PublicResponse> getUpcomingParties(Long currentUserId) {
+    public Page<PartyDTO.PublicResponse> getUpcomingParties(Long currentUserId, Pageable pageable) {
         LocalDate today = LocalDate.now();
-        List<Party> visibleParties = filterVisiblePublicParties(
-                partyRepository.findByGameDateAfterOrderByGameDateAsc(today),
-                currentUserId);
-        List<PartyDTO.PublicResponse> responses = partyMapper.toPublicResponses(visibleParties);
-        applyFavoriteState(responses, currentUserId);
-        return responses;
+        Page<Party> parties = partyRepository.findVisiblePublicPartiesWithCriteria(
+                null, null, null, null, List.of(), null, null, today, currentUserId, pageable);
+        return toPublicResponsePage(parties, currentUserId);
     }
 
     @Transactional(readOnly = true)
@@ -436,6 +441,12 @@ public class PartyService {
                 response.setFavorited(response.getId() != null && favoritePartyIds.contains(response.getId())));
     }
 
+    private Page<PartyDTO.PublicResponse> toPublicResponsePage(Page<Party> parties, Long currentUserId) {
+        List<PartyDTO.PublicResponse> responses = partyMapper.toPublicResponses(parties.getContent());
+        applyFavoriteState(responses, currentUserId);
+        return new PageImpl<>(responses, parties.getPageable(), parties.getTotalElements());
+    }
+
     private List<Party> filterVisiblePublicParties(List<Party> parties, Long currentUserId) {
         if (parties == null || parties.isEmpty()) {
             return List.of();
@@ -595,8 +606,10 @@ public class PartyService {
 
         // 3. 두 리스트 합치기 (중복 제거)
         List<Party> allParties = new java.util.ArrayList<>(hostedParties);
+        Set<Long> includedPartyIds = new HashSet<>();
+        hostedParties.forEach(party -> includedPartyIds.add(party.getId()));
         participatedParties.forEach(party -> {
-            if (allParties.stream().noneMatch(p -> p.getId().equals(party.getId()))) {
+            if (includedPartyIds.add(party.getId())) {
                 allParties.add(party);
             }
         });

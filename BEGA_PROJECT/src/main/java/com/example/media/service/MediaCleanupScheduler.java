@@ -26,10 +26,19 @@ public class MediaCleanupScheduler {
             return;
         }
         log.debug("Running media cleanup scheduler");
-        mediaUploadService.cleanupExpiredPendingAssets();
-        mediaUploadService.cleanupExpiredFinalizeAttempts();
-        mediaUploadService.cleanupReadyStagingObjects();
-        mediaUploadService.cleanupDeletedFinalizeTombstones();
-        mediaUploadService.cleanupUnlinkedReadyAssets();
+        runStage("expired_pending", mediaUploadService::cleanupExpiredPendingAssets);
+        runStage("finalize_attempts", mediaUploadService::cleanupExpiredFinalizeAttempts);
+        runStage("ready_staging", mediaUploadService::cleanupReadyStagingObjects);
+        runStage("deleted_tombstones", mediaUploadService::cleanupDeletedFinalizeTombstones);
+        runStage("unlinked_ready", mediaUploadService::cleanupUnlinkedReadyAssets);
+    }
+
+    private void runStage(String stage, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException exception) {
+            log.error("Scheduled media cleanup stage failed: stage={}, cause={}",
+                    stage, exception.getClass().getSimpleName());
+        }
     }
 }

@@ -15,6 +15,6 @@ public interface UserStadiumFavoriteRepository extends JpaRepository<UserStadium
 
     boolean existsByUserIdAndStadiumId(Long userId, String stadiumId);
 
-    @Transactional("stadiumTransactionManager")
+    @Transactional
     void deleteByUserIdAndStadiumId(Long userId, String stadiumId);
 }

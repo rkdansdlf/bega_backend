@@ -71,6 +71,8 @@ public class BegaDiaryService {
     private final SeatViewService seatViewService;
     private final MediaLinkService mediaLinkService;
     private final AchievementService achievementService;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     // 전체 다이어리 조회
     public List<DiaryResponseDto> getAllDiaries(Long userId) {
@@ -214,7 +216,7 @@ public class BegaDiaryService {
         }
 
         try {
-            BegaDiary diary = requireOwnedDiary(diaryId, userId);
+            requireOwnedDiary(diaryId, userId);
 
             // 이미지 업로드
             List<String> uploadedPaths = imageService.uploadDiaryImages(userId, diaryId, images)
@@ -223,6 +225,9 @@ public class BegaDiaryService {
             if (uploadedPaths == null || uploadedPaths.isEmpty()) {
                 return CompletableFuture.completedFuture(List.of());
             }
+
+            BegaDiary diary = requireOwnedDiaryForUpdate(diaryId, userId);
+            entityManager.refresh(diary, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
 
             // DB 업데이트 (기존 이미지 + 새 이미지)
             List<String> allPaths = new ArrayList<>();
@@ -244,6 +249,7 @@ public class BegaDiaryService {
                     diary.getSeatRow(),
                     diary.getSeatNumber());
 
+            mediaLinkService.syncDiaryLinks(diaryId, userId, allPaths);
             diaryRepository.save(diary);
             log.info("✅ [Async] 다이어리 이미지 업로드 및 DB 업데이트 성공: diaryId={}, 총 경로 수={}", diaryId, allPaths.size());
             return CompletableFuture.completedFuture(Objects.requireNonNull(uploadedPaths));
@@ -261,7 +267,7 @@ public class BegaDiaryService {
         if (id == null) {
             throw new IllegalArgumentException("Diary ID cannot be null");
         }
-        BegaDiary diary = requireOwnedDiary(id, userId);
+        BegaDiary diary = requireOwnedDiaryForUpdate(id, userId);
 
         DiaryType diaryType = resolveDiaryType(requestDto.getType(), diary.getType());
         DiaryEmoji mood = resolveMood(requestDto.getEmojiName(), diaryType);
@@ -281,6 +287,15 @@ public class BegaDiaryService {
         List<String> normalizedPhotoPaths = diaryType == DiaryType.ATTENDED
                 ? normalizeDiaryPhotoPathsForUpdate(requestDto.getPhotos(), userId, diary.getId())
                 : List.of();
+        List<String> removedUnmanagedPaths = diary.getPhotoUrls() == null ? List.of() : diary.getPhotoUrls().stream()
+                .filter(StringUtils::hasText)
+                .filter(path -> normalizedPhotoPaths.stream().noneMatch(desired -> path.equals(desired)
+                        || imageService.sameDiaryStorageObject(path, desired)))
+                .filter(path -> !MediaDomain.DIARY.isManagedPath(path))
+                .toList();
+        if (!removedUnmanagedPaths.isEmpty()) {
+            imageService.deleteDiaryImages(removedUnmanagedPaths, userId, diary.getId()).block();
+        }
         mediaLinkService.resolveReadyAssets(userId, MediaDomain.DIARY, normalizedPhotoPaths);
 
         diary.updateDiary(
@@ -318,14 +333,10 @@ public class BegaDiaryService {
         if (id == null) {
             throw new IllegalArgumentException("Diary ID cannot be null");
         }
-        BegaDiary diary = requireOwnedDiary(id, userId);
+        BegaDiary diary = requireOwnedDiaryForUpdate(id, userId);
 
         if (diary.getPhotoUrls() != null && !diary.getPhotoUrls().isEmpty()) {
-            try {
-                imageService.deleteDiaryImages(diary.getPhotoUrls(), userId, diary.getId()).block();
-            } catch (Exception e) {
-                log.error("이미지 삭제 실패 (다이어리는 삭제됨): diaryId={}", id, e);
-            }
+            imageService.deleteDiaryImages(diary.getPhotoUrls(), userId, diary.getId()).block();
         }
 
         seatViewService.deleteByDiaryId(id);
@@ -663,6 +674,13 @@ public class BegaDiaryService {
             throw new DiaryNotFoundException(diaryId);
         }
         return diaryRepository.findByIdAndUserId(diaryId, userId)
+                .orElseThrow(() -> new DiaryNotFoundException(diaryId));
+    }
+
+    private BegaDiary requireOwnedDiaryForUpdate(Long diaryId, Long userId) {
+        if (diaryId == null) throw new IllegalArgumentException("Diary ID cannot be null");
+        if (userId == null) throw new DiaryNotFoundException(diaryId);
+        return diaryRepository.findOwnedByIdForUpdate(diaryId, userId)
                 .orElseThrow(() -> new DiaryNotFoundException(diaryId));
     }
 

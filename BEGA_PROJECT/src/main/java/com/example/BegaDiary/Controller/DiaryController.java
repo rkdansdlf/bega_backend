@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
+
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -215,7 +218,10 @@ public class DiaryController {
     public ResponseEntity<List<SeatViewPhotoDto>> getSeatViewPhotos(
             @RequestParam String stadium,
             @RequestParam(required = false) String section,
+            @Parameter(description = "1–100; 기본값 9; 범위 밖은 400",
+                    schema = @Schema(type = "integer", format = "int32", minimum = "1", maximum = "100", defaultValue = "9"))
             @RequestParam(defaultValue = "9") int limit) {
+        SeatViewService.validatePublicSeatViewLimit(limit);
         List<SeatViewPhotoDto> photos = diaryService.getSeatViewPhotos(stadium, section, limit);
         return ResponseEntity.ok(photos);
     }

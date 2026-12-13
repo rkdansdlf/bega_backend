@@ -25,6 +25,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.example.cheerboard.storage.config.StorageConfig;
+import static org.mockito.Mockito.when;
 
 @DataJpaTest(properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop"})
 @Import({CheerMediaPurgeReservation.class, MediaLinkService.class})
@@ -36,6 +39,7 @@ class CheerMediaPurgeReservationTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManager entityManager;
     @Autowired JdbcTemplate jdbc;
+    @MockitoBean StorageConfig storageConfig;
 
     private MediaAsset ready(String key) {
         return assets.saveAndFlush(MediaAsset.builder().ownerUserId(17L).domain(MediaDomain.CHEER)
@@ -78,6 +82,29 @@ class CheerMediaPurgeReservationTest {
                 .isInstanceOf(ConflictBusinessException.class);
         assertThat(asset.getStatus()).isEqualTo(MediaAssetStatus.READY);
         assertThatThrownBy(() -> reservation.reserve(101L, List.of("media/chat/17/foreign.webp")))
+                .isInstanceOf(ConflictBusinessException.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "/media/diary/17/foreign.webp", "bucket/media/diary/17/foreign.webp",
+            "/bucket/media/diary/17/foreign.webp", "bucket/media/cheer/17/foreign.webp"
+    })
+    void reservationRejectsUnverifiedManagedPathAliases(String path) {
+        when(storageConfig.getCheerBucket()).thenReturn("bucket");
+        assertThatThrownBy(() -> reservation.reserve(101L, List.of(path)))
+                .isInstanceOf(ConflictBusinessException.class);
+    }
+
+    @Test
+    void reservationAllowsLegacyKeyWhoseInnerDirectoryIsNamedMedia() {
+        when(storageConfig.getCheerBucket()).thenReturn("bucket");
+        reservation.reserve(101L, List.of("posts/101/media/photo.webp"));
+    }
+
+    @Test
+    void missingBucketKeepsAmbiguousManagedAliasesOnHold() {
+        assertThatThrownBy(() -> reservation.reserve(101L, List.of("bucket/media/diary/17/foreign.webp")))
                 .isInstanceOf(ConflictBusinessException.class);
     }
 

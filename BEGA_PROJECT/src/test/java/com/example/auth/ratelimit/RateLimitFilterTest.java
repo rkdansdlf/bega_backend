@@ -208,6 +208,217 @@ class RateLimitFilterTest {
     }
 
     @Test
+    void publicSeatViewsGetAndHeadShareFailClosedIpBudget() throws Exception {
+        doRequest("GET", "/api/diary/seat-views", "203.0.113.82");
+        doRequest("HEAD", "/api/diary/seat-views", "203.0.113.82");
+        verify(rateLimitService, org.mockito.Mockito.times(2)).isAllowed(
+                eq("rate:limit:public:seat-views:GET:/api/diary/seat-views:203.0.113.82"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicMatchRangeGetAndHeadShareFailClosedIpBudget() throws Exception {
+        doRequest("GET", "/api/matches/range", "203.0.113.88");
+        doRequest("HEAD", "/api/matches/range", "203.0.113.88");
+
+        verify(rateLimitService, org.mockito.Mockito.times(2)).isAllowed(
+                eq("rate:limit:public:match-range:GET:/api/matches/range:203.0.113.88"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicMatchRangeMatrixParameterCannotBypassIpBudget() throws Exception {
+        doRequest("GET", "/api/matches/range;v=1", "203.0.113.92");
+
+        verify(rateLimitService).isAllowed(
+                eq("rate:limit:public:match-range:GET:/api/matches/range:203.0.113.92"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicMatchRangeEncodedPathSegmentCannotBypassIpBudget() throws Exception {
+        doRequest("GET", "/api/matches/%72ange", "203.0.113.93");
+
+        verify(rateLimitService).isAllowed(
+                eq("rate:limit:public:match-range:GET:/api/matches/range:203.0.113.93"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicMatchRangeEncodedSlashInMatrixParameterCannotBypassIpBudget() throws Exception {
+        doRequest("GET", "/api/matches/range;v=1%2F2", "203.0.113.94");
+
+        verify(rateLimitService).isAllowed(
+                eq("rate:limit:public:match-range:GET:/api/matches/range:203.0.113.94"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicMatchRangeReadReturns429WhenBudgetIsExhausted() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(false);
+
+        MockHttpServletResponse response = doRequest("GET", "/api/matches/range", "203.0.113.89");
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        assertThat(response.getContentAsString()).contains("RATE_LIMITED");
+    }
+
+    @Test
+    void publicMatchRangeReadFailsClosedWhenRedisIsUnavailable() throws Exception {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        when(redis.execute(any(), org.mockito.ArgumentMatchers.anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RuntimeException("unavailable"));
+        var realFilter = new RateLimitFilter(new RateLimitService(redis), clientIpResolver,
+                authSecurityMonitoringService, new ObjectMapper());
+        var request = new MockHttpServletRequest("GET", "/api/matches/range");
+        request.setRemoteAddr("203.0.113.90");
+        var response = new MockHttpServletResponse();
+        FilterChain chain = org.mockito.Mockito.mock(FilterChain.class);
+
+        realFilter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void publicMatchRangeRuleDoesNotMatchNeighboringPaths() throws Exception {
+        doRequest("GET", "/api/matches/range-extra", "203.0.113.91");
+        doRequest("GET", "/api/matches/range/other", "203.0.113.91");
+
+        verifyNoInteractions(rateLimitService, authSecurityMonitoringService);
+    }
+
+    @Test
+    void rejectedPublicSeatViewReadReturns429() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(false);
+        MockHttpServletResponse response = doRequest("GET", "/api/diary/seat-views", "203.0.113.83");
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        assertThat(response.getContentAsString()).contains("RATE_LIMITED");
+    }
+
+    @Test
+    void publicSeatViewReadDoesNotReachControllerWhenRedisFails() throws Exception {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        when(redis.execute(any(), org.mockito.ArgumentMatchers.anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RuntimeException("unavailable"));
+        var realFilter = new RateLimitFilter(new RateLimitService(redis), clientIpResolver,
+                authSecurityMonitoringService, new ObjectMapper());
+        var request = new MockHttpServletRequest("GET", "/api/diary/seat-views");
+        request.setRemoteAddr("203.0.113.83");
+        var response = new MockHttpServletResponse();
+        FilterChain chain = org.mockito.Mockito.mock(FilterChain.class);
+
+        realFilter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void publicSeatViewRuleDoesNotMatchOtherPaths() throws Exception {
+        doRequest("GET", "/api/diary/seat-views-other", "203.0.113.84");
+        verify(rateLimitService, never()).isAllowed(anyString(), anyInt(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    void publicPartyListRoutesShareOneFailClosedIpBudget() throws Exception {
+        doRequest("GET", "/api/parties", "203.0.113.85");
+        doRequest("GET", "/api/parties/status/PENDING", "203.0.113.85");
+        doRequest("GET", "/api/parties/profile/example", "203.0.113.85");
+        doRequest("GET", "/api/parties/search", "203.0.113.85");
+        doRequest("HEAD", "/api/parties/upcoming", "203.0.113.85");
+
+        verify(rateLimitService, org.mockito.Mockito.times(5)).isAllowed(
+                eq("rate:limit:public:party-list:GET:/api/parties/public-list:203.0.113.85"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicPartyRootRuleDoesNotMatchOtherPartyPaths() throws Exception {
+        doRequest("GET", "/api/parties-extra", "203.0.113.85");
+        doRequest("GET", "/api/parties/1", "203.0.113.85");
+
+        verifyNoInteractions(rateLimitService, authSecurityMonitoringService);
+    }
+
+    @Test
+    void rejectedPublicPartyListReadReturns429() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(false);
+
+        MockHttpServletResponse response = doRequest("GET", "/api/parties/search", "203.0.113.86");
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        assertThat(response.getContentAsString()).contains("RATE_LIMITED");
+        verify(authSecurityMonitoringService, never()).recordAuthRateLimitReject();
+    }
+
+    @Test
+    void publicPartyListReadsFailClosedWhenRedisIsUnavailable() throws Exception {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        when(redis.execute(any(), org.mockito.ArgumentMatchers.anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RuntimeException("unavailable"));
+        var realFilter = new RateLimitFilter(new RateLimitService(redis), clientIpResolver,
+                authSecurityMonitoringService, new ObjectMapper());
+        var request = new MockHttpServletRequest("GET", "/api/parties");
+        request.setRemoteAddr("203.0.113.87");
+        var response = new MockHttpServletResponse();
+        FilterChain chain = org.mockito.Mockito.mock(FilterChain.class);
+
+        realFilter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void publicHostReviewPagesShareOneFailClosedIpBudget() throws Exception {
+        doRequest("GET", "/api/reviews/host/first-host", "203.0.113.95");
+        doRequest("HEAD", "/api/reviews/host/second-host", "203.0.113.95");
+        doRequest("GET", "/api/reviews/host/third-host", "203.0.113.97");
+
+        verify(rateLimitService, org.mockito.Mockito.times(2)).isAllowed(
+                eq("rate:limit:public:host-reviews:GET:/api/reviews/host/:203.0.113.95"),
+                eq(60), eq(60), eq(true));
+        verify(rateLimitService).isAllowed(
+                eq("rate:limit:public:host-reviews:GET:/api/reviews/host/:203.0.113.97"),
+                eq(60), eq(60), eq(true));
+    }
+
+    @Test
+    void publicHostReviewRateLimitDoesNotMatchNeighboringPaths() throws Exception {
+        doRequest("GET", "/api/reviews/hostile/handle", "203.0.113.98");
+
+        verifyNoInteractions(rateLimitService, authSecurityMonitoringService);
+    }
+
+    @Test
+    void publicHostReviewReadsFailClosedWhenRedisIsUnavailable() throws Exception {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        when(redis.execute(any(), org.mockito.ArgumentMatchers.anyList(), anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new RuntimeException("unavailable"));
+        var realFilter = new RateLimitFilter(new RateLimitService(redis), clientIpResolver,
+                authSecurityMonitoringService, new ObjectMapper());
+        var request = new MockHttpServletRequest("GET", "/api/reviews/host/host-handle");
+        request.setRemoteAddr("203.0.113.96");
+        var response = new MockHttpServletResponse();
+        FilterChain chain = org.mockito.Mockito.mock(FilterChain.class);
+
+        realFilter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isEqualTo(429);
+        assertThat(response.getHeader("Retry-After")).isEqualTo("60");
+        assertThat(response.getContentAsString()).contains("RATE_LIMITED");
+        verifyNoInteractions(chain);
+    }
+
+    @Test
     void publicHomeReadsShareOneFailClosedIpBudget() throws Exception {
         doRequest("GET", "/api/home/bootstrap", "203.0.113.80");
         doRequest("HEAD", "/api/home/widgets", "203.0.113.80");

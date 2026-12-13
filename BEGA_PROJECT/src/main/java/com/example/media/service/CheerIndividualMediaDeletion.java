@@ -3,6 +3,7 @@ package com.example.media.service;
 import com.example.common.validation.OwnerIdentity;
 import com.example.auth.repository.UserRepository;
 import com.example.BegaDiary.Repository.SeatViewPhotoRepository;
+import com.example.BegaDiary.Repository.BegaDiaryRepository;
 import com.example.cheerboard.repo.CheerReportRepo;
 import com.example.cheerboard.storage.repository.PostImageRepository;
 import com.example.cheerboard.storage.config.StorageConfig;
@@ -34,6 +35,7 @@ public class CheerIndividualMediaDeletion {
     private final UserRepository users;
     private final CheerReportRepo reports;
     private final SeatViewPhotoRepository seatViewPhotos;
+    private final BegaDiaryRepository diaries;
     private final StorageConfig storageConfig;
     private final EntityManager entityManager;
 
@@ -68,7 +70,7 @@ public class CheerIndividualMediaDeletion {
                 || asset.getDomain() != MediaDomain.CHEER || asset.getStatus() != MediaAssetStatus.READY
                 || links.countCheerPostLink(asset.getId(), postId) != 1
                 || hasSeatViewReference(path)
-                || images.countOtherImageReferences(imageId, path) != 0) {
+                || hasOtherImageReference(imageId, path)) {
             throw conflict();
         }
         LocalDateTime now = LocalDateTime.now();
@@ -93,6 +95,18 @@ public class CheerIndividualMediaDeletion {
         String shortest = aliases.stream().min(java.util.Comparator.comparingInt(String::length)).orElseThrow();
         return seatViewPhotos.existsByTrimmedStoragePathIn(aliases)
                 || seatViewPhotos.existsPossiblyReferencingStoragePath(shortest);
+    }
+
+    private boolean hasOtherImageReference(Long imageId, String path) {
+        var aliases = StorageObjectKey.aliases(storageConfig.getCheerBucket(), path);
+        String shortest = aliases.stream().min(java.util.Comparator.comparingInt(String::length)).orElseThrow();
+        if (shortest.isEmpty()) throw conflict();
+        // DB TRIM does not cover all whitespace accepted by the storage key resolver.
+        String substring = shortest.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return images.countOtherImageReferences(imageId, aliases, substring) != 0
+                || images.countPossibleChatImageReferences(substring) != 0
+                || users.countPossibleProfileImageReferences(substring) != 0
+                || diaries.countPossiblePhotoReferences(substring) != 0;
     }
 
     private ConflictBusinessException conflict() {

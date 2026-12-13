@@ -28,6 +28,18 @@ public interface PartyRepositoryCustom {
                         Long currentUserId,
                         Pageable pageable);
 
+        Page<Party> findVisiblePublicPartiesWithCriteria(
+                        String teamId,
+                        String stadium,
+                        LocalDate gameDate,
+                        String query,
+                        List<Party.PartyStatus> excludedStatuses,
+                        PartyStatus status,
+                        Long hostId,
+                        LocalDate gameDateAfter,
+                        Long currentUserId,
+                        Pageable pageable);
+
         Page<Party> findMyHistory(
                         Long userId,
                         List<PartyStatus> statuses,

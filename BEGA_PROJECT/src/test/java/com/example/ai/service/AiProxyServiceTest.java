@@ -1,5 +1,8 @@
 package com.example.ai.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.ai.exception.AiProxyException;
 import com.example.ai.config.AiServiceSettings;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -8,9 +11,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpExchange;
@@ -19,11 +24,16 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import reactor.core.publisher.Mono;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -526,6 +536,100 @@ class AiProxyServiceTest {
                     assertThat(ex.getCode()).isEqualTo("AI_UPSTREAM_CONNECTION_FAILED");
                     assertThat(ex.getMessage()).isEqualTo("AI 서비스 연결에 실패했습니다.");
                 });
+    }
+
+    @Test
+    void invalidServiceUrlCredentialsAreNotWrittenToLogs() {
+        String secret = "ai-service-url-secret-sentinel";
+        String invalidUrl = "http://operator:" + secret + "@invalid host";
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        AiServiceSettings settings = new AiServiceSettings(environment, invalidUrl, "proxy-token");
+        WebClient.Builder builder = Mockito.mock(WebClient.Builder.class);
+        Mockito.when(builder.clientConnector(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.baseUrl(Mockito.anyString()))
+                .thenThrow(new IllegalArgumentException("Invalid base URL: " + invalidUrl));
+        AiProxyService service = new AiProxyService(settings, builder, Duration.ofSeconds(1));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AiProxyService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThatThrownBy(() -> service.forwardJson("/ai/chat/completion", "{}"))
+                    .isInstanceOf(AiProxyException.class)
+                    .satisfies(throwable -> {
+                        AiProxyException exception = (AiProxyException) throwable;
+                        assertThat(exception.getCode()).isEqualTo("AI_SERVICE_URL_INVALID");
+                    });
+
+            String logs = appender.list.stream()
+                    .map(event -> event.getFormattedMessage() + " "
+                            + (event.getThrowableProxy() == null
+                                    ? ""
+                                    : event.getThrowableProxy().getMessage()))
+                    .collect(Collectors.joining("\n"));
+            assertThat(logs).doesNotContain(secret);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void upstreamExceptionDetailsAreNotWrittenToLogs() {
+        String secret = "ai-upstream-exception-secret-sentinel";
+        String timeoutSecret = "ai-upstream-timeout-secret-sentinel";
+        WebClientRequestException upstreamFailure = new WebClientRequestException(
+                new IOException(secret),
+                HttpMethod.POST,
+                URI.create("http://operator:credential@internal-ai.invalid/ai/chat/completion"),
+                new HttpHeaders());
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        AiServiceSettings settings = new AiServiceSettings(
+                environment,
+                "http://internal-ai.invalid",
+                "proxy-token");
+        WebClient.Builder builder = WebClient.builder()
+                .exchangeFunction(request -> Mono.error(upstreamFailure));
+        AiProxyService service = new AiProxyService(settings, builder, Duration.ofSeconds(1));
+        IllegalStateException timeoutFailure = new IllegalStateException(
+                "Timeout on blocking read: " + timeoutSecret);
+        WebClient.Builder timeoutBuilder = WebClient.builder()
+                .exchangeFunction(request -> Mono.error(timeoutFailure));
+        AiProxyService timeoutService = new AiProxyService(settings, timeoutBuilder, Duration.ofSeconds(1));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AiProxyService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThatThrownBy(() -> service.forwardJson("/ai/chat/completion", "{}"))
+                    .isInstanceOf(AiProxyException.class)
+                    .satisfies(throwable -> {
+                        AiProxyException exception = (AiProxyException) throwable;
+                        assertThat(exception.getCode()).isEqualTo("AI_UPSTREAM_CONNECTION_FAILED");
+                    });
+            assertThatThrownBy(() -> timeoutService.forwardJson("/ai/chat/completion", "{}"))
+                    .isInstanceOf(AiProxyException.class)
+                    .satisfies(throwable -> {
+                        AiProxyException exception = (AiProxyException) throwable;
+                        assertThat(exception.getCode()).isEqualTo("AI_UPSTREAM_TIMEOUT");
+                    });
+
+            String logs = appender.list.stream()
+                    .map(event -> event.getFormattedMessage() + " "
+                            + (event.getThrowableProxy() == null
+                                    ? ""
+                                    : event.getThrowableProxy().getMessage()))
+                    .collect(Collectors.joining("\n"));
+            assertThat(logs).doesNotContain(secret);
+            assertThat(logs).doesNotContain(timeoutSecret);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test

@@ -1,11 +1,13 @@
 package com.example.kbo.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
 
 import com.example.kbo.entity.GameEntity;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -84,6 +86,27 @@ class PredictionStatsGameStatusIntegrationTest {
                 .extracting(PredictionStatsGameProjection::getGameId)
                 .contains("SYNTHETIC-SCHEDULED")
                 .doesNotContain("SYNTHETIC-LIVE", "SYNTHETIC-CANCELLED", "SYNTHETIC-POSTPONED", "SYNTHETIC-UNRESOLVED");
+    }
+
+    @Test
+    void looksUpCanonicalGameWinnersForAFullStatsBatch() {
+        List<String> gameIds = IntStream.rangeClosed(1, 500)
+                .mapToObj(index -> "SYNTHETIC-" + index)
+                .toList();
+        entityManager.persist(GameEntity.builder().gameId(gameIds.getFirst())
+                .gameDate(LocalDate.of(2026, 4, 1)).homeTeam("LG").awayTeam("KT")
+                .homeScore(3).awayScore(1).gameStatus("COMPLETED").isDummy(false).build());
+        entityManager.persist(GameEntity.builder().gameId(gameIds.getLast())
+                .gameDate(LocalDate.of(2026, 4, 1)).homeTeam("LG").awayTeam("KT")
+                .homeScore(1).awayScore(1).gameStatus("COMPLETED").isDummy(false).build());
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(gameRepository.findPredictionStatsGameSummaries(gameIds, List.of("LG", "KT"), TODAY_KST))
+                .extracting(PredictionStatsGameProjection::getGameId, PredictionStatsGameProjection::getWinner)
+                .containsExactlyInAnyOrder(
+                        tuple(gameIds.getFirst(), "home"),
+                        tuple(gameIds.getLast(), "draw"));
     }
 
     private void seedGames() {

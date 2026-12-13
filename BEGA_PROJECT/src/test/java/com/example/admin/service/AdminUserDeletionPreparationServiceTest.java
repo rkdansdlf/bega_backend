@@ -81,6 +81,40 @@ class AdminUserDeletionPreparationServiceTest {
     }
 
     @Test
+    void disableForDeletionRecordsFirstDeletionDateForRetentionWhenNoneExists() {
+        UserEntity user = UserEntity.builder()
+                .id(42L)
+                .role("ROLE_USER")
+                .enabled(true)
+                .tokenVersion(0)
+                .build();
+        given(userRepository.findByIdForWrite(42L)).willReturn(Optional.of(user));
+        given(userRepository.save(user)).willReturn(user);
+
+        preparationService.disableForDeletion(42L, 99L);
+
+        assertThat(user.getFirstDeletionRequestedAt()).isNotNull().isBeforeOrEqualTo(LocalDateTime.now());
+    }
+
+    @Test
+    void disableForDeletionKeepsAnExistingFirstDeletionDate() {
+        LocalDateTime earlier = LocalDateTime.now().minusDays(20);
+        UserEntity user = UserEntity.builder()
+                .id(43L)
+                .role("ROLE_USER")
+                .enabled(true)
+                .tokenVersion(0)
+                .firstDeletionRequestedAt(earlier)
+                .build();
+        given(userRepository.findByIdForWrite(43L)).willReturn(Optional.of(user));
+        given(userRepository.save(user)).willReturn(user);
+
+        preparationService.disableForDeletion(43L, 99L);
+
+        assertThat(user.getFirstDeletionRequestedAt()).isEqualTo(earlier);
+    }
+
+    @Test
     void disableForDeletionDoesNotIncrementTokenVersionAgainOnRetry() {
         UserEntity user = UserEntity.builder()
                 .id(42L)
@@ -89,6 +123,7 @@ class AdminUserDeletionPreparationServiceTest {
                 .tokenVersion(7)
                 .pendingDeletion(true)
                 .deletionScheduledFor(LocalDateTime.now().minusMinutes(1))
+                .firstDeletionRequestedAt(LocalDateTime.now().minusMinutes(5))
                 .build();
         LocalDateTime scheduledFor = user.getDeletionScheduledFor();
         given(userRepository.findByIdForWrite(42L)).willReturn(Optional.of(user));

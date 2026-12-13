@@ -13,6 +13,7 @@ import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.service.CheerPostCreationOutcome;
 import com.example.cheerboard.service.CheerPostService;
 import com.example.common.exception.RepostNotAllowedException;
+import com.example.common.ratelimit.RateLimitService;
 import com.example.kbo.entity.TeamEntity;
 import com.example.kbo.entity.GameEntity;
 import com.example.kbo.repository.GameRepository;
@@ -30,6 +31,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
@@ -93,6 +95,9 @@ class CheerEdgeCaseIntegrationTest {
 
         @Autowired
         private EntityManager entityManager;
+
+        @MockitoBean
+        private RateLimitService rateLimitService;
 
         private UserEntity author1;
         private UserEntity author2;
@@ -264,6 +269,13 @@ class CheerEdgeCaseIntegrationTest {
         @Test
         @DisplayName("Raw forged linked attribution cannot add an external source to a trusted linked post")
         void rawForgedLinkedAttribution_isRejected() throws Exception {
+                org.mockito.Mockito.when(rateLimitService.isAllowed(
+                                org.mockito.ArgumentMatchers.anyString(),
+                                org.mockito.ArgumentMatchers.anyInt(),
+                                org.mockito.ArgumentMatchers.anyInt(),
+                                org.mockito.ArgumentMatchers.anyBoolean()))
+                                .thenReturn(true);
+
                 CheerPost linked = postRepo.saveAndFlush(CheerPost.builder()
                                 .author(author1)
                                 .team(team)

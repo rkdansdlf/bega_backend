@@ -201,7 +201,34 @@ class EmailServiceTest {
         assertThat(messageCaptor.getValue().getText())
                 .contains("https://frontend.test/password/reset/confirm?redirect=/mypage?view%3DaccountSettings#token=token")
                 .contains("15분 동안 유효합니다")
-                .doesNotContain("30분 동안 유효합니다");
+                .doesNotContain("30분 동안 유효합니다")
+                .doesNotContain("?token=token", "&token=token");
+    }
+
+    @Test
+    void oauthEmailChallengeEmailKeepsTokenInFragment() {
+        EmailService emailService = createEnabledEmailService(objectProvider(null));
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+
+        emailService.sendOAuthEmailChallengeJob("user@example.com", "challenge-id", "oauth-token");
+
+        verify(mailSender).send(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getText())
+                .contains("https://frontend.test/oauth/email/confirm?challengeId=challenge-id#token=oauth-token")
+                .doesNotContain("?token=oauth-token", "&token=oauth-token");
+    }
+
+    @Test
+    void passwordResetEmailStatesTheActualTokenExpiry() {
+        EmailService emailService = createEnabledEmailService(objectProvider(null));
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+
+        emailService.sendPasswordResetEmailJob("user@example.com", "token");
+
+        verify(mailSender).send(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getText())
+                .contains("이 링크는 15분 동안 유효합니다.")
+                .doesNotContain("이 링크는 30분 동안 유효합니다.");
     }
 
     @Test

@@ -100,6 +100,8 @@ public class PredictionService {
     private static final int MAX_INNING_SCORE_ROWS = 40;
     private static final int PREDICTION_STATS_BATCH_SIZE = 500;
     private static final int PREDICTION_STATS_STREAK_LIMIT = 50;
+    private static final int MAX_MATCH_RANGE_DAYS = 31;
+    private static final int MAX_MATCH_RANGE_PAGE = 100;
     private static final long MAX_SNAPSHOT_SYNC_RANGE_DAYS = 31;
 
     private static final Comparator<CompletedPredictionStatsRow> RECENT_COMPLETED_PREDICTION_ORDER =
@@ -258,7 +260,9 @@ public class PredictionService {
             CanonicalAdjacentGameDatesProjection adjacentDates =
                     gameRepository.findCanonicalAdjacentGameDates(targetDate, QUERYABLE_TEAM_CODES);
             if (hasCanonicalAdjacentDate(adjacentDates)) {
-                return List.of();
+                List<MatchDto> emptyResult = List.of();
+                cacheSuccessfulRange(successCacheKey, emptyResult);
+                return emptyResult;
             }
         }
         List<MatchRangeProjection> displayableMatches;
@@ -1044,9 +1048,17 @@ public class PredictionService {
             throw new IllegalArgumentException("시작일은 종료일보다 이전이어야 합니다.");
         }
 
+        if (ChronoUnit.DAYS.between(startDate, endDate) >= MAX_MATCH_RANGE_DAYS) {
+            throw new IllegalArgumentException("한 번에 최대 31일까지만 조회할 수 있습니다.");
+        }
+
+        if (page < 0 || page > MAX_MATCH_RANGE_PAGE) {
+            throw new IllegalArgumentException("페이지는 0부터 100까지만 요청할 수 있습니다.");
+        }
+
         LocalDate today = LocalDate.now();
         Pageable pageable = PageRequest.of(
-                Math.max(0, page),
+                page,
                 Math.max(1, Math.min(500, pageSize))
         );
         LocalDate effectiveStartDate = includePast ? startDate : (startDate.isBefore(today) ? today : startDate);

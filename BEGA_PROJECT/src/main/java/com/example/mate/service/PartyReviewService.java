@@ -14,11 +14,16 @@ import com.example.mate.repository.PartyApplicationRepository;
 import com.example.mate.repository.PartyRepository;
 import com.example.mate.repository.PartyReviewRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.security.Principal;
+import java.util.Set;
 import java.util.stream.Collectors;
 import com.example.auth.service.UserService;
 
@@ -111,14 +116,25 @@ public class PartyReviewService {
      * 호스트(핸들)가 받은 전체 후기 조회 (공개, 최신순).
      */
     @Transactional(readOnly = true)
-    public List<PartyReviewDTO.Response> getReviewsByHostHandle(String handle) {
+    public Page<PartyReviewDTO.Response> getReviewsByHostHandle(String handle, Pageable pageable) {
         Long hostId = userService.getUserIdByHandle(handle);
-        return partyReviewRepository.findByRevieweeId(hostId).stream()
-                .sorted(java.util.Comparator.comparing(
-                        PartyReview::getCreatedAt,
-                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+        Page<PartyReview> reviews = partyReviewRepository.findByRevieweeId(hostId, pageable);
+        if (reviews.isEmpty()) {
+            return reviews.map(review -> toResponse(review, Map.of()));
+        }
+
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (PartyReview review : reviews) {
+            if (review.getReviewerId() != null) {
+                userIds.add(review.getReviewerId());
+            }
+            if (review.getRevieweeId() != null) {
+                userIds.add(review.getRevieweeId());
+            }
+        }
+        Map<Long, String> handlesById = userService.findUserHandlesByIds(userIds);
+
+        return reviews.map(review -> toResponse(review, handlesById));
     }
 
     private Long resolveRevieweeId(PartyReviewDTO.Request request) {
@@ -132,6 +148,13 @@ public class PartyReviewService {
         PartyReviewDTO.Response response = PartyReviewDTO.Response.from(review);
         response.setReviewerHandle(resolveUserHandle(review.getReviewerId()));
         response.setRevieweeHandle(resolveUserHandle(review.getRevieweeId()));
+        return response;
+    }
+
+    private PartyReviewDTO.Response toResponse(PartyReview review, Map<Long, String> handlesById) {
+        PartyReviewDTO.Response response = PartyReviewDTO.Response.from(review);
+        response.setReviewerHandle(handlesById.get(review.getReviewerId()));
+        response.setRevieweeHandle(handlesById.get(review.getRevieweeId()));
         return response;
     }
 

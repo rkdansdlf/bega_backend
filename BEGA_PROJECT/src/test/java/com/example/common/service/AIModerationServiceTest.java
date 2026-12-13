@@ -40,6 +40,18 @@ class AIModerationServiceTest {
     }
 
     @Test
+    void checkContentKeepsRuleFallbackForAllowedContentWhenAdapterIsUnavailable() {
+        when(moderationPort.moderate("오늘 경기 정말 재밌었어요!"))
+                .thenReturn(Optional.empty());
+
+        AIModerationService.ModerationResult result =
+                moderationService.checkContent("오늘 경기 정말 재밌었어요!");
+
+        assertThat(result.isAllowed()).isTrue();
+        assertThat(result.decisionSource()).isEqualTo("FALLBACK");
+    }
+
+    @Test
     void checkContentUsesExistingRuleFallbackWhenAdapterIsUnavailable() {
         when(moderationPort.moderate("병신")).thenReturn(Optional.empty());
 
@@ -48,5 +60,46 @@ class AIModerationServiceTest {
         assertThat(result.isAllowed()).isFalse();
         assertThat(result.category()).isEqualTo("INAPPROPRIATE");
         assertThat(result.decisionSource()).isEqualTo("FALLBACK");
+    }
+
+    @Test
+    void checkContentPreservesFallbackSourceForBlockedRemoteDecision() {
+        when(moderationPort.moderate("오늘 경기 정말 재밌었어요!"))
+                .thenReturn(Optional.of(new ContentModerationDecision(
+                        "INAPPROPRIATE", "검토 결과를 확인할 수 없어 게시를 차단했습니다.",
+                        "BLOCK", "FALLBACK", "HIGH")));
+
+        AIModerationService.ModerationResult result =
+                moderationService.checkContent("오늘 경기 정말 재밌었어요!");
+
+        assertThat(result.isAllowed()).isFalse();
+        assertThat(result.decisionSource()).isEqualTo("FALLBACK");
+    }
+
+    @Test
+    void checkContentKeepsModelSourceForBlockedModelDecision() {
+        when(moderationPort.moderate("오늘 경기 정말 재밌었어요!"))
+                .thenReturn(Optional.of(new ContentModerationDecision(
+                        "INAPPROPRIATE", "모델 판단으로 차단했습니다.",
+                        "BLOCK", "MODEL", "HIGH")));
+
+        AIModerationService.ModerationResult result =
+                moderationService.checkContent("오늘 경기 정말 재밌었어요!");
+
+        assertThat(result.isAllowed()).isFalse();
+        assertThat(result.decisionSource()).isEqualTo("MODEL");
+    }
+
+    @Test
+    void checkContentKeepsRuleSourceWhenRulesBlockModelAllowedDecision() {
+        when(moderationPort.moderate("병신"))
+                .thenReturn(Optional.of(new ContentModerationDecision(
+                        "SAFE", "", "ALLOW", "MODEL", "LOW")));
+
+        AIModerationService.ModerationResult result = moderationService.checkContent("병신");
+
+        assertThat(result.isAllowed()).isFalse();
+        assertThat(result.category()).isEqualTo("INAPPROPRIATE");
+        assertThat(result.decisionSource()).isEqualTo("RULE");
     }
 }

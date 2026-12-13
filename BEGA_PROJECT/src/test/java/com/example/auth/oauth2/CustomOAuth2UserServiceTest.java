@@ -6,8 +6,10 @@ import com.example.auth.repository.UserProviderRepository;
 import com.example.auth.repository.UserRepository;
 import com.example.auth.service.AuthSecurityMonitoringService;
 import com.example.auth.service.OAuthEmailChallengeService;
+import com.example.auth.service.OAuthNewAccountService;
 import com.example.bega.auth.dto.OAuth2LinkStateData;
 import com.example.bega.auth.service.OAuth2LinkStateService;
+import com.example.common.exception.BadRequestBusinessException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,6 +27,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -53,6 +56,9 @@ class CustomOAuth2UserServiceTest {
 
     @Mock
     private OAuthEmailChallengeService oauthEmailChallengeService;
+
+    @Mock
+    private OAuthNewAccountService oauthNewAccountService;
 
     @InjectMocks
     private CustomOAuth2UserService customOAuth2UserService;
@@ -114,6 +120,54 @@ class CustomOAuth2UserServiceTest {
                 null))
                 .isInstanceOfSatisfying(OAuth2AuthenticationException.class, exception ->
                         assertThat(exception.getError().getErrorCode()).isEqualTo("manual_link_required"));
+    }
+
+    @Test
+    @DisplayName("검증된 신규 소셜 가입은 트랜잭션 가입 서비스에 위임한다")
+    void processNormalLogin_delegatesNewAccountCreation() {
+        String email = "new-oauth@example.com";
+        UserEntity newUser = oauthOnlyUser(21L, email);
+        when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
+        when(oauthNewAccountService.create(email, "신규유저", "google", "google-id", null))
+                .thenReturn(newUser);
+
+        UserEntity result = invokeProcessNormalLogin(
+                Optional.empty(), email, "신규유저", "google", "google-id", null, true);
+
+        assertThat(result).isSameAs(newUser);
+        verify(oauthNewAccountService).create(email, "신규유저", "google", "google-id", null);
+        verify(userRepository, never()).save(any(UserEntity.class));
+        verify(userProviderRepository, never()).save(any(UserProvider.class));
+    }
+
+    @Test
+    @DisplayName("가입 서비스의 동시 이메일 충돌은 기존 manual link OAuth 오류로 변환한다")
+    void processNormalLogin_mapsManualLinkConflictFromNewAccountService() {
+        String email = "race-oauth@example.com";
+        when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
+        doThrow(new BadRequestBusinessException("MANUAL_LINK_REQUIRED", "manual link required"))
+                .when(oauthNewAccountService).create(email, "신규유저", "google", "google-id", null);
+
+        assertThatThrownBy(() -> invokeProcessNormalLogin(
+                Optional.empty(), email, "신규유저", "google", "google-id", null, true))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class, exception ->
+                        assertThat(exception.getError().getErrorCode()).isEqualTo("manual_link_required"));
+    }
+
+    @Test
+    @DisplayName("가입 서비스의 provider 충돌은 기존 link conflict OAuth 오류로 변환한다")
+    void processNormalLogin_mapsProviderConflictFromNewAccountService() {
+        String email = "provider-race@example.com";
+        when(userRepository.findByEmail(email)).thenReturn(Optional.empty());
+        doThrow(new BadRequestBusinessException("OAUTH_ACCOUNT_CONFLICT", "provider conflict"))
+                .when(oauthNewAccountService).create(email, "신규유저", "google", "google-id", null);
+
+        assertThatThrownBy(() -> invokeProcessNormalLogin(
+                Optional.empty(), email, "신규유저", "google", "google-id", null, true))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class, exception ->
+                        assertThat(exception.getError().getErrorCode()).isEqualTo("oauth2_link_conflict"));
+
+        verify(securityMonitoringService).recordOAuth2LinkConflict();
     }
 
     @Test

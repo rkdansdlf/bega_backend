@@ -3,6 +3,8 @@ package com.example.cheerboard.integration;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.repository.UserRepository;
 import com.example.cheerboard.service.CheerService;
+import com.example.cheerboard.dto.CreatePostReq;
+import com.example.cheerboard.dto.UpdatePostReq;
 import com.example.common.ratelimit.RateLimitService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,16 +24,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 
@@ -131,6 +136,83 @@ class CheerRateLimitIntegrationTest {
                 .andDo(org.springframework.test.web.servlet.result.MockMvcResultHandlers.print())
                 .andDo(print())
                 .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    @DisplayName("게시글 수정은 사용자별 분당 5회 제한을 fail-closed로 적용한다")
+    void updatePost_usesAccountScopedFailClosedRateLimit() throws Exception {
+        long postId = 999999L;
+        String payload = "{\"content\":\"Updated content\"}";
+        when(rateLimitService.isAllowed(anyString(), eq(5), eq(60), eq(true)))
+                .thenReturn(true, false);
+
+        mockMvc.perform(put("/api/cheer/posts/{id}", postId)
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotEqualTo(429));
+
+        mockMvc.perform(put("/api/cheer/posts/{id}", postId)
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isTooManyRequests());
+
+        org.mockito.ArgumentCaptor<String> keyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(rateLimitService, times(2)).isAllowed(keyCaptor.capture(), eq(5), eq(60), eq(true));
+        assertThat(keyCaptor.getAllValues()).hasSize(2).allSatisfy(key -> {
+            assertThat(key).contains("cheer:post_update");
+            assertThat(key).endsWith(":" + user.getId());
+        });
+        verify(cheerService, times(1)).updatePost(eq(postId), any(UpdatePostReq.class));
+    }
+
+    @Test
+    @DisplayName("게시글 본문 길이 초과는 서비스 실행 전에 400으로 거부한다")
+    void createAndUpdateRejectOversizedContentBeforeServiceCalls() throws Exception {
+        String oversizedKorean = "한".repeat(5_001);
+        String createPayload = "{\"teamId\":\"LG\",\"postType\":\"NORMAL\",\"content\":\""
+                + oversizedKorean + "\"}";
+        String updatePayload = "{\"content\":\"" + oversizedKorean + "\"}";
+
+        mockMvc.perform(post("/api/cheer/posts")
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/cheer/posts/{id}", 999999L)
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().isBadRequest());
+
+        verify(cheerService, never()).createPost(any(CreatePostReq.class));
+        verify(cheerService, never()).updatePost(any(), any(UpdatePostReq.class));
+    }
+
+    @Test
+    @DisplayName("게시글 JSON 요청 본문은 역직렬화 전에 64KiB로 제한한다")
+    void createAndUpdateRejectOversizedJsonBodyBeforeServiceCalls() throws Exception {
+        String oversizedContent = "a".repeat(65_536);
+        String createPayload = "{\"teamId\":\"LG\",\"postType\":\"NORMAL\",\"content\":\""
+                + oversizedContent + "\"}";
+        String updatePayload = "{\"content\":\"" + oversizedContent + "\"}";
+
+        mockMvc.perform(post("/api/cheer/posts")
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().is(413));
+
+        mockMvc.perform(put("/api/cheer/posts/{id}", 999999L)
+                        .with(user(user.getId().toString()).roles("USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().is(413));
+
+        verify(cheerService, never()).createPost(any(CreatePostReq.class));
+        verify(cheerService, never()).updatePost(any(), any(UpdatePostReq.class));
     }
 
     @Test

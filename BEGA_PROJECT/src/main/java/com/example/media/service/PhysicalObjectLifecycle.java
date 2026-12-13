@@ -63,13 +63,14 @@ public final class PhysicalObjectLifecycle {
         }
         boolean claimed = state == State.DELETE_CLAIMED;
         if ((claimed && (claimGeneration == 0 || claimToken == null || claimToken.isBlank()
-                || claimToken.length() > 36 || leaseUntil == null || retryAt != null))
+                || claimToken.length() > 36 || leaseUntil == null))
                 || (!claimed && (claimToken != null || leaseUntil != null))) {
             throw new IllegalArgumentException("Invalid persisted claim");
         }
         if ((state == State.ACTIVE && deletionRequested)
                 || ((state == State.DELETE_PENDING || claimed || state == State.DELETED) && !deletionRequested)
-                || (retryAt != null && (!(state == State.DELETE_PENDING || state == State.HOLD_UNVERIFIED)
+                || (retryAt != null && (!(state == State.DELETE_PENDING || state == State.HOLD_UNVERIFIED
+                        || (claimed && firstAbsentAt != null))
                         || !deletionRequested))) {
             throw new IllegalArgumentException("Invalid persisted deletion intent");
         }
@@ -78,7 +79,8 @@ public final class PhysicalObjectLifecycle {
                         || firstAbsenceGeneration > claimGeneration
                         || state == State.ACTIVE || state == State.HOLD_UNVERIFIED
                         || (state == State.DELETE_PENDING && (retryAt == null || !retryAt.isAfter(firstAbsentAt)))
-                        || (claimed && firstAbsenceGeneration >= claimGeneration)))
+                        || (claimed && (firstAbsenceGeneration >= claimGeneration
+                                || retryAt == null || !retryAt.isAfter(firstAbsentAt)))))
                 || (state == State.DELETED && (firstAbsentAt == null || secondAbsentAt == null
                         || firstAbsenceGeneration >= claimGeneration || !secondAbsentAt.isAfter(firstAbsentAt)))
                 || (state != State.DELETED && secondAbsentAt != null)) {
@@ -148,7 +150,7 @@ public final class PhysicalObjectLifecycle {
             throw new IllegalStateException("Deletion is not available for claim");
         }
         return copy(State.DELETE_CLAIMED, auditGeneration, referenceRevision, Math.incrementExact(claimGeneration),
-                true, token, now.plus(lease), null, firstAbsentAt);
+                true, token, now.plus(lease), firstAbsentAt == null ? null : retryAt, firstAbsentAt);
     }
 
     /** A failed or inconclusive check resets the first-absence evidence. */
@@ -165,6 +167,9 @@ public final class PhysicalObjectLifecycle {
         requirePositive(recheckDelay);
         if (firstAbsentAt != null) {
             if (firstAbsenceGeneration >= claimGeneration) throw new IllegalStateException("A separate claim is required");
+            if (retryAt == null || now.isBefore(retryAt)) {
+                throw new IllegalStateException("The absence recheck deadline has not elapsed");
+            }
             return new PhysicalObjectLifecycle(State.DELETED, auditGeneration, referenceRevision, claimGeneration,
                     true, null, null, null, firstAbsentAt, now, firstAbsenceGeneration);
         }

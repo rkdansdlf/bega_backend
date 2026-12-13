@@ -74,6 +74,77 @@ class CheerBattleServiceTest {
     }
 
     @Test
+    @DisplayName("빈 통계 캐시 이후 첫 투표는 양 팀 집계를 다시 불러온다")
+    void firstVoteAfterEmptyStatsCacheReloadsBothTeamRows() {
+        when(cheerVoteRepository.findByGameId("game1")).thenReturn(
+                List.of(),
+                List.of(voteRow("game1", "TEAMA", 1), voteRow("game1", "TEAMB", 0)));
+        when(voteTransactionService.vote("game1", "TEAMA", 8L)).thenReturn(1);
+
+        assertThat(cheerBattleService.getGameStats("game1")).isEmpty();
+        cheerBattleService.vote("game1", "teamA", 8L);
+
+        assertThat(cheerBattleService.getGameStats("game1"))
+                .containsEntry("TEAMA", 1)
+                .containsEntry("TEAMB", 0);
+        verify(cheerVoteRepository, times(2)).findByGameId("game1");
+    }
+
+    @Test
+    @DisplayName("투표 중 완료된 빈 이전 조회가 다음 통계 조회를 다시 캐시하지 않는다")
+    void staleEmptyStatsReadDoesNotMarkPostVoteCacheLoaded() throws Exception {
+        CountDownLatch staleRowsRead = new CountDownLatch(1);
+        CountDownLatch allowStaleRowsToFinish = new CountDownLatch(1);
+        List<CheerVoteEntity> staleEmptyRows = new AbstractList<>() {
+            @Override
+            public CheerVoteEntity get(int index) {
+                throw new IndexOutOfBoundsException(index);
+            }
+
+            @Override
+            public int size() {
+                return 0;
+            }
+
+            @Override
+            public void forEach(Consumer<? super CheerVoteEntity> action) {
+                staleRowsRead.countDown();
+                try {
+                    if (!allowStaleRowsToFinish.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to finish stale empty stats read");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted while finishing stale empty stats read", exception);
+                }
+            }
+        };
+        when(cheerVoteRepository.findByGameId("game1")).thenReturn(
+                staleEmptyRows,
+                List.of(voteRow("game1", "TEAMA", 1), voteRow("game1", "TEAMB", 0)));
+        when(voteTransactionService.vote("game1", "TEAMA", 9L)).thenReturn(1);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        Future<java.util.Map<String, Integer>> staleRead = executor.submit(
+                () -> cheerBattleService.getGameStats("game1"));
+        try {
+            assertThat(staleRowsRead.await(5, TimeUnit.SECONDS)).isTrue();
+            cheerBattleService.vote("game1", "teamA", 9L);
+            allowStaleRowsToFinish.countDown();
+            assertThat(staleRead.get(5, TimeUnit.SECONDS)).containsEntry("TEAMA", 1);
+
+            assertThat(cheerBattleService.getGameStats("game1"))
+                    .containsEntry("TEAMA", 1)
+                    .containsEntry("TEAMB", 0);
+            verify(cheerVoteRepository, times(2)).findByGameId("game1");
+        } finally {
+            allowStaleRowsToFinish.countDown();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
     @DisplayName("진행 중인 오래된 통계 조회가 방금 반영된 캐시 값을 덮지 않는다")
     void staleColdStatsReadDoesNotOverwriteConcurrentVote() throws Exception {
         CountDownLatch staleRowsRead = new CountDownLatch(1);

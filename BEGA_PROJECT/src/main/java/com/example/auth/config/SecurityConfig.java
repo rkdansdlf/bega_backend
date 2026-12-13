@@ -39,6 +39,7 @@ import com.example.auth.ratelimit.RateLimitFilter;
 import com.example.auth.repository.UserRepository;
 import com.example.auth.util.JWTUtil;
 import com.example.auth.util.PasswordEncoderPolicy;
+import com.example.cheerboard.filter.CheerPostRequestBodyLimitFilter;
 
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.DispatcherType;
@@ -452,11 +453,27 @@ public class SecurityConfig {
         }
 
         @Bean
+        public FilterRegistrationBean<CheerPostRequestBodyLimitFilter> cheerPostRequestBodyLimitFilterRegistration(
+                        CheerPostRequestBodyLimitFilter filter) {
+                FilterRegistrationBean<CheerPostRequestBodyLimitFilter> registration = new FilterRegistrationBean<>(filter);
+                registration.setEnabled(false);
+                return registration;
+        }
+
+        @Bean
+        public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+                FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+                registration.setEnabled(false);
+                return registration;
+        }
+
+        @Bean
         public SecurityFilterChain filterChain(
                         HttpSecurity http,
                         JWTFilter jwtFilter,
                         RateLimitFilter rateLimitFilter,
-                        AiProxyRequestLimitFilter aiProxyRequestLimitFilter) throws Exception {
+                        AiProxyRequestLimitFilter aiProxyRequestLimitFilter,
+                        CheerPostRequestBodyLimitFilter cheerPostRequestBodyLimitFilter) throws Exception {
                 final boolean publicAiProxyInDev = allowUnauthenticatedAiProxy();
 
                 // CORS 활성화 및 CSRF 비활성화 (JWT 토큰 기반 인증이므로 CSRF 비활성화)
@@ -509,9 +526,13 @@ public class SecurityConfig {
                 // [Security Fix - High #1] Rate Limiting 필터는 JWTFilter보다 먼저 실행.
                 // JWTFilter는 Spring Security에 등록된 순서가 없어 기준으로 사용할 수 없으므로
                 // 동일하게 UsernamePasswordAuthenticationFilter 앞에 배치하되,
-                // 등록 순서로 AI payload limit → RateLimit → JWT 순서를 보장.
+                // 등록 순서로 AI/cheer payload limit → RateLimit → JWT 순서를 보장.
                 http
                                 .addFilterBefore(aiProxyRequestLimitFilter, UsernamePasswordAuthenticationFilter.class);
+
+                http
+                                .addFilterBefore(cheerPostRequestBodyLimitFilter,
+                                                UsernamePasswordAuthenticationFilter.class);
 
                 http
                                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class);

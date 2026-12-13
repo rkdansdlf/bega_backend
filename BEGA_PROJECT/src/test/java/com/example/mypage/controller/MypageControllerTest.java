@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyIterable;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -40,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -217,7 +220,8 @@ class MypageControllerTest {
         MockHttpServletRequest request = buildRequest(MAC_CHROME_USER_AGENT, "stale-cookie", "127.0.0.1");
 
         when(userService.findUserById(1L)).thenReturn(user);
-        when(refreshRepository.findAllByEmailOrderByIdDesc(user.getEmail()))
+        when(refreshRepository.findActiveByEmailOrderByIdDesc(
+                eq(user.getEmail()), any(LocalDateTime.class)))
                 .thenReturn(List.of(otherSession, currentSession));
         when(jwtUtil.getSessionId("stale-cookie")).thenReturn("session-current");
 
@@ -260,7 +264,8 @@ class MypageControllerTest {
         MockHttpServletRequest request = buildRequest(MAC_CHROME_USER_AGENT, "stale-cookie", "127.0.0.1");
 
         when(userService.findUserById(1L)).thenReturn(user);
-        when(refreshRepository.findAllByEmailOrderByIdDesc(user.getEmail()))
+        when(refreshRepository.findActiveByEmailOrderByIdDesc(
+                eq(user.getEmail()), any(LocalDateTime.class)))
                 .thenReturn(List.of(expiredSession, currentSession));
         when(jwtUtil.getSessionId("stale-cookie")).thenReturn("session-current");
 
@@ -302,27 +307,28 @@ class MypageControllerTest {
         MockHttpServletRequest request = buildRequest(MAC_CHROME_USER_AGENT, "stale-cookie", "127.0.0.1");
 
         when(userService.findUserById(1L)).thenReturn(user);
-        when(refreshRepository.findAllByEmailOrderByIdDesc(user.getEmail()))
-                .thenReturn(List.of(otherSession, currentSession));
+        when(refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                eq(user.getEmail()), eq("session-current"), any(LocalDateTime.class), any(Pageable.class)))
+                .thenReturn(List.of(currentSession));
         when(jwtUtil.getSessionId("stale-cookie")).thenReturn("session-current");
+        when(refreshRepository.deleteActiveByEmailAndSessionIdNot(
+                eq(user.getEmail()), eq("session-current"), any(LocalDateTime.class)))
+                .thenReturn(1);
 
         ResponseEntity<ApiResponse<Void>> response = controller.deleteSessions(1L, true, request);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        verify(refreshRepository).deleteAll(org.mockito.ArgumentMatchers.argThat(tokens -> {
-            if (!(tokens instanceof List<?> tokenList) || tokenList.size() != 1) {
-                return false;
-            }
-            Object first = tokenList.get(0);
-            return first instanceof RefreshToken refreshToken && Long.valueOf(200L).equals(refreshToken.getId());
-        }));
+        verify(refreshRepository).deleteActiveByEmailAndSessionIdNot(
+                eq(user.getEmail()), eq("session-current"), any(LocalDateTime.class));
+        verify(refreshRepository, never()).findActiveByEmailOrderByIdDesc(
+                eq(user.getEmail()), any(LocalDateTime.class));
         verify(accountSecurityService).recordOtherSessionsRevoked(1L, 1);
     }
 
     @Test
-    void deleteSessions_returnsConflictWhenCurrentSessionCannotBeResolved() {
+    void deleteSession_doesNotLoadEveryActiveSessionBeforeRevokingOneSession() {
         UserEntity user = createUser(1L, "user@example.com");
-        RefreshToken macSession = createRefreshToken(
+        RefreshToken currentSession = createRefreshToken(
                 101L,
                 "session-current",
                 user.getEmail(),
@@ -332,7 +338,7 @@ class MypageControllerTest {
                 "Chrome",
                 "macOS",
                 "127.0.0.1");
-        RefreshToken phoneSession = createRefreshToken(
+        RefreshToken targetSession = createRefreshToken(
                 200L,
                 "session-other",
                 user.getEmail(),
@@ -342,17 +348,43 @@ class MypageControllerTest {
                 "Safari",
                 "iOS",
                 "198.51.100.20");
+        MockHttpServletRequest request = buildRequest(MAC_CHROME_USER_AGENT, "stale-cookie", "127.0.0.1");
+
+        when(userService.findUserById(1L)).thenReturn(user);
+        when(refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                eq(user.getEmail()), eq("session-current"), any(LocalDateTime.class), any(Pageable.class)))
+                .thenReturn(List.of(currentSession));
+        when(refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                eq(user.getEmail()), eq("session-other"), any(LocalDateTime.class), any(Pageable.class)))
+                .thenReturn(List.of(targetSession));
+        when(jwtUtil.getSessionId("stale-cookie")).thenReturn("session-current");
+        when(refreshRepository.deleteByEmailAndSessionId(user.getEmail(), "session-other")).thenReturn(1);
+
+        ResponseEntity<ApiResponse<Void>> response = controller.deleteSession(1L, "session-other", request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(refreshRepository, never()).findActiveByEmailOrderByIdDesc(
+                eq(user.getEmail()), any(LocalDateTime.class));
+        verify(refreshRepository).deleteByEmailAndSessionId(user.getEmail(), "session-other");
+        verify(accountSecurityService).recordSessionRevoked(1L, targetSession);
+    }
+
+    @Test
+    void deleteSessions_returnsConflictWhenCurrentSessionCannotBeResolved() {
+        UserEntity user = createUser(1L, "user@example.com");
         MockHttpServletRequest request = buildRequest(WINDOWS_CHROME_USER_AGENT, "stale-cookie", "203.0.113.10");
 
         when(userService.findUserById(1L)).thenReturn(user);
-        when(refreshRepository.findAllByEmailOrderByIdDesc(user.getEmail()))
-                .thenReturn(List.of(phoneSession, macSession));
         when(jwtUtil.getSessionId("stale-cookie")).thenReturn("missing-session");
 
         assertThatThrownBy(() -> controller.deleteSessions(1L, true, request))
                 .isInstanceOf(ConflictBusinessException.class)
                 .hasMessageContaining("현재 세션을 확인하지 못해");
         verify(refreshRepository, never()).deleteAll(anyIterable());
+        verify(refreshRepository, never()).deleteActiveByEmailAndSessionIdNot(
+                anyString(), anyString(), any(LocalDateTime.class));
+        verify(refreshRepository, never()).deleteActiveByEmailAndIdNot(
+                anyString(), any(), any(LocalDateTime.class));
     }
 
     private UserEntity createUser(Long id, String email) {

@@ -20,6 +20,10 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
 
     Optional<MediaAsset> findByObjectKey(String objectKey);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM MediaAsset a WHERE a.objectKey = :objectKey")
+    Optional<MediaAsset> findByObjectKeyForUpdate(@Param("objectKey") String objectKey);
+
     List<MediaAsset> findByObjectKeyIn(Collection<String> objectKeys);
 
     @Query("SELECT a.id FROM MediaAsset a WHERE a.objectKey IN :keys ORDER BY a.id")
@@ -69,12 +73,6 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
             MediaDomain domain,
             MediaAssetStatus status,
             Pageable pageable);
-
-    long countByOwnerUserIdAndDomainAndCreatedAtGreaterThanEqualAndStatusNot(
-            Long ownerUserId,
-            MediaDomain domain,
-            LocalDateTime createdAt,
-            MediaAssetStatus excludedStatus);
 
     List<MediaAsset> findByStatusAndUploadExpiresAtBefore(MediaAssetStatus status, LocalDateTime cutoff);
 
@@ -138,6 +136,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
             @Param("leaseUntil") LocalDateTime leaseUntil,
             @Param("uploadCutoff") LocalDateTime uploadCutoff);
 
+    // Cleanup reservations also use FINALIZING but have no finalize attempt with their token.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(value = """
@@ -149,7 +148,11 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
              where id = :assetId
                and owner_user_id = :ownerUserId
                and (status = 'PENDING'
-                    or (status = 'FINALIZING' and finalize_lease_until <= :now))
+                    or (status = 'FINALIZING' and finalize_lease_until <= :now and exists (
+                        select 1 from media_finalize_attempts a
+                         where a.media_asset_id = :assetId
+                           and a.attempt_id = media_assets.finalize_token
+                    )))
             """, nativeQuery = true)
     int claimFinalize(
             @Param("assetId") Long assetId,
@@ -421,6 +424,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
             update media_assets
                set staging_object_key = :clearedKey,
                    object_key = null,
+                   derived_from_asset_id = null,
                    finalize_token = null,
                    finalize_lease_until = null,
                    finalize_object_key = null,
@@ -439,17 +443,65 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
             @Param("now") LocalDateTime now,
             @Param("verifiedBefore") LocalDateTime verifiedBefore);
 
+    // Earlier workers cleared the storage keys but kept the unique derivative slot occupied.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(value = """
+            update media_assets
+               set derived_from_asset_id = null, updated_at = :now
+             where id = :assetId
+               and derived_from_asset_id = :primaryId
+               and domain = 'PROFILE'
+               and status = 'DELETED'
+               and staging_object_key = :clearedKey
+               and object_key is null
+               and finalize_object_key is null
+               and finalize_feed_object_key is null
+               and finalize_token is null
+               and finalize_lease_until is null
+               and finalize_cleanup_verified_at is null
+               and not exists (select 1 from media_asset_links l where l.asset_id = :assetId)
+               and not exists (
+                   select 1 from media_finalize_attempts a
+                    where a.media_asset_id = :assetId
+                      and a.state in ('ACTIVE', 'CLEANUP_REQUIRED', 'CLEANUP_PROCESSING')
+               )
+            """, nativeQuery = true)
+    int detachClearedProfileDerivative(
+            @Param("assetId") Long assetId,
+            @Param("primaryId") Long primaryId,
+            @Param("clearedKey") String clearedKey,
+            @Param("now") LocalDateTime now);
+
     @Query("""
             select coalesce(sum(coalesce(a.storedBytes, a.declaredBytes)), 0)
             from MediaAsset a
             where a.ownerUserId = :ownerUserId
               and a.createdAt >= :since
               and a.status <> :deletedStatus
+              and (a.storedContentType is null or a.storedContentType <> :cleanupReservationContentType)
             """)
     Long sumDailyUsageBytes(
             @Param("ownerUserId") Long ownerUserId,
             @Param("since") LocalDateTime since,
-            @Param("deletedStatus") MediaAssetStatus deletedStatus);
+            @Param("deletedStatus") MediaAssetStatus deletedStatus,
+            @Param("cleanupReservationContentType") String cleanupReservationContentType);
+
+    @Query("""
+            select count(a)
+            from MediaAsset a
+            where a.ownerUserId = :ownerUserId
+              and a.domain = :domain
+              and a.createdAt >= :since
+              and a.status <> :deletedStatus
+              and (a.storedContentType is null or a.storedContentType <> :cleanupReservationContentType)
+            """)
+    long countDailyUsageAssets(
+            @Param("ownerUserId") Long ownerUserId,
+            @Param("domain") MediaDomain domain,
+            @Param("since") LocalDateTime since,
+            @Param("deletedStatus") MediaAssetStatus deletedStatus,
+            @Param("cleanupReservationContentType") String cleanupReservationContentType);
 
     @Query("""
             select a
@@ -467,15 +519,16 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
             @Param("status") MediaAssetStatus status,
             @Param("cutoff") LocalDateTime cutoff);
 
-    @Query("""
-            select a
-            from MediaAsset a
+    String ORPHAN_CANDIDATES = """
+            select a from MediaAsset a
             where a.status = :status
               and a.createdAt <= :cutoff
+              and not exists (select 1 from MediaAssetLink l where l.assetId = a.id)
               and not exists (
                   select 1
-                  from MediaAssetLink l
-                  where l.assetId = a.id
+                  from MediaAssetLink relatedLink
+                  where relatedLink.asset.derivedFrom.id = a.id
+                     or relatedLink.asset.id = a.derivedFrom.id
               )
               and (a.domain <> com.example.media.entity.MediaDomain.DIARY or a.objectKey is null or not exists (
                   select 1 from SeatViewPhoto sv
@@ -484,10 +537,22 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, Long> {
                          or a.objectKey like concat('%', trim(sv.storagePath), '%')
                          or trim(sv.storagePath) like concat('%', substring(a.objectKey, 7), '%'))
               ))
-            order by a.createdAt asc, a.id asc
-            """)
+            """;
+
+    @Query(ORPHAN_CANDIDATES + " order by a.createdAt asc, a.id asc")
     List<MediaAsset> findUnlinkedAssetsOlderThan(
             @Param("status") MediaAssetStatus status,
             @Param("cutoff") LocalDateTime cutoff,
+            Pageable pageable);
+
+    @Query(ORPHAN_CANDIDATES + """
+              and (a.createdAt > :afterTime or (a.createdAt = :afterTime and a.id > :afterId))
+            order by a.createdAt asc, a.id asc
+            """)
+    List<MediaAsset> findUnlinkedAssetsOlderThanAfter(
+            @Param("status") MediaAssetStatus status,
+            @Param("cutoff") LocalDateTime cutoff,
+            @Param("afterTime") LocalDateTime afterTime,
+            @Param("afterId") Long afterId,
             Pageable pageable);
 }

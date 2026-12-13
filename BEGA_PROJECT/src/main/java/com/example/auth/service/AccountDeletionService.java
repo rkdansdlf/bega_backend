@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AccountDeletionService {
 
     private static final int ACCOUNT_DELETION_GRACE_DAYS = 7;
+    private static final int RECOVERY_RECEIPT_TTL_MINUTES = 15;
     private static final String ACCOUNT_SETTINGS_REDIRECT_PATH = "/mypage?view=accountSettings";
 
     private final UserRepository userRepository;
@@ -42,6 +43,7 @@ public class AccountDeletionService {
     private final AccountDeletionFinalizationService accountDeletionFinalizationService;
     private final CheerPostRepo cheerPostRepo;
     private final com.example.media.repository.MediaAssetRepository mediaAssetRepository;
+    private final com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
 
     @Value("${app.auth.account-deletion.hash-new-tokens:true}")
     private boolean hashNewTokens = true;
@@ -55,7 +57,8 @@ public class AccountDeletionService {
             AccountSecurityService accountSecurityService,
             AccountDeletionFinalizationService accountDeletionFinalizationService,
             CheerPostRepo cheerPostRepo,
-            com.example.media.repository.MediaAssetRepository mediaAssetRepository) {
+            com.example.media.repository.MediaAssetRepository mediaAssetRepository,
+            com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository) {
         this.userRepository = userRepository;
         this.refreshRepository = refreshRepository;
         this.accountDeletionTokenRepository = accountDeletionTokenRepository;
@@ -65,6 +68,7 @@ public class AccountDeletionService {
         this.accountDeletionFinalizationService = accountDeletionFinalizationService;
         this.cheerPostRepo = cheerPostRepo;
         this.mediaAssetRepository = mediaAssetRepository;
+        this.evidenceRetentionRepository = evidenceRetentionRepository;
     }
 
     @Transactional
@@ -95,6 +99,10 @@ public class AccountDeletionService {
 
         CheerPurgeCoordination.assertNoStartedPurge(cheerPostRepo, userId);
         CheerPurgeCoordination.assertNoOwnedReservedAssets(mediaAssetRepository, userId);
+        if (evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(userId)) {
+            throw new com.example.common.exception.ConflictBusinessException("EVIDENCE_DELETION_STARTED",
+                    "신고 증거 삭제가 시작되어 계정 삭제를 예약할 수 없습니다. 관리자 검토가 필요합니다.");
+        }
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime scheduledFor = now.plusDays(ACCOUNT_DELETION_GRACE_DAYS);
@@ -102,6 +110,10 @@ public class AccountDeletionService {
 
         user.setPendingDeletion(true);
         user.setDeletionRequestedAt(now);
+        user.setDeletionCycleStartedAt(now);
+        if (user.getFirstDeletionRequestedAt() == null) {
+            user.setFirstDeletionRequestedAt(now);
+        }
         user.setDeletionScheduledFor(scheduledFor);
         user.setEnabled(false);
         user.setTokenVersion(Optional.ofNullable(user.getTokenVersion()).orElse(0) + 1);
@@ -128,7 +140,15 @@ public class AccountDeletionService {
 
     @Transactional(readOnly = true)
     public AccountDeletionRecoveryInfoDto getRecoveryInfo(String token) {
-        AccountDeletionToken deletionToken = validateRecoveryToken(token);
+        AccountDeletionToken deletionToken = findRecoveryToken(token);
+        LocalDateTime now = LocalDateTime.now();
+        if (deletionToken.isUsed()) {
+            validateRecoveryReceipt(deletionToken, now);
+            return AccountDeletionRecoveryInfoDto.builder()
+                    .alreadyRecovered(true)
+                    .build();
+        }
+        validateRecoverableDeletion(deletionToken, deletionToken.getUser(), now);
         LocalDateTime scheduledFor = deletionToken.getUser().getDeletionScheduledFor();
         return AccountDeletionRecoveryInfoDto.builder()
                 .scheduledFor(scheduledFor == null ? null : scheduledFor.toString())
@@ -149,7 +169,17 @@ public class AccountDeletionService {
                 .or(() -> legacyFallback(storedToken, token)
                         .flatMap(digest -> accountDeletionTokenRepository.findByTokenAndUser_Id(digest, userId)))
                 .orElseThrow(() -> new BadRequestBusinessException("INVALID_RECOVERY_LINK", "유효하지 않은 복구 링크입니다."));
-        validateRecoverableDeletion(deletionToken, user, LocalDateTime.now());
+        LocalDateTime now = LocalDateTime.now();
+        if (deletionToken.isUsed()) {
+            validateRecoveryReceipt(deletionToken, now);
+            return;
+        }
+        String digest = hashRecoveryToken(token);
+        if (!user.isPendingDeletion()
+                && accountDeletionTokenRepository.existsActiveRecoveryReceipt(token, digest, userId, now)) {
+            return;
+        }
+        validateRecoverableDeletion(deletionToken, user, now);
         // A locked account must not be reactivated from an emailed link: the lock is what stops the account.
         if (!AccountStatusUtil.isAccountUsable(user)) {
             if (user.getLockExpiresAt() != null) {
@@ -161,15 +191,34 @@ public class AccountDeletionService {
             throw new BadRequestBusinessException("RECOVERY_ACCOUNT_LOCKED", "잠긴 계정은 복구할 수 없습니다.");
         }
 
-        user.setPendingDeletion(false);
-        user.setDeletionRequestedAt(null);
-        user.setDeletionScheduledFor(null);
-        user.setEnabled(true);
-        user.setTokenVersion(Optional.ofNullable(user.getTokenVersion()).orElse(0) + 1);
-        userRepository.save(user);
+        LocalDateTime receiptExpiry = now.plusMinutes(RECOVERY_RECEIPT_TTL_MINUTES);
+        int restored = userRepository.restoreAccountIfPending(userId, now);
+        if (restored == 0) {
+            if (accountDeletionTokenRepository.existsActiveRecoveryReceipt(token, digest, userId, now)) {
+                return;
+            }
+            validateRecoverableDeletion(deletionToken, user, now);
+            throw new BadRequestBusinessException("RECOVERY_LINK_ALREADY_USED", "이미 사용된 복구 링크입니다.");
+        }
 
-        accountDeletionTokenRepository.deleteByUser_Id(user.getId());
+        int claimed = accountDeletionTokenRepository.claimRecoveryToken(
+                storedToken, userId, digest, now, receiptExpiry);
+        if (claimed == 0 && !storedToken.equals(digest)) {
+            claimed = accountDeletionTokenRepository.claimRecoveryToken(
+                    digest, userId, digest, now, receiptExpiry);
+        }
+        if (claimed == 0) {
+            validateRecoverableDeletion(deletionToken, user, now);
+            throw new BadRequestBusinessException("RECOVERY_LINK_ALREADY_USED", "이미 사용된 복구 링크입니다.");
+        }
+        validateRecoverableDeletion(deletionToken, user, now);
+
         accountSecurityService.recordAccountDeletionCancelled(user.getId());
+    }
+
+    @Transactional
+    public int cleanupExpiredRecoveryReceipts(LocalDateTime cutoff) {
+        return accountDeletionTokenRepository.deleteExpiredRecoveryReceipts(cutoff);
     }
 
     public void finalizeDueDeletions() {
@@ -184,14 +233,20 @@ public class AccountDeletionService {
         }
     }
 
-    private AccountDeletionToken validateRecoveryToken(String token) {
+    private AccountDeletionToken findRecoveryToken(String token) {
         String storedToken = resolveStoredToken(token);
-        AccountDeletionToken deletionToken = accountDeletionTokenRepository.findByToken(storedToken)
+        return accountDeletionTokenRepository.findByToken(storedToken)
                 .or(() -> legacyFallback(storedToken, token)
                         .flatMap(accountDeletionTokenRepository::findByToken))
                 .orElseThrow(() -> new BadRequestBusinessException("INVALID_RECOVERY_LINK", "유효하지 않은 복구 링크입니다."));
-        validateRecoverableDeletion(deletionToken, deletionToken.getUser(), LocalDateTime.now());
-        return deletionToken;
+    }
+
+    private void validateRecoveryReceipt(
+            AccountDeletionToken deletionToken,
+            LocalDateTime now) {
+        if (deletionToken.getExpiryDate() == null || !deletionToken.getExpiryDate().isAfter(now)) {
+            throw new BadRequestBusinessException("RECOVERY_LINK_EXPIRED", "복구 링크가 만료되었습니다.");
+        }
     }
 
     private String resolveStoredToken(String token) {

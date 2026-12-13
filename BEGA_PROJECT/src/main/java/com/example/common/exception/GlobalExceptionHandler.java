@@ -2,6 +2,7 @@ package com.example.common.exception;
 
 import com.example.cheerboard.service.CheerServiceConstants;
 import com.example.cheerboard.service.CheerRepostConstraintDetector;
+import com.example.cheerboard.exception.CheerPostPayloadTooLargeException;
 import com.example.ai.config.AiProxyRequestLimits;
 import com.example.ai.exception.AiProxyPayloadTooLargeException;
 import com.example.common.dto.ApiResponse;
@@ -117,6 +118,10 @@ public class GlobalExceptionHandler {
         AiProxyPayloadTooLargeException payloadTooLarge = findAiPayloadTooLarge(e);
         if (payloadTooLarge != null) {
             return buildAiPayloadTooLargeResponse(payloadTooLarge);
+        }
+        CheerPostPayloadTooLargeException cheerPayloadTooLarge = findCheerPayloadTooLarge(e);
+        if (cheerPayloadTooLarge != null) {
+            return buildCheerPayloadTooLargeResponse(cheerPayloadTooLarge);
         }
         return buildValidationErrorResponse(Map.of(GLOBAL_ERROR_KEY, "요청 본문 형식이 올바르지 않습니다."));
     }
@@ -303,6 +308,29 @@ public class GlobalExceptionHandler {
         Throwable current = throwable;
         while (current != null) {
             if (current instanceof AiProxyPayloadTooLargeException payloadTooLarge) {
+                return payloadTooLarge;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private ResponseEntity<ApiResponse<Map<String, Long>>> buildCheerPayloadTooLargeResponse(
+            CheerPostPayloadTooLargeException e) {
+        long maxBytes = e.getMaxBytes();
+        log.warn("Cheer post request payload exceeded maxBytes={}", maxBytes);
+        return ResponseEntity
+                .status(HttpStatus.CONTENT_TOO_LARGE)
+                .body(ApiResponse.error(
+                        CheerPostPayloadTooLargeException.ERROR_CODE,
+                        "응원 게시글 요청 본문이 64KiB를 초과했습니다.",
+                        Map.of("maxBytes", maxBytes)));
+    }
+
+    private CheerPostPayloadTooLargeException findCheerPayloadTooLarge(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof CheerPostPayloadTooLargeException payloadTooLarge) {
                 return payloadTooLarge;
             }
             current = current.getCause();

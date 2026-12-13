@@ -6,6 +6,11 @@ import com.example.cheerboard.domain.PostType;
 import com.example.cheerboard.dto.PostChangesResponse;
 import com.example.cheerboard.dto.PostSummaryRes;
 import com.example.cheerboard.repo.CheerPostRepo;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Root;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,6 +21,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
 import java.util.List;
@@ -24,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +39,37 @@ import static com.example.cheerboard.service.CheerFeedServiceTestSupport.createS
 
 @ExtendWith(MockitoExtension.class)
 class CheerFeedServiceListTest extends CheerFeedServiceTestFixture {
+
+    @Test
+    @DisplayName("검색어의 SQL LIKE 와일드카드는 일반 문자로 처리한다")
+    void contentContains_escapesSqlLikeWildcards() {
+        CriteriaBuilder criteriaBuilder = mock(CriteriaBuilder.class);
+        @SuppressWarnings("unchecked")
+        Root<CheerPost> root = mock(Root.class);
+        @SuppressWarnings("unchecked")
+        CriteriaQuery<Object> query = mock(CriteriaQuery.class);
+        @SuppressWarnings("unchecked")
+        Path<Object> contentPath = mock(Path.class);
+        @SuppressWarnings("unchecked")
+        Expression<String> contentAsString = mock(Expression.class);
+        @SuppressWarnings("unchecked")
+        Expression<String> loweredContent = mock(Expression.class);
+
+        when(root.get("content")).thenReturn((Path) contentPath);
+        when(contentPath.as(String.class)).thenReturn(contentAsString);
+        when(criteriaBuilder.lower(contentAsString)).thenReturn(loweredContent);
+
+        @SuppressWarnings("unchecked")
+        Specification<CheerPost> specification = (Specification<CheerPost>) ReflectionTestUtils.invokeMethod(
+                feedService,
+                "contentContains",
+                "A%_!\\B");
+        assertThat(specification).isNotNull();
+
+        specification.toPredicate(root, query, criteriaBuilder);
+
+        verify(criteriaBuilder).like(loweredContent, "%a!%!_!!\\b%", '!');
+    }
 
     @Test
     @DisplayName("listByUserHandle rejects inaccessible private accounts")

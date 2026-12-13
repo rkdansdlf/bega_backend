@@ -68,7 +68,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
-@Import({AdminService.class, AccountDeletionContentService.class, AccountCheerAssetVerifier.class, AccountContentAnonymizationRetryService.class, ModerationHoldAlertService.class, HibernateStatisticsTestConfig.class})
+@Import({AdminService.class, com.example.cheerboard.service.CheerInteractionService.class, AccountDeletionContentService.class, AccountCheerAssetVerifier.class, AccountContentAnonymizationRetryService.class, ModerationHoldAlertService.class, HibernateStatisticsTestConfig.class})
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:admin_appeal_decision;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=30000",
         "spring.datasource.driver-class-name=org.h2.Driver",
@@ -85,6 +85,7 @@ class AdminReportAppealDecisionIntegrationTest {
     private static final long TIMEOUT_SECONDS = 10;
 
     @Autowired private AdminService adminService;
+    @Autowired private com.example.cheerboard.service.CheerInteractionService interactionService;
     @Autowired private AccountContentAnonymizationRetryService contentRetryService;
     @Autowired private UserRepository userRepository;
     @Autowired private TeamRepository teamRepository;
@@ -108,6 +109,10 @@ class AdminReportAppealDecisionIntegrationTest {
     @MockitoBean private AccountDeletionFinalizationService deletionFinalizationService;
     @MockitoBean private AdminMateDeletionGuard mateDeletionGuard;
     @MockitoBean private MediaUploadService mediaUploadService;
+    @MockitoBean private com.example.auth.service.BlockService blockService;
+    @MockitoBean private com.example.auth.service.PublicVisibilityVerifier publicVisibilityVerifier;
+    @MockitoBean private com.example.notification.service.NotificationService notificationService;
+    @MockitoBean private com.example.cheerboard.service.PermissionValidator permissionValidator;
 
     @Test
     void adminReportListingFetchesPostAndReporterWithoutPerRowQueries() {
@@ -213,6 +218,128 @@ class AdminReportAppealDecisionIntegrationTest {
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         assertThat(jdbcTemplate.queryForObject("SELECT deleted FROM cheer_post WHERE id = ?", Boolean.class, fixture.postId()))
                 .isTrue();
+    }
+
+    @Test
+    void newReportSucceedsWhenEvidenceDeletionHasNotStarted() {
+        Fixture fixture = createFixture(false);
+        jdbcTemplate.update("UPDATE users SET enabled = ?, pending_deletion = ?, locked = ? WHERE id = ?",
+                true, false, false, fixture.ownerId());
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        UserEntity reporter = userRepository.saveAndFlush(UserEntity.builder().uniqueId(UUID.randomUUID())
+                .handle("r" + suffix).name("Synthetic").email(suffix + "@example.test")
+                .role("ROLE_USER").enabled(true).build());
+
+        transaction().execute(status -> interactionService.reportPost(fixture.unrelatedPostId(),
+                new com.example.cheerboard.dto.ReportRequest(ReportReason.OTHER, "synthetic report"), reporter));
+
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM cheer_post_reports WHERE post_id = ?",
+                Integer.class, fixture.unrelatedPostId())).isEqualTo(1);
+    }
+
+    @Test
+    void newReportWaitsForEvidenceClaimAndRejectsAfterCommit() throws Exception {
+        Fixture fixture = createFixture(false);
+        jdbcTemplate.update("UPDATE users SET enabled = ?, pending_deletion = ?, locked = ? WHERE id = ?",
+                true, false, false, fixture.ownerId());
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        UserEntity reporter = userRepository.saveAndFlush(UserEntity.builder().uniqueId(UUID.randomUUID())
+                .handle("r" + suffix).name("Synthetic").email(suffix + "@example.test")
+                .role("ROLE_USER").enabled(true).build());
+        var ownerLocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var requestStarted = new CountDownLatch(1);
+        var ownerSession = new AtomicLong();
+        var reportSession = new AtomicLong();
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var claim = workers.submit(() -> transaction().execute(status -> {
+                ownerSession.set(currentSessionId());
+                userRepository.findByIdForWrite(fixture.ownerId()).orElseThrow();
+                LocalDateTime now = LocalDateTime.now();
+                jdbcTemplate.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, status, delete_started_at, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, 'DELETE_PENDING', ?, 0, ?, ?, 0)",
+                        Long.MAX_VALUE - fixture.postId(), fixture.postId(), fixture.ownerId(),
+                        "synthetic/evidence/" + UUID.randomUUID(), now, now, now);
+                ownerLocked.countDown();
+                await(release);
+                return null;
+            }));
+            assertThat(ownerLocked.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            var report = workers.submit(() -> transaction().execute(status -> {
+                reportSession.set(currentSessionId());
+                requestStarted.countDown();
+                return interactionService.reportPost(fixture.unrelatedPostId(),
+                        new com.example.cheerboard.dto.ReportRequest(ReportReason.OTHER, "synthetic report"), reporter);
+            }));
+            assertThat(requestStarted.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            awaitBlockedBy(reportSession.get(), ownerSession.get());
+            release.countDown();
+            claim.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> report.get(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(ConflictBusinessException.class);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM cheer_post_reports WHERE post_id = ?",
+                    Integer.class, fixture.unrelatedPostId())).isZero();
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void appealWaitsForDeletionStartAndRejectsAfterClaimCommits() throws Exception {
+        Fixture fixture = createFixture(false);
+        var ownerLocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var requestStarted = new CountDownLatch(1);
+        var ownerSession = new AtomicLong();
+        var appealSession = new AtomicLong();
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var claim = workers.submit(() -> transaction().execute(status -> {
+                ownerSession.set(currentSessionId());
+                userRepository.findByIdForWrite(fixture.ownerId()).orElseThrow();
+                LocalDateTime now = LocalDateTime.now();
+                jdbcTemplate.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, status, delete_started_at, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, 'DELETE_PENDING', ?, 0, ?, ?, 0)",
+                        Long.MAX_VALUE - fixture.unrelatedPostId(), fixture.unrelatedPostId(), fixture.ownerId(),
+                        "synthetic/evidence/" + UUID.randomUUID(), now, now, now);
+                ownerLocked.countDown();
+                await(release);
+                return null;
+            }));
+            assertThat(ownerLocked.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            var appeal = workers.submit(() -> transaction().execute(status -> {
+                appealSession.set(currentSessionId());
+                requestStarted.countDown();
+                return adminService.requestAppeal(fixture.firstReportId(), new AdminReportAppealReq("synthetic appeal"), null);
+            }));
+            assertThat(requestStarted.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            awaitBlockedBy(appealSession.get(), ownerSession.get());
+            release.countDown();
+            claim.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> appeal.get(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(ConflictBusinessException.class);
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void newAppealIsRejectedAfterEvidenceDeletionStartsForAnotherPostOfOwner() {
+        Fixture fixture = createFixture(false);
+        LocalDateTime now = LocalDateTime.now();
+        jdbcTemplate.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, status, delete_started_at, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, 'DELETE_PENDING', ?, 0, ?, ?, 0)",
+                Long.MAX_VALUE - fixture.unrelatedPostId(), fixture.unrelatedPostId(), fixture.ownerId(),
+                "synthetic/evidence/" + UUID.randomUUID(), now, now, now);
+
+        assertThatThrownBy(() -> adminService.requestAppeal(fixture.firstReportId(),
+                new AdminReportAppealReq("synthetic appeal"), null))
+                .isInstanceOf(ConflictBusinessException.class);
+        CheerPostReport.AppealStatus appealStatus = transaction().execute(status ->
+                reportRepository.findById(fixture.firstReportId()).orElseThrow().getAppealStatus());
+        assertThat(appealStatus).isNotEqualTo(CheerPostReport.AppealStatus.REQUESTED);
     }
 
     @Test

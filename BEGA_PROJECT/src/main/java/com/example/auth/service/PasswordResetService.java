@@ -140,12 +140,22 @@ public class PasswordResetService {
             throw new IllegalArgumentException("비밀번호는 12자 이상 72자 이하이어야 합니다.");
         }
 
-        // 토큰 조회
+        // Issuance and confirmation both lock user then token, so a newer request
+        // cannot race with confirmation or create multiple active reset tokens.
         String tokenHash = hashToken(request.getToken());
+        PasswordResetToken observedToken = tokenRepository.findByToken(tokenHash)
+                .orElseThrow(() -> new IllegalArgumentException("유효하지 않은 토큰입니다."));
+        Long userId = Objects.requireNonNull(observedToken.getUser().getId());
+        if (userRepository.findByIdForWrite(userId).isEmpty()) {
+            throw new IllegalArgumentException("유효하지 않은 토큰입니다.");
+        }
         PasswordResetToken resetToken = tokenRepository.findByTokenForUpdate(tokenHash)
                 .orElseThrow(() -> {
                     return new IllegalArgumentException("유효하지 않은 토큰입니다.");
                 });
+        if (!Objects.equals(resetToken.getUser().getId(), userId)) {
+            throw new IllegalArgumentException("유효하지 않은 토큰입니다.");
+        }
 
         // 토큰 유효성 검증
         if (resetToken.isUsed()) {

@@ -14,6 +14,7 @@ import com.example.mate.entity.Party;
 import com.example.mate.entity.PartyApplication;
 import com.example.mate.exception.PartyFullException;
 import com.example.mate.exception.PartyNotFoundException;
+import com.example.mate.exception.InvalidPartySearchQueryException;
 import com.example.mate.exception.InvalidApplicationStatusException;
 import com.example.mate.repository.PartyApplicationRepository;
 import com.example.mate.repository.PartyRepository;
@@ -32,8 +33,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 
 import java.util.ArrayList;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -596,18 +599,66 @@ class PartyServiceTest {
         }
 
         @Test
-        @DisplayName("getPartiesByHostHandle validates host visibility before returning public parties")
+        @DisplayName("getPartiesByHostHandle validates visibility and requests a bounded page")
         void getPartiesByHostHandle_validatesVisibility() {
                 UserEntity host = UserEntity.builder().id(77L).handle("@host").build();
                 Party party = createParty(500L, 77L, null);
+                Pageable pageable = PageRequest.of(0, 30);
 
                 when(userRepository.findByHandle("@host")).thenReturn(Optional.of(host));
-                when(partyRepository.findByHostId(77L)).thenReturn(List.of(party));
+                when(partyRepository.findVisiblePublicPartiesWithCriteria(
+                        isNull(), isNull(), isNull(), isNull(), eq(List.of()), isNull(), eq(77L), isNull(),
+                        eq(99L), eq(pageable)))
+                        .thenReturn(new PageImpl<>(List.of(party), pageable, 1));
 
-                List<PartyDTO.PublicResponse> result = partyService.getPartiesByHostHandle("@host", 99L);
+                Page<PartyDTO.PublicResponse> result = partyService.getPartiesByHostHandle("@host", 99L, pageable);
 
-                assertThat(result).hasSize(1);
+                assertThat(result.getContent()).hasSize(1);
                 verify(publicVisibilityVerifier).validate(host, 99L, "파티");
+                verify(partyRepository).findVisiblePublicPartiesWithCriteria(
+                        isNull(), isNull(), isNull(), isNull(), eq(List.of()), isNull(), eq(77L), isNull(),
+                        eq(99L), eq(pageable));
+        }
+
+        @Test
+        @DisplayName("getMyParties merges hosted and approved parties once in newest-first order")
+        void getMyParties_mergesAndSortsWithoutDuplicates() {
+                Long userId = 99L;
+                Party newestHosted = createParty(1L, userId, null);
+                newestHosted.setCreatedAt(Instant.parse("2026-10-03T00:00:00Z"));
+                Party oldestHosted = createParty(2L, userId, null);
+                oldestHosted.setCreatedAt(Instant.parse("2026-10-01T00:00:00Z"));
+                Party participated = createParty(3L, 77L, null);
+                participated.setCreatedAt(Instant.parse("2026-10-02T00:00:00Z"));
+                Party duplicateHosted = createParty(1L, userId, null);
+                duplicateHosted.setCreatedAt(Instant.parse("2026-10-04T00:00:00Z"));
+
+                PartyApplication hostedApplication = mock(PartyApplication.class);
+                when(hostedApplication.getPartyId()).thenReturn(1L);
+                PartyApplication participantApplication = mock(PartyApplication.class);
+                when(participantApplication.getPartyId()).thenReturn(3L);
+
+                when(partyRepository.findByHostId(userId)).thenReturn(List.of(newestHosted, oldestHosted));
+                when(applicationRepository.findByApplicantIdAndIsApprovedTrue(userId))
+                        .thenReturn(List.of(hostedApplication, participantApplication));
+                when(partyRepository.findAllById(List.of(1L, 3L))).thenReturn(List.of(duplicateHosted, participated));
+
+                List<PartyDTO.Response> result = partyService.getMyParties(userId);
+
+                assertThat(result).extracting(PartyDTO.Response::getId).containsExactly(1L, 3L, 2L);
+                verify(partyRepository).findAllById(List.of(1L, 3L));
+        }
+
+        @Test
+        @DisplayName("blank party search is rejected before a repository query")
+        void searchParties_blankQuery_rejectsBeforeRepository() {
+                InvalidPartySearchQueryException exception = assertThrows(InvalidPartySearchQueryException.class,
+                        () -> partyService.searchParties("  \t", null, PageRequest.of(0, 30)));
+
+                assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(exception.getCode()).isEqualTo("INVALID_PARTY_SEARCH_QUERY");
+                verify(partyRepository, never()).findVisiblePublicPartiesWithCriteria(
+                        any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         }
 
         @Test

@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,88 +19,95 @@ import org.springframework.stereotype.Service;
 public class MediaFinalizeAttemptCleanupService {
 
     private static final int MAX_CLEANUPS_PER_RUN = 500;
-    private static final int ASSET_CLEANUP_PAGE_SIZE = 100;
 
     private final MediaFinalizeClaimService claimService;
     private final StorageStrategy storageStrategy;
+    private final MediaCleanupReferenceGuard cleanupReferences;
 
     public int cleanupDueAttempts() {
-        return cleanupDueAttempts(LocalDateTime.now());
+        return cleanupDueAttempts(LocalDateTime::now);
     }
 
     int cleanupDueAttempts(LocalDateTime now) {
-        int checked = 0;
-        Set<String> seen = new HashSet<>();
-        while (checked < MAX_CLEANUPS_PER_RUN) {
-            List<String> attemptIds = claimService.findDueAttemptCleanupIds(now);
+        return cleanupDueAttempts(() -> now);
+    }
+
+    int cleanupDueAttempts(Supplier<LocalDateTime> clock) {
+        LocalDateTime dueCutoff = clock.get();
+        Set<String> attemptedIds = new HashSet<>();
+        while (attemptedIds.size() < MAX_CLEANUPS_PER_RUN) {
+            List<String> attemptIds = claimService.findDueAttemptCleanupIds(dueCutoff, Set.copyOf(attemptedIds));
             if (attemptIds.isEmpty()) {
                 break;
             }
 
-            boolean newlySeen = false;
             for (String attemptId : attemptIds) {
-                if (!seen.add(attemptId)) {
-                    continue;
+                attemptedIds.add(attemptId);
+                try {
+                    cleanup(attemptId, clock, false);
+                } catch (RuntimeException exception) {
+                    log.warn("Scheduled finalize attempt cleanup failed: attemptId={}, cause={}",
+                            attemptId, exception.getClass().getSimpleName());
                 }
-                newlySeen = true;
-                cleanup(attemptId, now, false);
-                checked++;
-                if (checked >= MAX_CLEANUPS_PER_RUN) {
+                if (attemptedIds.size() >= MAX_CLEANUPS_PER_RUN) {
                     break;
                 }
             }
-            if (!newlySeen) {
-                break;
-            }
         }
-        return checked;
+        return attemptedIds.size();
     }
 
     public boolean cleanupForAsset(Long assetId) {
-        LocalDateTime now = LocalDateTime.now();
-        for (int page = 0; ; page++) {
-            List<String> attemptIds = claimService.findAttemptCleanupIdsForAsset(assetId, now, page);
+        LocalDateTime dueCutoff = LocalDateTime.now();
+        String afterId = null;
+        for (;;) {
+            List<String> attemptIds = claimService.findAttemptCleanupIdsForAsset(assetId, dueCutoff, afterId);
             if (attemptIds.isEmpty()) {
                 break;
             }
             for (String attemptId : attemptIds) {
-                cleanup(attemptId, now, true);
+                cleanup(attemptId, LocalDateTime::now, true);
             }
-            if (attemptIds.size() < ASSET_CLEANUP_PAGE_SIZE) {
-                break;
-            }
+            afterId = attemptIds.getLast();
         }
         return !claimService.hasOutstandingAttemptCleanup(assetId);
     }
 
     public boolean cleanupAfterFailedFinalize(MediaFinalizeClaimService.FinalizeClaim claim) {
-        LocalDateTime now = LocalDateTime.now();
         claimService.markAttemptCleanupRequired(claim);
-        return cleanup(claim.token(), now, true);
+        return cleanup(claim.token(), LocalDateTime::now, true);
     }
 
-    private boolean cleanup(String attemptId, LocalDateTime now, boolean force) {
+    private boolean cleanup(String attemptId, Supplier<LocalDateTime> clock, boolean force) {
+        LocalDateTime claimedAt = clock.get();
         Optional<MediaFinalizeClaimService.FinalizeAttemptCleanupClaim> claim = force
-                ? claimService.claimAttemptCleanupForAsset(attemptId, now)
-                : claimService.claimDueAttemptCleanup(attemptId, now);
+                ? claimService.claimAttemptCleanupForAsset(attemptId, claimedAt)
+                : claimService.claimDueAttemptCleanup(attemptId, claimedAt);
         if (claim.isEmpty()) {
             return false;
         }
 
         MediaFinalizeAttempt attempt = claim.get().attempt();
-        boolean absent = deleteAndConfirmAbsent(attempt, attempt.getObjectKey());
-        absent &= deleteAndConfirmAbsent(attempt, attempt.getFeedObjectKey());
-        claimService.finishAttemptCleanup(claim.get(), absent, now);
-        return absent;
+        boolean absent = deleteAndConfirmAbsent(attempt, attempt.getObjectKey(), clock);
+        absent &= deleteAndConfirmAbsent(attempt, attempt.getFeedObjectKey(), clock);
+        LocalDateTime finishedAt = clock.get();
+        boolean verified = absent && leaseIsValid(attempt, finishedAt);
+        return claimService.finishAttemptCleanup(claim.get(), verified, finishedAt) && verified;
     }
 
-    private boolean deleteAndConfirmAbsent(MediaFinalizeAttempt attempt, String objectKey) {
+    private boolean deleteAndConfirmAbsent(MediaFinalizeAttempt attempt, String objectKey, Supplier<LocalDateTime> clock) {
         if (objectKey == null || objectKey.isBlank()) {
             return true;
         }
         try {
+            if (!leaseIsValid(attempt, clock.get())
+                    || cleanupReferences.hasReference(attempt.getBucketName(), objectKey)
+                    || !leaseIsValid(attempt, clock.get())) {
+                return false;
+            }
             storageStrategy.deleteChecked(attempt.getBucketName(), objectKey).block();
-            return Boolean.FALSE.equals(storageStrategy.exists(attempt.getBucketName(), objectKey).block());
+            return leaseIsValid(attempt, clock.get())
+                    && Boolean.FALSE.equals(storageStrategy.exists(attempt.getBucketName(), objectKey).block());
         } catch (RuntimeException exception) {
             log.warn(
                     "Media finalize attempt cleanup will retry: attemptId={}, cause={}",
@@ -107,5 +115,9 @@ public class MediaFinalizeAttemptCleanupService {
                     exception.getClass().getSimpleName());
             return false;
         }
+    }
+
+    private boolean leaseIsValid(MediaFinalizeAttempt attempt, LocalDateTime now) {
+        return attempt.getCleanupLeaseUntil() != null && attempt.getCleanupLeaseUntil().isAfter(now);
     }
 }

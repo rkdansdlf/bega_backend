@@ -8,6 +8,7 @@ import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -93,29 +94,41 @@ class PredictionSettlementRepositoryIntegrationTest {
     void statsProjectionUsesUserScopedKeysetBatchesAndCutoff() {
         assertThat(predictionRepository.findStatsCutoffIdByUserId(404L)).isEmpty();
 
-        Prediction first = predictionRepository.saveAndFlush(prediction("SYNTHETIC-GAME-1", 7L, "home"));
+        List<Prediction> firstBatchRows = predictionRepository.saveAllAndFlush(IntStream.rangeClosed(1, 500)
+                .mapToObj(index -> prediction("SYNTHETIC-GAME-" + index, 7L, "home"))
+                .toList());
         predictionRepository.saveAndFlush(prediction("SYNTHETIC-GAME-OTHER", 8L, "away"));
-        Prediction second = predictionRepository.saveAndFlush(prediction("SYNTHETIC-GAME-2", 7L, "away"));
+        List<Prediction> remainingRows = predictionRepository.saveAllAndFlush(IntStream.rangeClosed(501, 1001)
+                .mapToObj(index -> prediction("SYNTHETIC-GAME-" + index, 7L, "away"))
+                .toList());
         Long cutoffId = predictionRepository.findStatsCutoffIdByUserId(7L).orElseThrow();
         predictionRepository.saveAndFlush(prediction("SYNTHETIC-GAME-AFTER-CUTOFF", 7L, "home"));
+        entityManager.clear();
 
+        PageRequest batchSize = PageRequest.of(0, 500);
         List<PredictionStatsRowProjection> firstBatch = predictionRepository
                 .findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
-                        7L, 0L, cutoffId, PageRequest.of(0, 1));
+                        7L, 0L, cutoffId, batchSize);
         List<PredictionStatsRowProjection> secondBatch = predictionRepository
                 .findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
-                        7L, first.getId(), cutoffId, PageRequest.of(0, 1));
+                        7L, firstBatch.getLast().getId(), cutoffId, batchSize);
+        List<PredictionStatsRowProjection> thirdBatch = predictionRepository
+                .findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
+                        7L, secondBatch.getLast().getId(), cutoffId, batchSize);
         List<PredictionStatsRowProjection> afterCutoff = predictionRepository
                 .findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
-                        7L, second.getId(), cutoffId, PageRequest.of(0, 1));
+                        7L, thirdBatch.getLast().getId(), cutoffId, batchSize);
 
         assertThat(firstBatch).extracting(PredictionStatsRowProjection::getId)
-                .containsExactly(first.getId());
+                .containsExactlyElementsOf(firstBatchRows.stream().map(Prediction::getId).toList());
         assertThat(firstBatch.get(0).getGameId()).isEqualTo("SYNTHETIC-GAME-1");
         assertThat(firstBatch.get(0).getVotedTeam()).isEqualTo("home");
         assertThat(firstBatch.get(0).getCreatedAt()).isNotNull();
         assertThat(secondBatch).extracting(PredictionStatsRowProjection::getId)
-                .containsExactly(second.getId());
+                .containsExactlyElementsOf(remainingRows.subList(0, 500).stream().map(Prediction::getId).toList());
+        assertThat(thirdBatch).extracting(PredictionStatsRowProjection::getId)
+                .containsExactly(remainingRows.getLast().getId());
+        assertThat(cutoffId).isEqualTo(thirdBatch.getFirst().getId());
         assertThat(afterCutoff).isEmpty();
     }
 

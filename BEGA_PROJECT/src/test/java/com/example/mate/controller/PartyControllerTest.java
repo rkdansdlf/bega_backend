@@ -38,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -239,6 +240,58 @@ class PartyControllerTest {
                 any(Pageable.class), isNull(), isNull());
     }
 
+    @Test
+    @DisplayName("공개 파티 목록 다섯 경로는 page 0~100만 허용하고 범위 밖 요청은 조회 전에 거부한다")
+    void publicPartyLists_rejectPageOutsideSupportedRangeBeforeService() throws Exception {
+        List<String> paths = List.of(
+                "/api/parties",
+                "/api/parties/status/PENDING",
+                "/api/parties/profile/example",
+                "/api/parties/search",
+                "/api/parties/upcoming");
+
+        for (String path : paths) {
+            for (String page : List.of("-1", "101")) {
+                mockMvc.perform(get(path).param("page", page).param("query", "KIA"))
+                        .andExpect(status().isBadRequest());
+            }
+        }
+
+        verifyNoInteractions(partyService);
+    }
+
+    @Test
+    @DisplayName("공개 파티 목록은 마지막 허용 페이지 100을 조회할 수 있다")
+    void publicPartyLists_acceptPage100() {
+        Page<PartyDTO.PublicResponse> page = new PageImpl<>(List.of());
+        when(partyService.getAllParties(isNull(), isNull(), isNull(), isNull(),
+                any(Pageable.class), isNull(), isNull())).thenReturn(page);
+        when(partyService.getPartiesByStatus(eq(Party.PartyStatus.PENDING), eq(99L), any(Pageable.class)))
+                .thenReturn(page);
+        when(partyService.getPartiesByHostHandle(eq("example"), eq(99L), any(Pageable.class)))
+                .thenReturn(page);
+        when(partyService.searchParties(eq("KIA"), eq(99L), any(Pageable.class))).thenReturn(page);
+        when(partyService.getUpcomingParties(eq(99L), any(Pageable.class))).thenReturn(page);
+
+        partyController.getAllParties(null, null, null, null, null, 100, 9, "createdAt", "desc", null);
+        partyController.getPartiesByStatus("PENDING", 100, 30, 99L);
+        partyController.getPartiesByHostHandle("example", 100, 30, 99L);
+        partyController.searchParties("KIA", 100, 30, 99L);
+        partyController.getUpcomingParties(100, 30, 99L);
+
+        verify(partyService).getAllParties(isNull(), isNull(), isNull(), isNull(),
+                argThat(pageable -> pageable.getPageNumber() == 100 && pageable.getPageSize() == 9),
+                isNull(), isNull());
+        verify(partyService).getPartiesByStatus(eq(Party.PartyStatus.PENDING), eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 100 && pageable.getPageSize() == 30));
+        verify(partyService).getPartiesByHostHandle(eq("example"), eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 100 && pageable.getPageSize() == 30));
+        verify(partyService).searchParties(eq("KIA"), eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 100 && pageable.getPageSize() == 30));
+        verify(partyService).getUpcomingParties(eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 100 && pageable.getPageSize() == 30));
+    }
+
     // ── getPartyById ──
 
     @Test
@@ -295,21 +348,24 @@ class PartyControllerTest {
 
     @Test
     @DisplayName("유효한 상태로 파티 목록을 조회한다")
-    void getPartiesByStatus_returnsListForValidStatus() {
+    void getPartiesByStatus_returnsPagedResultsForValidStatus() {
         PartyDTO.PublicResponse pub = PartyDTO.PublicResponse.builder().id(1L).build();
-        when(partyService.getPartiesByStatus(Party.PartyStatus.PENDING, 99L))
-                .thenReturn(List.of(pub));
+        Page<PartyDTO.PublicResponse> page = new PageImpl<>(List.of(pub));
+        when(partyService.getPartiesByStatus(eq(Party.PartyStatus.PENDING), eq(99L), any(Pageable.class)))
+                .thenReturn(page);
 
-        ResponseEntity<List<PartyDTO.PublicResponse>> result =
-                partyController.getPartiesByStatus("PENDING", 99L);
+        ResponseEntity<Page<PartyDTO.PublicResponse>> result =
+                partyController.getPartiesByStatus("PENDING", 0, 30, 99L);
 
-        assertThat(result.getBody()).hasSize(1);
+        assertThat(result.getBody().getContent()).hasSize(1);
+        verify(partyService).getPartiesByStatus(eq(Party.PartyStatus.PENDING), eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 0 && pageable.getPageSize() == 30));
     }
 
     @Test
     @DisplayName("유효하지 않은 상태 문자열이면 예외를 던진다")
     void getPartiesByStatus_invalidStatus_throwsException() {
-        assertThatThrownBy(() -> partyController.getPartiesByStatus("INVALID", null))
+        assertThatThrownBy(() -> partyController.getPartiesByStatus("INVALID", 0, 30, null))
                 .isInstanceOf(InvalidPartyStatusException.class);
     }
 
@@ -319,13 +375,14 @@ class PartyControllerTest {
     @DisplayName("호스트 핸들로 파티를 조회한다")
     void getPartiesByHostHandle_returnsResponse() {
         PartyDTO.PublicResponse pub = PartyDTO.PublicResponse.builder().id(1L).build();
-        when(partyService.getPartiesByHostHandle("testuser", 99L)).thenReturn(List.of(pub));
+        Page<PartyDTO.PublicResponse> page = new PageImpl<>(List.of(pub));
+        when(partyService.getPartiesByHostHandle(eq("testuser"), eq(99L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<List<PartyDTO.PublicResponse>> result =
-                partyController.getPartiesByHostHandle("testuser", 99L);
+        ResponseEntity<Page<PartyDTO.PublicResponse>> result =
+                partyController.getPartiesByHostHandle("testuser", 0, 30, 99L);
 
-        assertThat(result.getBody()).hasSize(1);
-        verify(partyService).getPartiesByHostHandle("testuser", 99L);
+        assertThat(result.getBody().getContent()).hasSize(1);
+        verify(partyService).getPartiesByHostHandle(eq("testuser"), eq(99L), any(Pageable.class));
     }
 
     // ── searchParties ──
@@ -334,13 +391,14 @@ class PartyControllerTest {
     @DisplayName("검색어로 파티를 조회한다")
     void searchParties_returnsResults() {
         PartyDTO.PublicResponse pub = PartyDTO.PublicResponse.builder().id(1L).build();
-        when(partyService.searchParties("KIA", 99L)).thenReturn(List.of(pub));
+        Page<PartyDTO.PublicResponse> page = new PageImpl<>(List.of(pub));
+        when(partyService.searchParties(eq("KIA"), eq(99L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<List<PartyDTO.PublicResponse>> result =
-                partyController.searchParties("KIA", 99L);
+        ResponseEntity<Page<PartyDTO.PublicResponse>> result =
+                partyController.searchParties("KIA", 0, 30, 99L);
 
-        assertThat(result.getBody()).hasSize(1);
-        verify(partyService).searchParties("KIA", 99L);
+        assertThat(result.getBody().getContent()).hasSize(1);
+        verify(partyService).searchParties(eq("KIA"), eq(99L), any(Pageable.class));
     }
 
     // ── getUpcomingParties ──
@@ -348,13 +406,39 @@ class PartyControllerTest {
     @Test
     @DisplayName("다가오는 파티 목록을 조회한다")
     void getUpcomingParties_returnsResults() {
-        when(partyService.getUpcomingParties(99L)).thenReturn(List.of());
+        Page<PartyDTO.PublicResponse> page = new PageImpl<>(List.of());
+        when(partyService.getUpcomingParties(eq(99L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<List<PartyDTO.PublicResponse>> result =
-                partyController.getUpcomingParties(99L);
+        ResponseEntity<Page<PartyDTO.PublicResponse>> result =
+                partyController.getUpcomingParties(0, 30, 99L);
 
-        assertThat(result.getBody()).isEmpty();
-        verify(partyService).getUpcomingParties(99L);
+        assertThat(result.getBody().getContent()).isEmpty();
+        verify(partyService).getUpcomingParties(eq(99L), any(Pageable.class));
+    }
+
+    @Test
+    @DisplayName("공개 목록 페이지 크기는 최대 100으로 제한한다")
+    void publicPartyLists_capPageSizeAt100() {
+        when(partyService.getUpcomingParties(eq(99L), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        partyController.getUpcomingParties(3, 10_000, 99L);
+
+        verify(partyService).getUpcomingParties(eq(99L),
+                argThat(pageable -> pageable.getPageNumber() == 3 && pageable.getPageSize() == 100));
+    }
+
+    @Test
+    @DisplayName("공개 목록 요청의 기본 페이지 크기는 30이다")
+    void publicPartyLists_useDefaultPageSize() throws Exception {
+        when(partyService.getPartiesByStatus(eq(Party.PartyStatus.PENDING), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 30), 0));
+
+        mockMvc.perform(get("/api/parties/status/PENDING"))
+                .andExpect(status().isOk());
+
+        verify(partyService).getPartiesByStatus(eq(Party.PartyStatus.PENDING), isNull(),
+                argThat(pageable -> pageable.getPageNumber() == 0 && pageable.getPageSize() == 30));
     }
 
     // ── getMyParties ──

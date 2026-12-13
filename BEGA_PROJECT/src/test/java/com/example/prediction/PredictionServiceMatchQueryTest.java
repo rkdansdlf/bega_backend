@@ -323,6 +323,26 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
     }
 
     @Test
+    void getMatchesByDateShouldCacheCanonicalOffDayEmptyResponse() {
+        LocalDate targetDate = LocalDate.of(2026, 4, 27);
+        CanonicalAdjacentGameDatesProjection adjacentDates = mock(CanonicalAdjacentGameDatesProjection.class);
+
+        when(gameRepository.findCanonicalRangeProjectionByGameDate(eq(targetDate), anyList()))
+                .thenReturn(List.of());
+        when(adjacentDates.getPrevDate()).thenReturn(targetDate.minusDays(1));
+        when(gameRepository.findCanonicalAdjacentGameDates(eq(targetDate), anyList()))
+                .thenReturn(adjacentDates);
+
+        List<MatchDto> first = predictionService.getMatchesByDate(targetDate);
+        List<MatchDto> second = predictionService.getMatchesByDate(targetDate);
+
+        assertThat(first).isEmpty();
+        assertThat(second).isEmpty();
+        verify(gameRepository, times(1)).findCanonicalRangeProjectionByGameDate(eq(targetDate), anyList());
+        verify(gameRepository, times(1)).findCanonicalAdjacentGameDates(eq(targetDate), anyList());
+    }
+
+    @Test
     void getMatchDayNavigationShouldReturnEmptyGamesForCanonicalOffDay() {
         LocalDate targetDate = LocalDate.of(2026, 4, 27);
         LocalDate prevDate = LocalDate.of(2026, 4, 26);

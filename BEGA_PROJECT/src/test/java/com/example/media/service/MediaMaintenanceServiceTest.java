@@ -1,10 +1,12 @@
 package com.example.media.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.example.BegaDiary.Entity.BegaDiary;
@@ -92,12 +94,36 @@ class MediaMaintenanceServiceTest {
     private MediaUploadService mediaUploadService;
 
     @Mock
+    private MediaFinalizeClaimService finalizeClaimService;
+
+    @Mock
+    private MediaFinalizeAttemptCleanupService finalizeAttemptCleanupService;
+
+    @Mock
+    private MediaBackfillReferenceCommitService backfillReferenceCommitService;
+
+    @Mock
     private ImageUtil imageUtil;
 
     private AtomicLong mediaAssetIdSequence;
 
     @BeforeEach
     void setUp() {
+        lenient().doAnswer(inv -> {
+            Long messageId = inv.getArgument(0);
+            Long ownerId = inv.getArgument(1);
+            String oldPath = inv.getArgument(2);
+            String newPath = inv.getArgument(3);
+            boolean managed = inv.getArgument(4);
+            if (managed) mediaLinkService.syncChatLink(messageId, ownerId, newPath);
+            else mediaLinkService.unlinkEntity(MediaDomain.CHAT, messageId);
+            if (!java.util.Objects.equals(oldPath, newPath)) chatMediaReferenceMaintenance.updateImageReference(messageId, newPath);
+            return null;
+        }).when(backfillReferenceCommitService).commitChat(any(), any(), any(), any(), any(Boolean.class));
+        lenient().when(backfillReferenceCommitService.loadDiarySnapshots(any(org.springframework.data.domain.Pageable.class)))
+                .thenAnswer(invocation -> begaDiaryRepository.findAllBy(invocation.getArgument(0)).map(diary ->
+                        new MediaBackfillReferenceCommitService.DiarySnapshot(diary.getId(), diary.getUser().getId(),
+                                diary.getPhotoUrls() == null ? List.of() : List.copyOf(diary.getPhotoUrls()))));
         mediaAssetIdSequence = new AtomicLong(70L);
         lenient().when(userRepository.findAll(any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(Page.empty());
@@ -170,6 +196,33 @@ class MediaMaintenanceServiceTest {
         assertThat(profileReport.sampleManualReviewTargets()).isEmpty();
         verify(userRepository, never()).updateProfileImageUrlsById(any(), any(), any());
         verify(mediaLinkService, never()).syncProfileLinks(any(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void profileBackfillCountsWhitespaceOnlyStoredValues(boolean apply) {
+        UserEntity user = UserEntity.builder().id(7L).profileImageUrl("   ").build();
+        when(userRepository.findAll(any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(user)));
+
+        var report = mediaMaintenanceService.backfillExistingData(apply, 100, List.of(MediaDomain.PROFILE), false)
+                .domains().getFirst();
+
+        assertThat(report.normalizedCount()).isEqualTo(1);
+        assertThat(report.updatedCount()).isEqualTo(apply ? 1 : 0);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void chatBackfillCountsWhitespaceOnlyStoredValue(boolean apply) {
+        when(chatMediaReferenceQuery.loadBatch(0, 100))
+                .thenReturn(new ChatMediaReferenceBatch(List.of(new ChatMediaReference(101L, 24L, "   ")), false));
+
+        var report = mediaMaintenanceService.backfillExistingData(apply, 100, List.of(MediaDomain.CHAT), false)
+                .domains().getFirst();
+
+        assertThat(report.normalizedCount()).isEqualTo(1);
+        assertThat(report.updatedCount()).isEqualTo(apply ? 1 : 0);
     }
 
     @Test
@@ -287,9 +340,9 @@ class MediaMaintenanceServiceTest {
         assertThat(diaryReport.clearedCount()).isZero();
         assertThat(diaryReport.linkSyncedCount()).isEqualTo(1);
         assertThat(diaryReport.sampleNormalizedTargets()).containsExactly("diaryId=101:media/diary/5/21.webp");
-        verify(begaDiaryRepository).save(diary);
-        verify(mediaLinkService).syncDiaryLinks(101L, 5L, List.of("media/diary/5/21.webp"));
-        assertThat(diary.getPhotoUrls()).containsExactly("media/diary/5/21.webp");
+        verify(backfillReferenceCommitService).commitDiary(101L, 5L,
+                List.of("https://cdn.example.com/media/diary/5/21.webp?sig=abc"),
+                List.of("media/diary/5/21.webp"), true);
     }
 
     @Test
@@ -375,9 +428,92 @@ class MediaMaintenanceServiceTest {
     }
 
     @Test
+    void profileBackfillDoesNotUploadFeedAfterLosingClaim() throws Exception {
+        byte[] source = {1, 2, 3};
+        byte[] primary = {4, 5, 6};
+        byte[] feed = {7, 8, 9};
+        String token = "00000000-0000-0000-0000-000000000070";
+        String primaryKey = MediaDomain.PROFILE.buildFinalObjectKey(24L, 70L, token, "webp");
+        String feedKey = MediaDomain.PROFILE.buildProfileFeedObjectKey(24L, 70L, token, "webp");
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
+        when(storageStrategy.download("profile-bucket", "profiles/24/source.png"))
+                .thenReturn(Mono.just(new StoredObject(source, "image/png")));
+        when(imageUtil.getImageDimension(source)).thenReturn(new ImageUtil.ImageDimension(20, 20));
+        when(imageUtil.getImageDimension(primary)).thenReturn(new ImageUtil.ImageDimension(10, 10));
+        when(imageUtil.getImageDimension(feed)).thenReturn(new ImageUtil.ImageDimension(5, 5));
+        when(imageUtil.processProfileImage(any(), eq("media_backfill_profile")))
+                .thenReturn(new ImageUtil.ProcessedImage(primary, "image/webp", "webp"));
+        when(imageUtil.processFeedProfileImage(any(), eq("media_backfill_profile_feed")))
+                .thenReturn(new ImageUtil.ProcessedImage(feed, "image/webp", "webp"));
+        var asset = MediaAsset.builder().id(70L).ownerUserId(24L).domain(MediaDomain.PROFILE).build();
+        when(finalizeClaimService.claim(24L, 70L, "profile-bucket"))
+                .thenReturn(Optional.of(new MediaFinalizeClaimService.FinalizeClaim(asset, token)));
+        when(finalizeClaimService.recordObjectKeys(any(), eq(primaryKey), eq(feedKey))).thenReturn(true);
+        when(finalizeClaimService.renew(any())).thenReturn(true, false);
+        when(storageStrategy.uploadBytes(primary, "image/webp", "profile-bucket", primaryKey))
+                .thenReturn(Mono.just(primaryKey));
+
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(mediaMaintenanceService,
+                "migrateLegacyProfileAsset", 24L, "profiles/24/source.png"))
+                .isInstanceOf(IllegalStateException.class);
+        verify(storageStrategy, never()).uploadBytes(feed, "image/webp", "profile-bucket", feedKey);
+        verify(finalizeAttemptCleanupService).cleanupAfterFailedFinalize(any());
+        verify(finalizeClaimService).release(any());
+    }
+
+    @Test
+    void backfillApplyRejectsAmbientTransactionBeforeStorageOrDatabaseWork() {
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThatThrownBy(() -> mediaMaintenanceService.backfillExistingData(true, 100, List.of(MediaDomain.CHAT), false))
+                    .isInstanceOf(IllegalStateException.class);
+            verifyNoInteractions(storageStrategy, chatMediaReferenceQuery);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void failedBackfillUploadRecordsAttemptBeforeStorageAndSchedulesCleanup() throws Exception {
+        ChatMediaReference message = new ChatMediaReference(101L, 24L, "chat/24/legacy.png");
+        byte[] source = {1, 2, 3};
+        byte[] output = {4, 5, 6};
+        String token = "00000000-0000-0000-0000-000000000070";
+        String key = "media/chat/24/70/" + token + ".webp";
+        when(chatMediaReferenceQuery.loadBatch(0, 100)).thenReturn(new ChatMediaReferenceBatch(List.of(message), false));
+        when(chatMediaReferenceMaintenance.normalizeStoragePath("chat/24/legacy.png")).thenReturn("chat/24/legacy.png");
+        when(storageConfig.getCheerBucket()).thenReturn("cheer-bucket");
+        when(storageStrategy.download("cheer-bucket", "chat/24/legacy.png"))
+                .thenReturn(Mono.just(new StoredObject(source, "image/png")));
+        when(imageUtil.getImageDimension(source)).thenReturn(new ImageUtil.ImageDimension(640, 640));
+        when(imageUtil.process(any(), eq("media_backfill_chat")))
+                .thenReturn(new ImageUtil.ProcessedImage(output, "image/webp", "webp"));
+        when(imageUtil.getImageDimension(output)).thenReturn(new ImageUtil.ImageDimension(512, 512));
+        when(finalizeClaimService.claim(eq(24L), eq(70L), eq("cheer-bucket")))
+                .thenAnswer(inv -> Optional.of(new MediaFinalizeClaimService.FinalizeClaim(
+                        MediaAsset.builder().id(70L).ownerUserId(24L).domain(MediaDomain.CHAT).build(), token)));
+        when(finalizeClaimService.recordObjectKeys(any(), eq(key), org.mockito.ArgumentMatchers.isNull())).thenReturn(true);
+        when(finalizeClaimService.renew(any())).thenReturn(true);
+        when(storageStrategy.uploadBytes(output, "image/webp", "cheer-bucket", key))
+                .thenReturn(Mono.error(new IllegalStateException("synthetic upload failure")));
+
+        MediaBackfillReport report = mediaMaintenanceService.backfillExistingData(true, 100, List.of(MediaDomain.CHAT), false);
+
+        assertThat(report.domains().getFirst().manualReviewCount()).isEqualTo(1);
+        var order = org.mockito.Mockito.inOrder(finalizeClaimService, storageStrategy, finalizeAttemptCleanupService);
+        order.verify(finalizeClaimService).recordObjectKeys(any(), eq(key), org.mockito.ArgumentMatchers.isNull());
+        order.verify(storageStrategy).uploadBytes(output, "image/webp", "cheer-bucket", key);
+        order.verify(finalizeAttemptCleanupService).cleanupAfterFailedFinalize(any());
+        order.verify(finalizeClaimService).release(any());
+        verify(storageStrategy, never()).delete(any(), any());
+    }
+
+    @Test
     @DisplayName("chat backfill apply는 legacy chat 경로를 canonical media key와 registry로 승격한다")
     void backfillExistingData_chatApplyPromotesLegacyPath() throws Exception {
         ChatMediaReference message = new ChatMediaReference(101L, 24L, "chat/24/legacy.png");
+        String token = "00000000-0000-0000-0000-000000000070";
+        String key = "media/chat/24/70/" + token + ".webp";
 
         byte[] sourceBytes = new byte[] {1, 2, 3};
         byte[] processedBytes = new byte[] {4, 5, 6};
@@ -394,17 +530,24 @@ class MediaMaintenanceServiceTest {
                 .thenReturn(new ImageUtil.ProcessedImage(processedBytes, "image/webp", "webp"));
         when(imageUtil.getImageDimension(processedBytes))
                 .thenReturn(new ImageUtil.ImageDimension(512, 512));
-        when(storageStrategy.uploadBytes(processedBytes, "image/webp", "cheer-bucket", "media/chat/24/70.webp"))
-                .thenReturn(Mono.just("media/chat/24/70.webp"));
-        when(mediaLinkService.resolveReadyAssets(24L, MediaDomain.CHAT, List.of("media/chat/24/70.webp")))
+        when(finalizeClaimService.claim(eq(24L), eq(70L), eq("cheer-bucket")))
+                .thenAnswer(inv -> Optional.of(new MediaFinalizeClaimService.FinalizeClaim(
+                        MediaAsset.builder().id(70L).ownerUserId(24L).domain(MediaDomain.CHAT).build(), token)));
+        when(finalizeClaimService.recordObjectKeys(any(), eq(key), org.mockito.ArgumentMatchers.isNull())).thenReturn(true);
+        when(finalizeClaimService.renew(any())).thenReturn(true);
+        when(finalizeClaimService.complete(any(), any(), org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(Optional.of(MediaAsset.builder().id(70L).objectKey(key).build()));
+        when(storageStrategy.uploadBytes(processedBytes, "image/webp", "cheer-bucket", key))
+                .thenReturn(Mono.just(key));
+        when(mediaLinkService.resolveReadyAssets(24L, MediaDomain.CHAT, List.of(key)))
                 .thenReturn(Map.of(
-                        "media/chat/24/70.webp",
+                        key,
                         MediaAsset.builder()
                                 .id(70L)
                                 .ownerUserId(24L)
                                 .domain(MediaDomain.CHAT)
                                 .status(MediaAssetStatus.READY)
-                                .objectKey("media/chat/24/70.webp")
+                                .objectKey(key)
                                 .build()));
 
         MediaBackfillReport report = mediaMaintenanceService.backfillExistingData(true, 100, List.of(MediaDomain.CHAT), false);
@@ -419,10 +562,13 @@ class MediaMaintenanceServiceTest {
         assertThat(chatReport.clearedCount()).isZero();
         assertThat(chatReport.linkSyncedCount()).isEqualTo(1);
         assertThat(chatReport.legacyPathRetainedCount()).isZero();
-        assertThat(chatReport.sampleNormalizedTargets()).containsExactly("messageId=101:media/chat/24/70.webp");
+        assertThat(chatReport.sampleNormalizedTargets()).containsExactly("messageId=101:" + key);
         assertThat(chatReport.sampleManualReviewTargets()).isEmpty();
-        verify(chatMediaReferenceMaintenance).updateImageReference(101L, "media/chat/24/70.webp");
-        verify(mediaLinkService).syncChatLink(101L, 24L, "media/chat/24/70.webp");
+        verify(chatMediaReferenceMaintenance).updateImageReference(101L, key);
+        verify(mediaLinkService).syncChatLink(101L, 24L, key);
+        var asset = org.mockito.ArgumentCaptor.forClass(MediaAsset.class);
+        verify(mediaAssetRepository).saveAndFlush(asset.capture());
+        assertThat(asset.getValue().getStagingObjectKey()).isEqualTo(MediaAsset.CLEARED_STAGING_OBJECT_KEY);
     }
 
     @Test

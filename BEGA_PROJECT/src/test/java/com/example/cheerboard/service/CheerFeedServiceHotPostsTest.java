@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -266,6 +267,38 @@ class CheerFeedServiceHotPostsTest extends CheerFeedServiceTestFixture {
         verify(redisPostService).removeFromHotList(220L);
         verify(redisPostService).removeFromHotList(3L);
         verify(redisPostService).removeFromHotList(170L);
+    }
+
+    @Test
+    @DisplayName("HYBRID hot 목록의 최대 page 번호는 32비트 offset 오버플로 없이 빈 페이지로 처리한다")
+    void getHotPosts_hybridExtremePageReturnsEmptyWithoutLoadingCandidates() {
+        PageRequest pageable = PageRequest.of(Integer.MAX_VALUE, 2);
+        LinkedHashSet<Long> wrappedRangeIds = new LinkedHashSet<>(List.of(77L));
+        CheerPost post = createSimplePost(77L, 177L);
+
+        when(redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY)).thenReturn(1L);
+        lenient().when(redisPostService.getHotPostIds(0, 199, PopularFeedAlgorithm.TIME_DECAY))
+                .thenReturn(wrappedRangeIds);
+        lenient().when(postRepo.findAllByIdWithGraph(wrappedRangeIds)).thenReturn(List.of(post));
+
+        Page<PostSummaryRes> page = feedService.getHotPosts(pageable, "HYBRID", null);
+
+        assertThat(page.getContent()).isEmpty();
+        assertThat(page.getTotalElements()).isEqualTo(1L);
+        verify(redisPostService, never()).getHotPostIds(anyLong(), anyLong(), any());
+        verify(postRepo, never()).findAllByIdWithGraph(anySet());
+    }
+
+    @Test
+    @DisplayName("전역 HOT 페이지 offset은 Redis 조회에 64비트로 전달한다")
+    void getHotPosts_globalPageOffsetIsNotTruncated() {
+        PageRequest pageable = PageRequest.of(214_748_366, 20);
+        when(redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY)).thenReturn(30L);
+
+        Page<PostSummaryRes> page = feedService.getHotPosts(pageable, "TIME_DECAY", null);
+
+        assertThat(page.getContent()).isEmpty();
+        verify(redisPostService).getHotPostIds(4_294_967_320L, 4_294_967_339L, PopularFeedAlgorithm.TIME_DECAY);
     }
 
 }

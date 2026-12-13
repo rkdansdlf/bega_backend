@@ -29,9 +29,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.auth.entity.UserEntity;
+import com.example.auth.entity.UserBlock;
+import com.example.auth.repository.UserBlockRepository;
 import com.example.auth.repository.UserFollowRepository;
 import com.example.auth.repository.UserRepository;
 import com.example.dm.dto.DmRoomDto;
+import com.example.dm.entity.DmMessage;
+import com.example.dm.entity.DmRoom;
+import com.example.dm.repository.DmMessageRepository;
 import com.example.dm.repository.DmRoomRepository;
 import com.example.profile.storage.service.ProfileImageService;
 
@@ -59,6 +64,12 @@ class DmRoomBootstrapTransactionIntegrationTest {
     private DmRoomRepository dmRoomRepository;
 
     @Autowired
+    private DmMessageRepository dmMessageRepository;
+
+    @Autowired
+    private UserBlockRepository userBlockRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -72,16 +83,21 @@ class DmRoomBootstrapTransactionIntegrationTest {
 
     private TransactionTemplate transactionTemplate;
     private Long ownerId;
+    private Long targetId;
+    private String targetHandle;
 
     @BeforeEach
     void setUp() {
         transactionTemplate = new TransactionTemplate(transactionManager);
         transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        targetHandle = "@t-" + suffix;
         ownerId = transactionTemplate.execute(status -> userRepository
-                .saveAndFlush(user("@owner", "owner@example.invalid", null))
+                .saveAndFlush(user("@o-" + suffix, "owner-" + suffix + "@example.invalid", null))
                 .getId());
-        transactionTemplate.execute(status -> userRepository
-                .saveAndFlush(user("@target", "target@example.invalid", "profiles/target.png")));
+        targetId = transactionTemplate.execute(status -> userRepository
+                .saveAndFlush(user(targetHandle, "target-" + suffix + "@example.invalid", null))
+                .getId());
     }
 
     @Test
@@ -128,10 +144,55 @@ class DmRoomBootstrapTransactionIntegrationTest {
         assertThat(dmRoomRepository.findAllByParticipantId(ownerId)).hasSize(1);
     }
 
+    @Test
+    @DisplayName("a blocked participant is excluded from the inbox and restored after unblock")
+    void getMyRooms_excludesBlockedRoomAndRestoresItAfterUnblock() {
+        Long roomId = transactionTemplate.execute(status -> dmRoomRepository.saveAndFlush(DmRoom.builder()
+                .participantOneId(ownerId)
+                .participantTwoId(targetId)
+                .build()).getId());
+        transactionTemplate.execute(status -> dmMessageRepository.saveAndFlush(DmMessage.builder()
+                .roomId(roomId)
+                .senderId(targetId)
+                .content("blocked preview")
+                .build()));
+        transactionTemplate.execute(status -> {
+            UserEntity blocker = userRepository.findById(ownerId).orElseThrow();
+            UserEntity blocked = userRepository.findById(targetId).orElseThrow();
+            UserBlock relation = new UserBlock();
+            relation.setId(new UserBlock.Id(ownerId, targetId));
+            relation.setBlocker(blocker);
+            relation.setBlocked(blocked);
+            return userBlockRepository.saveAndFlush(relation);
+        });
+
+        assertThat(dmRoomService.getMyRooms(ownerId)).isEmpty();
+
+        transactionTemplate.executeWithoutResult(
+                status -> userBlockRepository.deleteById(new UserBlock.Id(ownerId, targetId)));
+        var restoredInbox = dmRoomService.getMyRooms(ownerId);
+
+        assertThat(restoredInbox).hasSize(1);
+        assertThat(restoredInbox.getFirst().getLastMessage().getContent()).isEqualTo("blocked preview");
+        assertThat(restoredInbox.getFirst().isHasUnread()).isTrue();
+
+        transactionTemplate.execute(status -> {
+            UserEntity blocker = userRepository.findById(targetId).orElseThrow();
+            UserEntity blocked = userRepository.findById(ownerId).orElseThrow();
+            UserBlock relation = new UserBlock();
+            relation.setId(new UserBlock.Id(targetId, ownerId));
+            relation.setBlocker(blocker);
+            relation.setBlocked(blocked);
+            return userBlockRepository.saveAndFlush(relation);
+        });
+
+        assertThat(dmRoomService.getMyRooms(ownerId)).isEmpty();
+    }
+
     private DmRoomDto.BootstrapResponse bootstrapRoom() {
         return dmRoomService.bootstrapRoom(
                 ownerId,
-                DmRoomDto.BootstrapRequest.builder().targetHandle("@target").build());
+                DmRoomDto.BootstrapRequest.builder().targetHandle(targetHandle).build());
     }
 
     private UserEntity user(String handle, String email, String profileImageUrl) {

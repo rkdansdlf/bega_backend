@@ -14,9 +14,11 @@ import com.example.media.entity.MediaAssetStatus;
 import com.example.media.entity.MediaAssetLink;
 import com.example.media.entity.MediaDomain;
 import com.example.media.entity.MediaLinkRole;
+import com.example.media.service.port.ChatMediaReferenceMaintenance;
 import com.example.media.repository.MediaAssetLinkRepository;
 import com.example.media.repository.MediaAssetRepository;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -39,14 +41,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Mono;
 
 @DataJpaTest
-@Import({MediaUploadService.class, MediaLinkService.class, MediaFinalizeClaimService.class})
+@Import({MediaUploadService.class, MediaLinkService.class, MediaFinalizeClaimService.class,
+        MediaCleanupReferenceGuard.class, MediaBackfillReferenceCommitService.class,
+        MediaObjectKeyGuard.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class MediaOrphanLinkRaceProbeTest {
     @Autowired MediaUploadService uploadService;
     @Autowired MediaLinkService linkService;
     @Autowired MediaFinalizeClaimService claimService;
+    @Autowired MediaBackfillReferenceCommitService profileCommitService;
+    @Autowired MediaObjectKeyGuard profileKeyGuard;
     @MockitoSpyBean MediaAssetRepository assets;
     @Autowired MediaAssetLinkRepository links;
+    @Autowired com.example.auth.repository.UserRepository users;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean StorageStrategy storage;
@@ -57,6 +64,7 @@ class MediaOrphanLinkRaceProbeTest {
     @MockitoBean MediaRateLimitService rateLimitService;
     @MockitoBean ImageUtil imageUtil;
     @MockitoBean ImageOptimizationMetricsService metricsService;
+    @MockitoBean ChatMediaReferenceMaintenance chatMediaReferenceMaintenance;
 
     @BeforeEach
     void clearSyntheticAssets() {
@@ -64,6 +72,8 @@ class MediaOrphanLinkRaceProbeTest {
         jdbc.update("UPDATE media_assets SET derived_from_asset_id = NULL WHERE derived_from_asset_id IS NOT NULL");
         assets.deleteAll();
         when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
+        when(config.getCheerBucket()).thenReturn("synthetic-chat");
+        when(config.getProfileBucket()).thenReturn("synthetic-profile");
     }
 
     @Test
@@ -103,6 +113,161 @@ class MediaOrphanLinkRaceProbeTest {
         } finally {
             resume.countDown();
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void legacyProfileCleanupReservationRetriesTransientStorageFailure() {
+        var user = users.saveAndFlush(com.example.auth.entity.UserEntity.builder()
+                .uniqueId(java.util.UUID.randomUUID())
+                .handle("legacyretry")
+                .name("Synthetic")
+                .email("legacy-profile-retry@example.invalid")
+                .role("ROLE_USER")
+                .profileImageUrl("profiles/old.webp")
+                .build());
+        String oldKey = "profiles/" + user.getId() + "/old.webp";
+        String newKey = "profiles/" + user.getId() + "/new.webp";
+        user.setProfileImageUrl(oldKey);
+        users.saveAndFlush(user);
+        try {
+            profileCommitService.commitProfile(
+                    user.getId(), oldKey, null, newKey, null, false, List.of(oldKey));
+            MediaAsset cleanupAsset = assets.findByObjectKey(oldKey).orElseThrow();
+            cleanupAsset.setCreatedAt(LocalDateTime.now().minusDays(2));
+            assets.saveAndFlush(cleanupAsset);
+
+            when(config.getMediaOrphanRetentionHours()).thenReturn(24);
+            when(config.getMediaCleanupBatchSize()).thenReturn(100);
+            when(config.getProfileBucket()).thenReturn("synthetic-profile");
+            when(attemptCleanupService.cleanupForAsset(cleanupAsset.getId())).thenReturn(true);
+            when(storage.deleteChecked("synthetic-profile", oldKey))
+                    .thenReturn(Mono.error(new RuntimeException("synthetic transient failure")), Mono.empty());
+            when(storage.exists("synthetic-profile", oldKey)).thenReturn(Mono.just(false));
+
+            var firstAttempt = uploadService.cleanupUnlinkedReadyAssets();
+
+            assertThat(firstAttempt.errorCount()).isEqualTo(1);
+            MediaAsset tombstone = assets.findById(cleanupAsset.getId()).orElseThrow();
+            assertThat(tombstone.getStatus()).isEqualTo(MediaAssetStatus.DELETED);
+            assertThat(tombstone.getObjectKey()).isEqualTo(oldKey);
+            assertThat(tombstone.getFinalizeCleanupVerifiedAt()).isNull();
+            assertThat(users.findById(user.getId()).orElseThrow().getProfileImageUrl()).isEqualTo(newKey);
+
+            tombstone.setFinalizeLeaseUntil(LocalDateTime.now().minusMinutes(1));
+            assets.saveAndFlush(tombstone);
+            uploadService.cleanupDeletedFinalizeTombstones();
+
+            MediaAsset retried = assets.findById(cleanupAsset.getId()).orElseThrow();
+            assertThat(retried.getFinalizeCleanupVerifiedAt()).isNotNull();
+            org.mockito.Mockito.verify(storage, org.mockito.Mockito.times(2))
+                    .deleteChecked("synthetic-profile", oldKey);
+        } finally {
+            assets.findByObjectKey(oldKey).ifPresent(asset -> assets.deleteById(asset.getId()));
+            users.deleteById(user.getId());
+        }
+    }
+
+    @Test
+    void profileReferenceCommittedBeforeCleanupClaimKeepsLegacyObject() throws Exception {
+        var user = users.saveAndFlush(com.example.auth.entity.UserEntity.builder()
+                .uniqueId(java.util.UUID.randomUUID())
+                .handle("legacyref")
+                .name("Synthetic")
+                .email("legacy-profile-reference@example.invalid")
+                .role("ROLE_USER")
+                .profileImageUrl("profiles/current.webp")
+                .build());
+        String oldKey = "profiles/" + user.getId() + "/reserved.webp";
+        Long assetId = assets.saveAndFlush(MediaAsset.builder()
+                .ownerUserId(user.getId()).domain(MediaDomain.PROFILE).status(MediaAssetStatus.READY)
+                .objectKey(oldKey).stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
+                .declaredContentType("application/octet-stream").declaredBytes(0L).declaredWidth(0).declaredHeight(0)
+                .createdAt(LocalDateTime.now().minusDays(2)).uploadExpiresAt(LocalDateTime.now().minusDays(1))
+                .build()).getId();
+        CountDownLatch writerLocked = new CountDownLatch(1);
+        CountDownLatch finishWriter = new CountDownLatch(1);
+        AtomicLong writerSession = new AtomicLong();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var writer = executor.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                var lockedUser = users.findByIdForWrite(user.getId()).orElseThrow();
+                writerSession.set(jdbc.queryForObject("SELECT SESSION_ID()", Long.class));
+                profileKeyGuard.requireProfileWriteKey(oldKey, user.getId());
+                lockedUser.setProfileImageUrl(oldKey);
+                users.saveAndFlush(lockedUser);
+                writerLocked.countDown();
+                try {
+                    if (!finishWriter.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("writer timed out");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return null;
+            }));
+            try {
+                assertThat(writerLocked.await(20, TimeUnit.SECONDS)).isTrue();
+                var cleanup = executor.submit(() -> claimService.claimUnlinkedMediaForCleanup(
+                        assetId, user.getId(), MediaDomain.PROFILE, LocalDateTime.now().minusDays(1)));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                boolean blocked = false;
+                while (System.nanoTime() < deadline) {
+                    Integer waiters = jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID = ?",
+                            Integer.class, writerSession.get());
+                    if (waiters != null && waiters > 0) {
+                        blocked = true;
+                        break;
+                    }
+                    Thread.sleep(10);
+                }
+                assertThat(blocked).isTrue();
+                finishWriter.countDown();
+                writer.get(20, TimeUnit.SECONDS);
+                assertThat(cleanup.get(20, TimeUnit.SECONDS)).isEmpty();
+            } finally {
+                finishWriter.countDown();
+            }
+        } finally {
+            users.deleteById(user.getId());
+            assets.deleteById(assetId);
+        }
+        assertThat(users.findById(user.getId())).isEmpty();
+    }
+
+    @Test
+    void legacyProfileKeyCannotBeReusedAfterCleanupClaim() {
+        var user = users.saveAndFlush(com.example.auth.entity.UserEntity.builder()
+                .uniqueId(java.util.UUID.randomUUID())
+                .handle("legacygone")
+                .name("Synthetic")
+                .email("legacy-profile-cleaned@example.invalid")
+                .role("ROLE_USER")
+                .profileImageUrl("profiles/current.webp")
+                .build());
+        String oldKey = "profiles/" + user.getId() + "/claimed.webp";
+        MediaAsset asset = assets.saveAndFlush(MediaAsset.builder()
+                .ownerUserId(user.getId()).domain(MediaDomain.PROFILE).status(MediaAssetStatus.READY)
+                .objectKey(oldKey).stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
+                .declaredContentType("application/octet-stream").declaredBytes(0L).declaredWidth(0).declaredHeight(0)
+                .createdAt(LocalDateTime.now().minusDays(2)).uploadExpiresAt(LocalDateTime.now().minusDays(1))
+                .build());
+        try {
+            assertThat(claimService.claimUnlinkedMediaForCleanup(
+                    asset.getId(), user.getId(), MediaDomain.PROFILE, LocalDateTime.now().minusDays(1))).isPresent();
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                var lockedUser = users.findByIdForWrite(user.getId()).orElseThrow();
+                profileKeyGuard.requireProfileWriteKey(oldKey, user.getId());
+                lockedUser.setProfileImageUrl(oldKey);
+                users.saveAndFlush(lockedUser);
+                return null;
+            })).isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+
+            assertThat(users.findById(user.getId()).orElseThrow().getProfileImageUrl())
+                    .isEqualTo("profiles/current.webp");
+        } finally {
+            users.deleteById(user.getId());
+            assets.deleteById(asset.getId());
         }
     }
 
@@ -218,7 +383,9 @@ class MediaOrphanLinkRaceProbeTest {
                 org.mockito.Mockito.mock(com.example.auth.service.PublicVisibilityVerifier.class), guard,
                 org.mockito.Mockito.mock(CheerIndividualMediaDeletion.class), transactionManager,
                 org.mockito.Mockito.mock(com.example.media.repository.MediaAssetRepository.class),
-                org.mockito.Mockito.mock(com.example.media.repository.MediaAssetLinkRepository.class));
+                org.mockito.Mockito.mock(com.example.media.repository.MediaAssetLinkRepository.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.CheerPostPurgeReferenceGuard.class),
+                org.mockito.Mockito.mock(DiaryDirectMediaUploadService.class));
         try {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
                 imageService.deleteDiaryImages(java.util.List.of(key), 7L, 101L).block();
@@ -331,6 +498,34 @@ class MediaOrphanLinkRaceProbeTest {
         }
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void linkedProfileRelativeDoesNotStarveOrphanPage(boolean linkParent) {
+        var parent = assets.saveAndFlush(MediaAsset.builder().ownerUserId(7L).domain(MediaDomain.PROFILE)
+                .status(MediaAssetStatus.READY).objectKey("media/profile/7/starvation-parent.webp")
+                .stagingObjectKey("staging/starvation-parent").declaredContentType("image/webp")
+                .declaredBytes(10L).declaredWidth(1).declaredHeight(1)
+                .createdAt(LocalDateTime.now().minusDays(4)).uploadExpiresAt(LocalDateTime.now().minusDays(1)).build());
+        var feed = assets.saveAndFlush(MediaAsset.builder().ownerUserId(7L).domain(MediaDomain.PROFILE)
+                .status(MediaAssetStatus.READY).objectKey("media/profile-feed/7/starvation-feed.webp")
+                .derivedFrom(parent).stagingObjectKey("staging/starvation-feed").declaredContentType("image/webp")
+                .declaredBytes(10L).declaredWidth(1).declaredHeight(1)
+                .createdAt(LocalDateTime.now().minusDays(3)).uploadExpiresAt(LocalDateTime.now().minusDays(1)).build());
+        var linkedAsset = linkParent ? parent : feed;
+        links.saveAndFlush(MediaAssetLink.builder().assetId(linkedAsset.getId()).asset(linkedAsset)
+                .domain(MediaDomain.PROFILE).entityId(7L)
+                .role(linkParent ? MediaLinkRole.PROFILE_PRIMARY : MediaLinkRole.PROFILE_FEED).build());
+        assets.saveAndFlush(MediaAsset.builder().ownerUserId(7L).domain(MediaDomain.CHAT)
+                .status(MediaAssetStatus.READY).objectKey("media/chat/7/real-orphan.webp")
+                .stagingObjectKey("staging/real-orphan").declaredContentType("image/webp")
+                .declaredBytes(10L).declaredWidth(1).declaredHeight(1)
+                .createdAt(LocalDateTime.now().minusDays(2)).uploadExpiresAt(LocalDateTime.now().minusDays(1)).build());
+
+        assertThat(assets.findUnlinkedAssetsOlderThan(MediaAssetStatus.READY,
+                LocalDateTime.now().minusDays(1), org.springframework.data.domain.PageRequest.of(0, 1)))
+                .extracting(MediaAsset::getObjectKey).containsExactly("media/chat/7/real-orphan.webp");
+    }
+
     @Test
     void failedSeatViewOrphanStorageDeletionKeepsRetryableTombstone() {
         String key = "media/seat-view/7/failing.webp";
@@ -356,10 +551,77 @@ class MediaOrphanLinkRaceProbeTest {
     }
 
     @Test
+    void orphanCleanupRejectsChangedOwnerSnapshot() {
+        Long id = createReadyAsset(MediaDomain.CHAT, "media/chat/7/owner-check.webp",
+                "media/staging/chat/7/61-owner-check.webp");
+        LocalDateTime cutoff = LocalDateTime.now().plusDays(1);
+        assertThat(claimService.claimUnlinkedMediaForCleanup(id, 8L, MediaDomain.CHAT, cutoff)).isEmpty();
+        assertThat(claimService.claimUnlinkedMediaForCleanup(id, null, MediaDomain.CHAT, cutoff)).isEmpty();
+        assertThat(assets.findById(id).orElseThrow().getStatus()).isEqualTo(MediaAssetStatus.READY);
+    }
+
+    @Test
+    void chatReferenceWithoutLedgerLinkPreservesReadyAsset() {
+        String key = "media/chat/7/shared-chat.webp";
+        String bucket = "synthetic-chat";
+        when(config.getCheerBucket()).thenReturn(bucket);
+        Long id = createReadyAsset(MediaDomain.CHAT, key, "media/staging/chat/7/shared-chat.webp");
+        String reference = bucket + "/" + key;
+        jdbc.update("INSERT INTO chat_messages (party_id, sender_id, sender_name, message, image_url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                999L, 7L, "Synthetic", "synthetic", reference, java.time.Instant.now());
+        try {
+            assertThat(claimService.claimUnlinkedMediaForCleanup(
+                    id, 7L, MediaDomain.CHAT, LocalDateTime.now().plusDays(1))).isEmpty();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> uploadService.deleteUpload(7L, id))
+                    .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+            MediaAsset preserved = assets.findById(id).orElseThrow();
+            assertThat(preserved.getStatus()).isEqualTo(MediaAssetStatus.READY);
+            assertThat(preserved.getFinalizeToken()).isNull();
+            org.mockito.Mockito.verifyNoInteractions(storage);
+        } finally {
+            jdbc.update("DELETE FROM chat_messages WHERE image_url = ?", reference);
+        }
+    }
+
+    @Test
+    void protectedFirstPageDoesNotStarveAnUnreferencedAssetInTheNextPage() {
+        String bucket = "synthetic-chat";
+        String protectedKey = "media/chat/7/first-referenced.webp";
+        String orphanKey = "media/chat/7/second-orphan.webp";
+        Long protectedId = createReadyAsset(MediaDomain.CHAT, protectedKey, MediaAsset.CLEARED_STAGING_OBJECT_KEY);
+        Long orphanId = createReadyAsset(MediaDomain.CHAT, orphanKey, MediaAsset.CLEARED_STAGING_OBJECT_KEY);
+        String nextKey = "media/chat/7/third-orphan.webp";
+        Long nextId = createReadyAsset(MediaDomain.CHAT, nextKey, MediaAsset.CLEARED_STAGING_OBJECT_KEY);
+        // Use the same creation timestamp to exercise the ID tie-breaker at the page boundary.
+        jdbc.update("UPDATE media_assets SET created_at = ? WHERE id IN (?, ?, ?)",
+                LocalDateTime.now().minusDays(2), protectedId, orphanId, nextId);
+        jdbc.update("INSERT INTO chat_messages (party_id, sender_id, sender_name, message, image_url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                999L, 7L, "Synthetic", "synthetic", protectedKey, java.time.Instant.now());
+        when(config.getMediaOrphanRetentionHours()).thenReturn(24);
+        when(config.getMediaCleanupBatchSize()).thenReturn(1);
+        when(storage.deleteChecked(bucket, orphanKey)).thenReturn(Mono.empty());
+        when(storage.exists(bucket, orphanKey)).thenReturn(Mono.just(false));
+        when(attemptCleanupService.cleanupForAsset(orphanId)).thenReturn(true);
+        try {
+            var report = uploadService.cleanupUnlinkedReadyAssets();
+
+            assertThat(assets.findById(protectedId).orElseThrow().getStatus()).isEqualTo(MediaAssetStatus.READY);
+            assertThat(assets.findById(orphanId).orElseThrow().getStatus()).isEqualTo(MediaAssetStatus.DELETED);
+            assertThat(report.scannedCount()).isEqualTo(2);
+            assertThat(report.deletedCount()).isEqualTo(1);
+            org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).deleteChecked(bucket, protectedKey);
+            assertThat(assets.findById(nextId).orElseThrow().getStatus()).isEqualTo(MediaAssetStatus.READY);
+            org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).deleteChecked(bucket, nextKey);
+        } finally {
+            jdbc.update("DELETE FROM chat_messages WHERE image_url = ?", protectedKey);
+        }
+    }
+
+    @Test
     void ownerlessReadyOrphanCanStillBeClaimedAndCleaned() {
         Long id = new TransactionTemplate(transactionManager).execute(status -> assets.saveAndFlush(MediaAsset.builder()
                 .ownerUserId(null).domain(MediaDomain.CHAT).status(MediaAssetStatus.READY)
-                .objectKey("media/chat/legacy/ownerless.webp").stagingObjectKey("staging/ownerless")
+                .objectKey("media/chat/legacy/ownerless.webp").stagingObjectKey("media/staging/chat/7/61-ownerless.webp")
                 .declaredContentType("image/webp").declaredBytes(10L).declaredWidth(1).declaredHeight(1)
                 .createdAt(LocalDateTime.now().minusDays(2)).uploadExpiresAt(LocalDateTime.now().minusDays(1))
                 .build()).getId());

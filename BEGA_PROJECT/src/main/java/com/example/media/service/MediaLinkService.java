@@ -2,6 +2,10 @@ package com.example.media.service;
 
 import com.example.common.validation.OwnerIdentity;
 import com.example.common.exception.BadRequestBusinessException;
+import com.example.common.exception.ConflictBusinessException;
+import com.example.cheerboard.retention.ReportEvidenceMediaRetention;
+import com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository;
+import com.example.cheerboard.retention.ReportEvidenceMediaStatus;
 import com.example.media.entity.MediaAsset;
 import com.example.media.entity.MediaAssetLink;
 import com.example.media.entity.MediaAssetStatus;
@@ -30,7 +34,19 @@ public class MediaLinkService {
 
     private final MediaAssetRepository mediaAssetRepository;
     private final MediaAssetLinkRepository mediaAssetLinkRepository;
+    private final ReportEvidenceMediaRetentionRepository reportEvidenceRetentionRepository;
     private final EntityManager entityManager;
+
+    @Transactional
+    public boolean canReferenceLegacyProfileKey(String objectKey, Long ownerUserId) {
+        MediaAsset reservation = mediaAssetRepository.findByObjectKeyForUpdate(objectKey).orElse(null);
+        if (reservation == null) {
+            return true;
+        }
+        return reservation.getDomain() == MediaDomain.PROFILE
+                && reservation.getStatus() == MediaAssetStatus.READY
+                && Objects.equals(reservation.getOwnerUserId(), ownerUserId);
+    }
 
     @Transactional
     public ProfileLinkResult syncProfileLinks(Long userId, String profileKey) {
@@ -168,8 +184,23 @@ public class MediaLinkService {
 
     @Transactional
     public void syncCheerLinks(Long postId, Long userId, List<String> storagePaths) {
+        rejectEvidenceDeletionInProgress(storagePaths);
         Set<Long> lockedIds = lockAssetsForLink(MediaDomain.CHEER, postId, storagePaths);
         syncLinks(MediaDomain.CHEER, postId, userId, storagePaths, MediaLinkRole.CHEER_IMAGE, lockedIds);
+    }
+
+    private void rejectEvidenceDeletionInProgress(Collection<String> storagePaths) {
+        List<String> keys = normalizeManagedKeys(MediaDomain.CHEER, storagePaths);
+        if (keys.isEmpty()) {
+            return;
+        }
+        boolean deletionStarted = reportEvidenceRetentionRepository.findByStoragePathInForUpdate(keys).stream()
+                .anyMatch(row -> row.hasDeletionStarted() || row.getStatus() == ReportEvidenceMediaStatus.DELETED);
+        if (deletionStarted) {
+            throw new ConflictBusinessException(
+                    "REPORT_EVIDENCE_DELETE_IN_PROGRESS",
+                    "신고된 이미지 정리가 시작되어 이 이미지를 연결할 수 없습니다.");
+        }
     }
 
     private Set<Long> lockAssetsForLink(MediaDomain domain, Long entityId, Collection<String> storagePaths) {

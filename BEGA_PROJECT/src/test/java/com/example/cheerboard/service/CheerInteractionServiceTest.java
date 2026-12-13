@@ -61,6 +61,8 @@ class CheerInteractionServiceTest {
     @Mock
     private MediaAssetRepository mediaAssetRepository;
     @Mock
+    private com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
+    @Mock
     private NotificationService notificationService;
     @Mock
     private BlockService blockService;
@@ -199,6 +201,26 @@ class CheerInteractionServiceTest {
     }
 
     @Test
+    void reportPostRejectsEvidenceDeletionAlreadyStartedForAuthor() {
+        UserEntity reporter = UserEntity.builder().id(200L).name("Reporter").build();
+        UserEntity author = UserEntity.builder().id(100L).name("Author").build();
+        CheerPost post = CheerPost.builder().id(5L).author(author).build();
+        mockWriteEnabledAuthor(reporter);
+        when(userRepo.findByIdForWrite(100L)).thenReturn(Optional.of(author));
+        when(postRepo.findPurgeAuthorId(5L)).thenReturn(Optional.of(100L));
+        when(postRepo.findByIdForWrite(5L)).thenReturn(Optional.of(post));
+        when(evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(100L)).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> interactionService.reportPost(
+                5L, new ReportRequest(ReportReason.OTHER, "synthetic"), reporter))
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(reportRepo, never()).save(any());
+        InOrder order = inOrder(userRepo, evidenceRetentionRepository);
+        order.verify(userRepo).findByIdForWrite(100L);
+        order.verify(evidenceRetentionRepository).existsUnresolvedDeletionStartedByOwner(100L);
+    }
+
+    @Test
     void reportPostRejectsReservedAssetOwnedByAuthor() {
         UserEntity reporter = UserEntity.builder().id(200L).name("Reporter").build();
         UserEntity author = UserEntity.builder().id(100L).name("Author").build();
@@ -231,6 +253,7 @@ class CheerInteractionServiceTest {
                 5L, new ReportRequest(ReportReason.OTHER, "synthetic"), reporter))
                 .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         verify(postRepo, never()).findStartedPurgeIdsByAuthor(anyLong(), any(), any());
+        verify(evidenceRetentionRepository, never()).existsUnresolvedDeletionStartedByOwner(anyLong());
     }
 
     private void mockWriteEnabledAuthor(UserEntity me) {

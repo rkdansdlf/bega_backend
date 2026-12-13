@@ -819,9 +819,20 @@ class HomePageFacadeServiceTest {
 
             HomePageFacadeService.SectionTask<LeagueStartDatesDto> sectionTask =
                     new HomePageFacadeService.SectionTask<>(
-                            "leagueStartDates", lateResult, startedAtNanos, completedAtNanos);
+                            "leagueStartDates",
+                            lateResult,
+                            startedAtNanos,
+                            new AtomicBoolean(true),
+                            new AtomicLong(startedAtNanos),
+                            completedAtNanos,
+                            new CountDownLatch(0),
+                            new java.util.concurrent.atomic.AtomicReference<>());
             assertThatThrownBy(() -> timeoutAwareService.awaitLeagueStartDates(
-                    selectedDate, sectionTask, sectionTimeout))
+                    selectedDate,
+                    sectionTask,
+                    sectionTimeout,
+                    startedAtNanos,
+                    sectionTimeout.toNanos()))
                     .isInstanceOf(TransientDataAccessResourceException.class);
 
             assertThat(meterRegistry.get("home_bootstrap_section_events_total")
@@ -836,10 +847,175 @@ class HomePageFacadeServiceTest {
     }
 
     @Test
+    @DisplayName("bootstrap은 섹션 제한 안에 끝나도 전체 요청 기한 뒤 완료된 큐 결과를 거부한다")
+    void bootstrapRejectsQueuedSectionCompletedAfterRequestDeadlineWithinSectionTimeout() {
+        LocalDate selectedDate = LocalDate.of(2026, 3, 15);
+        Duration sectionTimeout = Duration.ofMillis(100);
+        long requestStartedAtNanos = System.nanoTime() - Duration.ofMillis(50).toNanos();
+        long executionStartedAtNanos = requestStartedAtNanos + Duration.ofMillis(10).toNanos();
+        long completedAtNanos = requestStartedAtNanos + Duration.ofMillis(35).toNanos();
+        LeagueStartDatesDto value = LeagueStartDatesDto.builder()
+                .regularSeasonStart("2026-03-22")
+                .postseasonStart("2026-10-06")
+                .koreanSeriesStart("2026-10-26")
+                .build();
+        HomePageFacadeService.SectionTask<LeagueStartDatesDto> completedTask =
+                new HomePageFacadeService.SectionTask<>(
+                        "leagueStartDates",
+                        java.util.concurrent.CompletableFuture.completedFuture(value),
+                        requestStartedAtNanos,
+                        new AtomicBoolean(true),
+                        new AtomicLong(executionStartedAtNanos),
+                        new AtomicLong(completedAtNanos),
+                        new CountDownLatch(0),
+                        new java.util.concurrent.atomic.AtomicReference<>(
+                                new HomePageFacadeService.SectionCompletion<>(value, completedAtNanos)));
+
+        assertThatThrownBy(() -> homePageFacadeService.awaitLeagueStartDates(
+                selectedDate,
+                completedTask,
+                sectionTimeout,
+                requestStartedAtNanos,
+                Duration.ofMillis(30).toNanos()))
+                .isInstanceOf(TransientDataAccessResourceException.class);
+    }
+
+    @Test
+    @DisplayName("bootstrap은 Future 완료 공개가 늦어도 기한 안에 끝난 섹션 결과를 보존한다")
+    void bootstrapPreservesOnTimeSectionResultWhenFuturePublicationRacesTimeout() {
+        LocalDate selectedDate = LocalDate.of(2026, 3, 15);
+        Duration sectionTimeout = Duration.ofMillis(100);
+        long requestStartedAtNanos = System.nanoTime() - Duration.ofMillis(20).toNanos();
+        long executionStartedAtNanos = requestStartedAtNanos + Duration.ofMillis(1).toNanos();
+        long completedAtNanos = System.nanoTime() - Duration.ofMillis(1).toNanos();
+        LeagueStartDatesDto value = LeagueStartDatesDto.builder()
+                .regularSeasonStart("2026-03-22")
+                .postseasonStart("2026-10-06")
+                .koreanSeriesStart("2026-10-26")
+                .build();
+        java.util.concurrent.atomic.AtomicReference<HomePageFacadeService.SectionCompletion<LeagueStartDatesDto>> completion =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        HomePageFacadeService.SectionTask<LeagueStartDatesDto> publishingTask =
+                new HomePageFacadeService.SectionTask<>(
+                        "leagueStartDates",
+                        futureTimedOutBeforeCompletionPublication(() -> completion.set(
+                                new HomePageFacadeService.SectionCompletion<>(value, completedAtNanos))),
+                        requestStartedAtNanos,
+                        new AtomicBoolean(true),
+                        new AtomicLong(executionStartedAtNanos),
+                        new AtomicLong(completedAtNanos),
+                        new CountDownLatch(0),
+                        completion);
+
+        homePageFacadeService.awaitLeagueStartDates(
+                selectedDate,
+                publishingTask,
+                sectionTimeout,
+                requestStartedAtNanos,
+                Duration.ofMillis(100).toNanos());
+    }
+
+    @Test
+    @DisplayName("widgets는 제출 시점 기준 전체 기한 뒤 완료된 섹션 결과를 fallback한다")
+    void widgetsRejectsCompletedSectionAfterSubmissionDeadline() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        ExecutorService sectionExecutor = Executors.newSingleThreadExecutor();
+        HomePageFacadeService timeoutAwareService = new HomePageFacadeService(
+                homePageGameService,
+                cheerService,
+                featuredMateQuery,
+                null,
+                null,
+                Duration.ofMillis(100),
+                Duration.ofMillis(20),
+                FIXED_CLOCK,
+                sectionExecutor,
+                meterRegistry);
+        LocalDate selectedDate = LocalDate.of(2026, 3, 15);
+        long submittedAtNanos = System.nanoTime() - Duration.ofMillis(40).toNanos();
+        long executionStartedAtNanos = submittedAtNanos + Duration.ofMillis(10).toNanos();
+        long completedAtNanos = submittedAtNanos + Duration.ofMillis(25).toNanos();
+        HomePageFacadeService.SectionTask<String> completedTask = new HomePageFacadeService.SectionTask<>(
+                "queuedWidget",
+                java.util.concurrent.CompletableFuture.completedFuture("late-result"),
+                submittedAtNanos,
+                new AtomicBoolean(true),
+                new AtomicLong(executionStartedAtNanos),
+                new AtomicLong(completedAtNanos),
+                new CountDownLatch(0),
+                new java.util.concurrent.atomic.AtomicReference<>(
+                        new HomePageFacadeService.SectionCompletion<>("late-result", completedAtNanos)));
+
+        try {
+            String result = ReflectionTestUtils.invokeMethod(
+                    timeoutAwareService,
+                    "awaitWidgetSection",
+                    selectedDate,
+                    null,
+                    completedTask,
+                    (java.util.function.Supplier<String>) () -> "fallback",
+                    (java.util.function.Function<String, String>) value -> value);
+
+            assertThat(result).isEqualTo("fallback");
+        } finally {
+            sectionExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("widgets는 Future 완료 공개가 늦어도 기한 안에 끝난 섹션 결과를 보존한다")
+    void widgetsPreservesOnTimeSectionResultWhenFuturePublicationRacesTimeout() {
+        ExecutorService sectionExecutor = Executors.newSingleThreadExecutor();
+        HomePageFacadeService timeoutAwareService = new HomePageFacadeService(
+                homePageGameService,
+                cheerService,
+                featuredMateQuery,
+                null,
+                null,
+                Duration.ofMillis(100),
+                Duration.ofMillis(100),
+                FIXED_CLOCK,
+                sectionExecutor,
+                new SimpleMeterRegistry());
+        LocalDate selectedDate = LocalDate.of(2026, 3, 15);
+        long submittedAtNanos = System.nanoTime() - Duration.ofMillis(20).toNanos();
+        long executionStartedAtNanos = submittedAtNanos + Duration.ofMillis(1).toNanos();
+        long completedAtNanos = System.nanoTime() - Duration.ofMillis(1).toNanos();
+        java.util.concurrent.atomic.AtomicReference<HomePageFacadeService.SectionCompletion<String>> completion =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        HomePageFacadeService.SectionTask<String> publishingTask = new HomePageFacadeService.SectionTask<>(
+                "widget",
+                futureTimedOutBeforeCompletionPublication(() -> completion.set(
+                        new HomePageFacadeService.SectionCompletion<>("timely-result", completedAtNanos))),
+                submittedAtNanos,
+                new AtomicBoolean(true),
+                new AtomicLong(executionStartedAtNanos),
+                new AtomicLong(completedAtNanos),
+                new CountDownLatch(0),
+                completion);
+
+        try {
+            String result = ReflectionTestUtils.invokeMethod(
+                    timeoutAwareService,
+                    "awaitWidgetSection",
+                    selectedDate,
+                    null,
+                    publishingTask,
+                    (java.util.function.Supplier<String>) () -> "fallback",
+                    (java.util.function.Function<String, String>) value -> value);
+
+            assertThat(result).isEqualTo("timely-result");
+        } finally {
+            sectionExecutor.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("bootstrap은 timeout된 섹션 task를 interrupt해 DB 작업 누수를 줄인다")
     void getBootstrapInterruptsTimedOutSectionTask() throws Exception {
         HomePageFacadeService timeoutAwareService =
                 new HomePageFacadeService(homePageGameService, cheerService, featuredMateQuery, Duration.ofMillis(20), FIXED_CLOCK);
+        ExecutorService requestExecutor = Executors.newSingleThreadExecutor();
         LocalDate selectedDate = LocalDate.of(2026, 3, 15);
         CountDownLatch sectionStarted = new CountDownLatch(1);
         CountDownLatch sectionFinished = new CountDownLatch(1);
@@ -870,18 +1046,34 @@ class HomePageFacadeServiceTest {
         lenient().when(homePageGameService.getScheduledGamesWindow(eq(selectedDate), eq(selectedDate.plusDays(7))))
                 .thenReturn(List.of());
 
-        assertThatThrownBy(() -> timeoutAwareService.getBootstrap(selectedDate))
-                .isInstanceOf(TransientDataAccessResourceException.class);
-        assertThat(sectionStarted.await(100, TimeUnit.MILLISECONDS)).isTrue();
-        assertThat(sectionFinished.await(500, TimeUnit.MILLISECONDS)).isTrue();
-        assertThat(interrupted).isTrue();
+        try {
+            Future<HomeBootstrapResponseDto> responseFuture =
+                    requestExecutor.submit(() -> timeoutAwareService.getBootstrap(selectedDate));
+            assertThat(sectionStarted.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> responseFuture.get(1, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(TransientDataAccessResourceException.class);
+            assertThat(sectionFinished.await(500, TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(interrupted).isTrue();
+        } finally {
+            requestExecutor.shutdownNow();
+            timeoutAwareService.shutdownSectionExecutor();
+        }
     }
 
     @Test
     @DisplayName("bootstrap은 이전 대기 섹션이 timeout되어도 이미 완료된 다음 섹션을 timeout 처리하지 않는다")
     void getBootstrapUsesCompletedLaterSectionsAfterEarlierSectionTimeout() {
-        HomePageFacadeService timeoutAwareService =
-                new HomePageFacadeService(homePageGameService, cheerService, featuredMateQuery, Duration.ofMillis(40), FIXED_CLOCK);
+        ExecutorService sectionExecutor = Executors.newSingleThreadExecutor();
+        ExecutorService requestExecutor = Executors.newSingleThreadExecutor();
+        CountDownLatch navigationStarted = new CountDownLatch(1);
+        HomePageFacadeService timeoutAwareService = new HomePageFacadeService(
+                homePageGameService,
+                cheerService,
+                featuredMateQuery,
+                Duration.ofMillis(40),
+                FIXED_CLOCK,
+                sectionExecutor);
         LocalDate selectedDate = LocalDate.of(2026, 3, 15);
 
         when(homePageGameService.getLeagueStartDates()).thenReturn(LeagueStartDatesDto.builder()
@@ -890,6 +1082,7 @@ class HomePageFacadeServiceTest {
                 .koreanSeriesStart("2026-10-26")
                 .build());
         when(homePageGameService.getScheduleNavigation(selectedDate)).thenAnswer(invocation -> {
+            navigationStarted.countDown();
             Thread.sleep(100);
             return ScheduleNavigationDto.builder()
                     .prevGameDate(LocalDate.of(2026, 3, 14))
@@ -916,16 +1109,27 @@ class HomePageFacadeServiceTest {
                         .awayTeam("SS")
                         .build()));
 
-        HomeBootstrapResponseDto response = timeoutAwareService.getBootstrap(selectedDate);
+        try {
+            Future<HomeBootstrapResponseDto> responseFuture =
+                    requestExecutor.submit(() -> timeoutAwareService.getBootstrap(selectedDate));
+            assertThat(navigationStarted.await(1, TimeUnit.SECONDS)).isTrue();
 
-        assertThat(response.getNavigation().isHasPrev()).isFalse();
-        assertThat(response.getGames()).hasSize(1);
-        assertThat(response.getScheduledGamesWindow()).hasSize(1);
-        assertThat(response.getLeagueStartDates().getRegularSeasonStart()).isEqualTo("2026-03-22");
-        assertThat(response.getLoadState().getIsFallback()).isTrue();
-        assertThat(response.getLoadState().getTimedOut()).isTrue();
-        assertThat(response.getLoadState().getTimedOutSections()).containsExactly("navigation");
-        assertThat(response.getLoadState().getFailedSections()).containsExactly("navigation");
+            HomeBootstrapResponseDto response = responseFuture.get(1, TimeUnit.SECONDS);
+
+            assertThat(response.getNavigation().isHasPrev()).isFalse();
+            assertThat(response.getGames()).hasSize(1);
+            assertThat(response.getScheduledGamesWindow()).hasSize(1);
+            assertThat(response.getLeagueStartDates().getRegularSeasonStart()).isEqualTo("2026-03-22");
+            assertThat(response.getLoadState().getIsFallback()).isTrue();
+            assertThat(response.getLoadState().getTimedOut()).isTrue();
+            assertThat(response.getLoadState().getTimedOutSections()).containsExactly("navigation");
+            assertThat(response.getLoadState().getFailedSections()).containsExactly("navigation");
+        } catch (Exception exception) {
+            throw new AssertionError("Bootstrap should preserve queued sections after navigation timeout", exception);
+        } finally {
+            requestExecutor.shutdownNow();
+            sectionExecutor.shutdownNow();
+        }
     }
 
     @Test
@@ -1019,5 +1223,35 @@ class HomePageFacadeServiceTest {
         } finally {
             activeLoaders.decrementAndGet();
         }
+    }
+
+    private static <T> Future<T> futureTimedOutBeforeCompletionPublication(Runnable completionPublisher) {
+        return new Future<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return false;
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return false;
+            }
+
+            @Override
+            public boolean isDone() {
+                return false;
+            }
+
+            @Override
+            public T get() {
+                throw new AssertionError("The result is available from the completion record.");
+            }
+
+            @Override
+            public T get(long timeout, TimeUnit unit) throws java.util.concurrent.TimeoutException {
+                completionPublisher.run();
+                throw new java.util.concurrent.TimeoutException("Future completion has not been published yet.");
+            }
+        };
     }
 }

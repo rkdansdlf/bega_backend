@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import com.example.ai.config.AiProxyRequestLimits;
 import com.example.ai.exception.AiProxyPayloadTooLargeException;
+import com.example.cheerboard.exception.CheerPostPayloadTooLargeException;
 import com.example.common.dto.ApiResponse;
 import com.example.mate.exception.TossPaymentException;
 import java.util.Map;
@@ -235,6 +236,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void httpMessageNotReadableWithCheerPayloadTooLargeCause_returnsPayloadTooLarge() {
+        var ex = new HttpMessageNotReadableException(
+                "Cheer post body too large",
+                new CheerPostPayloadTooLargeException(65_536L),
+                new MockHttpInputMessage(new byte[0]));
+
+        var response = handler.handleHttpMessageNotReadableException(ex);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+        var body = assertInstanceOf(ApiResponse.class, response.getBody());
+        assertThat(body.getCode()).isEqualTo("CHEER_POST_PAYLOAD_TOO_LARGE");
+        assertThat(body.getData()).isEqualTo(Map.of("maxBytes", 65_536L));
+    }
+
+    @Test
     void multipartExceptionWithAiPayloadTooLargeCause_returnsPayloadTooLarge() {
         var ex = new MultipartException("AI multipart too large", new AiProxyPayloadTooLargeException(16L));
 
@@ -255,6 +271,15 @@ class GlobalExceptionHandlerTest {
         var body = assertInstanceOf(ApiResponse.class, response.getBody());
         assertThat(body.getCode()).isEqualTo("PAYMENT_CONFIRM_FAILED");
         assertThat(body.getMessage()).isEqualTo("결제 승인 실패");
+    }
+
+    @Test
+    void legacyDiaryDeletionHoldReturnsSpecificConflictCode() {
+        var ex = new ConflictBusinessException("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "이전 사진 삭제 보류");
+        var response = handler.handleBusinessException(ex);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        var body = assertInstanceOf(ApiResponse.class, response.getBody());
+        assertThat(body.getCode()).isEqualTo("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE");
     }
 
     @Test

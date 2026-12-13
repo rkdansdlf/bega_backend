@@ -107,13 +107,13 @@ public class ReportEvidenceRetentionAdminController {
                              LocalDateTime retainUntil, LocalDateTime hardLimitAt, LocalDateTime extensionUntil,
                              LocalDateTime legalReviewDueAt, LocalDateTime urgentReviewDueAt,
                              ReportEvidenceDeleteReason deleteReason, int attemptCount,
-                             LocalDateTime nextAttemptAt, String lastError) {
+                             LocalDateTime nextAttemptAt, String lastError, LocalDateTime deleteStartedAt) {
 
         static ReviewItem from(ReportEvidenceMediaRetention row) {
             return new ReviewItem(row.getId(), row.getPostId(), row.getOwnerUserId(), row.getStatus(),
                     row.getRetainUntil(), row.getHardLimitAt(), row.getExtensionUntil(),
                     row.getLegalReviewDueAt(), row.getUrgentReviewDueAt(), row.getDeleteReason(),
-                    row.getAttemptCount(), row.getNextAttemptAt(), row.getLastError());
+                    row.getAttemptCount(), row.getNextAttemptAt(), row.getLastError(), row.getDeleteStartedAt());
         }
     }
 

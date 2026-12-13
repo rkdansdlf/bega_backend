@@ -69,6 +69,29 @@ class PhysicalObjectLifecycleTest {
     }
 
     @Test
+    void backwardClockCannotMakeSecondAbsencePrecedeFirst() {
+        var first = PhysicalObjectLifecycle.unverified().reconciled(1, 0, false).requestDeletion(1, 0)
+                .claim("one", NOW, LEASE);
+        var pending = first.confirmAbsent("one", first.claimGeneration(), NOW.plusSeconds(1), Duration.ofSeconds(10));
+        var second = pending.claim("two", NOW.plusSeconds(11), LEASE);
+
+        assertThatThrownBy(() -> second.confirmAbsent("two", second.claimGeneration(), NOW.plusSeconds(1), LEASE))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> second.confirmAbsent("two", second.claimGeneration(), NOW, LEASE))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> second.confirmAbsent("two", second.claimGeneration(), NOW.plusSeconds(2), LEASE))
+                .isInstanceOf(IllegalStateException.class);
+        var restored = PhysicalObjectLifecycle.restorePersisted(second.state(), second.auditGeneration(),
+                second.referenceRevision(), second.claimGeneration(), second.deletionRequested(),
+                second.claimToken(), second.leaseUntil(), second.retryAt(), second.firstAbsentAt(),
+                second.secondAbsentAt(), second.firstAbsenceGeneration());
+        assertThatThrownBy(() -> restored.confirmAbsent("two", restored.claimGeneration(), NOW.plusSeconds(2), LEASE))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(second.confirmAbsent("two", second.claimGeneration(), NOW.plusSeconds(12), LEASE).state())
+                .isEqualTo(PhysicalObjectLifecycle.State.DELETED);
+    }
+
+    @Test
     void persistedPendingStateRestoresGenerationAndFirstAbsence() {
         var first = PhysicalObjectLifecycle.unverified().reconciled(1, 0, false).requestDeletion(1, 0)
                 .claim("one", NOW, LEASE);

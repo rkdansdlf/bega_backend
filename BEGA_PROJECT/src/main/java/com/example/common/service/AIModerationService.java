@@ -67,7 +67,10 @@ public class AIModerationService {
             return ruleResult.withDecisionSource("RULE");
         }
         if (!modelResult.isAllowed()) {
-            return modelResult.withDecisionSource("MODEL");
+            String decisionSource = "FALLBACK".equals(modelResult.decisionSource())
+                    ? "FALLBACK"
+                    : "MODEL";
+            return modelResult.withDecisionSource(decisionSource);
         }
         if ("MEDIUM".equals(ruleResult.riskLevel())) {
             return new ModerationResult(

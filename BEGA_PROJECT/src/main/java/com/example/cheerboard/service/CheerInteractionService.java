@@ -49,6 +49,7 @@ public class CheerInteractionService {
     private final CheerPostRepostRepo repostRepo;
     private final UserRepository userRepo;
     private final MediaAssetRepository mediaAssetRepository;
+    private final com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
     private final NotificationService notificationService;
     private final BlockService blockService;
     private final PublicVisibilityVerifier publicVisibilityVerifier;
@@ -186,6 +187,10 @@ public class CheerInteractionService {
         validateNoBlockBetween(reporter.getId(), post.getAuthor().getId(), "신고할 수 없습니다.");
         CheerPurgeCoordination.assertNoStartedPurge(postRepo, ownerId);
         CheerPurgeCoordination.assertNoOwnedReservedAssets(mediaAssetRepository, ownerId);
+        if (evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(ownerId)) {
+            throw new com.example.common.exception.ConflictBusinessException("EVIDENCE_DELETION_STARTED",
+                    "신고 증거 삭제가 시작되어 신고를 접수할 수 없습니다. 관리자 검토가 필요합니다.");
+        }
 
         if (req.reason() == null) {
             throw new IllegalArgumentException("신고 사유를 선택해 주세요.");

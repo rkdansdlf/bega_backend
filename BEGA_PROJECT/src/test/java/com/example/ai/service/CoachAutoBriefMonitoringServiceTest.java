@@ -1,5 +1,9 @@
 package com.example.ai.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.ai.service.AiProxyService.ProxyByteResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
@@ -10,7 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
@@ -70,6 +76,7 @@ class CoachAutoBriefMonitoringServiceTest {
         given(aiProxyService.forwardGet(eq("/ai/coach/auto-brief/ops/health?window=today")))
                 .willReturn(jsonResponse("""
                         {
+                          "window": "today",
                           "generated_at_utc": "2026-04-08T00:15:00Z",
                           "summary": {
                             "loaded_target_count": 12,
@@ -98,6 +105,7 @@ class CoachAutoBriefMonitoringServiceTest {
         given(aiProxyService.forwardGet(eq("/ai/coach/auto-brief/ops/health?window=tomorrow")))
                 .willReturn(jsonResponse("""
                         {
+                          "window": "tomorrow",
                           "generated_at_utc": "2026-04-08T00:16:00Z",
                           "summary": {
                             "loaded_target_count": 8,
@@ -159,32 +167,56 @@ class CoachAutoBriefMonitoringServiceTest {
         given(aiProxyService.forwardGet(eq("/ai/coach/auto-brief/ops/health?window=today")))
                 .willReturn(
                         jsonResponse("""
-                                {"summary": {
-                                  "cache_state_breakdown": {
-                                    "COMPLETED": 2,
-                                    "UNKNOWN": 1,
-                                    "UNEXPECTED_CACHE_A": 3
-                                  },
-                                  "data_quality_breakdown": {
-                                    "grounded": 1,
-                                    "unknown": 2,
-                                    "UNEXPECTED_QUALITY_A": 4
+                                {
+                                  "window": "today",
+                                  "generated_at_utc": "2026-04-08T00:15:00Z",
+                                  "summary": {
+                                    "loaded_target_count": 0,
+                                    "selected_target_count": 0,
+                                    "generated_success_count": 0,
+                                    "cache_hit_count": 0,
+                                    "in_progress_count": 0,
+                                    "failed_count": 0,
+                                    "unresolved_count": 0,
+                                    "completed_count": 0,
+                                    "cache_state_breakdown": {
+                                      "COMPLETED": 2,
+                                      "UNKNOWN": 1,
+                                      "UNEXPECTED_CACHE_A": 3
+                                    },
+                                    "data_quality_breakdown": {
+                                      "grounded": 1,
+                                      "unknown": 2,
+                                      "UNEXPECTED_QUALITY_A": 4
+                                    }
                                   }
-                                }}
+                                }
                                 """),
                         jsonResponse("""
-                                {"summary": {
-                                  "cache_state_breakdown": {
-                                    "COMPLETED": 1,
-                                    "UNKNOWN": 2,
-                                    "UNEXPECTED_CACHE_B": 5
-                                  },
-                                  "data_quality_breakdown": {
-                                    "grounded": 2,
-                                    "unknown": 3,
-                                    "UNEXPECTED_QUALITY_B": 6
+                                {
+                                  "window": "today",
+                                  "generated_at_utc": "2026-04-08T00:16:00Z",
+                                  "summary": {
+                                    "loaded_target_count": 0,
+                                    "selected_target_count": 0,
+                                    "generated_success_count": 0,
+                                    "cache_hit_count": 0,
+                                    "in_progress_count": 0,
+                                    "failed_count": 0,
+                                    "unresolved_count": 0,
+                                    "completed_count": 0,
+                                    "cache_state_breakdown": {
+                                      "COMPLETED": 1,
+                                      "UNKNOWN": 2,
+                                      "UNEXPECTED_CACHE_B": 5
+                                    },
+                                    "data_quality_breakdown": {
+                                      "grounded": 2,
+                                      "unknown": 3,
+                                      "UNEXPECTED_QUALITY_B": 6
+                                    }
                                   }
-                                }}
+                                }
                                 """));
 
         monitoringService.refreshHealthSnapshots(List.of("today"));
@@ -243,6 +275,115 @@ class CoachAutoBriefMonitoringServiceTest {
         assertThat(meterRegistry.find("coach_auto_brief_health_summary")
                 .tags("window", "today", "metric", "unresolved_count")
                 .gauge()).isNull();
+    }
+
+    @Test
+    void refreshHealthSnapshotsDoesNotLogMalformedUpstreamBody() {
+        String responseSentinel = "MONITORING_RESPONSE_BODY_SENTINEL";
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        AiProxyService aiProxyService = mock(AiProxyService.class);
+        CoachAutoBriefMonitoringService monitoringService = new CoachAutoBriefMonitoringService(
+                aiProxyService,
+                meterRegistry,
+                new ObjectMapper(),
+                true);
+
+        given(aiProxyService.forwardGet(eq("/ai/coach/auto-brief/ops/health?window=today")))
+                .willReturn(jsonResponse(responseSentinel));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(CoachAutoBriefMonitoringService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            monitoringService.refreshHealthSnapshots(List.of("today"));
+
+            String loggedOutput = appender.list.stream()
+                    .map(event -> event.getFormattedMessage() + "\n"
+                            + (event.getThrowableProxy() == null
+                                    ? ""
+                                    : ThrowableProxyUtil.asString(event.getThrowableProxy())))
+                    .collect(Collectors.joining("\n"));
+            assertThat(loggedOutput).doesNotContain(responseSentinel);
+            assertThat(meterRegistry.find("coach_auto_brief_health_poll_total")
+                    .tags("window", "today", "result", "failure")
+                    .counter().count()).isEqualTo(1.0d);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void refreshHealthSnapshotsPreservesLastGoodMetricsWhenRequiredSummaryFieldIsMissing() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        AiProxyService aiProxyService = mock(AiProxyService.class);
+        CoachAutoBriefMonitoringService monitoringService = new CoachAutoBriefMonitoringService(
+                aiProxyService,
+                meterRegistry,
+                new ObjectMapper(),
+                true);
+
+        given(aiProxyService.forwardGet(eq("/ai/coach/auto-brief/ops/health?window=today")))
+                .willReturn(
+                        jsonResponse("""
+                                {
+                                  "window": "today",
+                                  "generated_at_utc": "2026-04-08T00:15:00Z",
+                                  "summary": {
+                                    "loaded_target_count": 5,
+                                    "selected_target_count": 4,
+                                    "generated_success_count": 2,
+                                    "cache_hit_count": 1,
+                                    "in_progress_count": 0,
+                                    "failed_count": 0,
+                                    "unresolved_count": 3,
+                                    "completed_count": 3,
+                                    "cache_state_breakdown": {},
+                                    "data_quality_breakdown": {}
+                                  }
+                                }
+                                """),
+                        jsonResponse("""
+                                {
+                                  "window": "today",
+                                  "generated_at_utc": "2026-04-08T00:16:00Z",
+                                  "summary": {
+                                    "loaded_target_count": 0,
+                                    "selected_target_count": 0,
+                                    "generated_success_count": 0,
+                                    "cache_hit_count": 0,
+                                    "in_progress_count": 0,
+                                    "failed_count": 0,
+                                    "completed_count": 0,
+                                    "cache_state_breakdown": {},
+                                    "data_quality_breakdown": {}
+                                  }
+                                }
+                                """));
+
+        monitoringService.refreshHealthSnapshots(List.of("today"));
+        assertThat(gaugeValue(
+                meterRegistry,
+                "coach_auto_brief_health_summary",
+                "window", "today",
+                "metric", "unresolved_count"))
+                .isEqualTo(3.0d);
+
+        monitoringService.refreshHealthSnapshots(List.of("today"));
+
+        assertThat(gaugeValue(
+                meterRegistry,
+                "coach_auto_brief_health_summary",
+                "window", "today",
+                "metric", "unresolved_count"))
+                .isEqualTo(3.0d);
+        assertThat(meterRegistry.find("coach_auto_brief_health_poll_total")
+                .tags("window", "today", "result", "success")
+                .counter().count()).isEqualTo(1.0d);
+        assertThat(meterRegistry.find("coach_auto_brief_health_poll_total")
+                .tags("window", "today", "result", "failure")
+                .counter().count()).isEqualTo(1.0d);
     }
 
     private ProxyByteResponse jsonResponse(String body) {
