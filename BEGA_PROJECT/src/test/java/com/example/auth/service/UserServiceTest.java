@@ -129,7 +129,7 @@ class UserServiceTest {
     @Test
     void updateProfile_withNullProfileImageUrl_keepsExistingUrl() {
         UserEntity user = baseUser("https://cdn.example.com/old.png");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForWrite(1L)).thenReturn(Optional.of(user));
         when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserProfileDto updateDto = UserProfileDto.builder()
@@ -150,7 +150,7 @@ class UserServiceTest {
     @Test
     void updateProfile_withBlankProfileImageUrl_keepsExistingUrl() {
         UserEntity user = baseUser("https://cdn.example.com/old.png");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForWrite(1L)).thenReturn(Optional.of(user));
         when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserProfileDto updateDto = UserProfileDto.builder()
@@ -171,7 +171,7 @@ class UserServiceTest {
     @Test
     void updateProfile_withNewProfileImageUrl_updatesUrl() {
         UserEntity user = baseUser("https://cdn.example.com/old.png");
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForWrite(1L)).thenReturn(Optional.of(user));
         when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(profileImageService.normalizeProfileStoragePath("https://cdn.example.com/old.png"))
                 .thenReturn("https://cdn.example.com/old.png");
@@ -197,6 +197,26 @@ class UserServiceTest {
         assertEquals("profiles/1/new.webp", result.getProfileImageUrl());
         assertEquals("newName", result.getName());
         verify(userRepository).save(user);
+    }
+
+    @Test
+    void updateProfileWithEquivalentManagedPathSynchronizesPrimaryAndFeedLinks() {
+        String key = "media/profile/1/current.webp";
+        String feed = "media/profile-feed/1/current.webp";
+        String previousUrl = "https://cdn.example.invalid/media/profile/1/current.webp?signature=synthetic";
+        UserEntity user = baseUser(previousUrl);
+        when(userRepository.findByIdForWrite(1L)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(profileImageService.normalizeProfileStoragePath(previousUrl)).thenReturn(key);
+        when(profileImageService.normalizeProfileStoragePath(key)).thenReturn(key);
+        when(mediaLinkService.syncProfileLinks(1L, key)).thenReturn(new MediaLinkService.ProfileLinkResult(key, feed));
+
+        var result = userService.updateProfile(1L, UserProfileDto.builder().name("newName")
+                .email("user@example.com").profileImageUrl(key).build());
+
+        assertEquals(key, result.getProfileImageUrl());
+        assertEquals(feed, result.getProfileFeedImageUrl());
+        verify(mediaLinkService).syncProfileLinks(1L, key);
     }
 
     @Test
@@ -319,6 +339,26 @@ class UserServiceTest {
         verify(bCryptPasswordEncoder, never()).matches(any(), any());
         verify(userRepository).save(user);
         verify(refreshRepository).deleteByEmail("user@example.com");
+    }
+
+    @Test
+    void changePassword_evictsPreviouslyCachedMissingLoginEmailForSocialAccount() {
+        when(userRepository.findLoginPasswordByEmail("user@example.com")).thenReturn(Optional.empty());
+
+        assertThrows(InvalidCredentialsException.class,
+                () -> userService.authenticateAndGetToken("user@example.com", "new-password"));
+
+        UserEntity socialUser = baseUser(null);
+        socialUser.setProvider("GOOGLE");
+        when(userRepository.findById(1L)).thenReturn(Optional.of(socialUser));
+        when(bCryptPasswordEncoder.encode("new-password")).thenReturn("encoded-new-password");
+
+        userService.changePassword(1L, null, "new-password");
+
+        assertThrows(InvalidCredentialsException.class,
+                () -> userService.authenticateAndGetToken("user@example.com", "new-password"));
+
+        verify(userRepository, times(2)).findLoginPasswordByEmail("user@example.com");
     }
 
     @Test
@@ -1030,6 +1070,29 @@ class UserServiceTest {
 
         assertEquals(1L, result.getId());
         assertEquals("user@example.com", result.getEmail());
+    }
+
+    @Test
+    void findUserHandlesByIdsLoadsDistinctIdsInOneBatch() {
+        UserEntity first = UserEntity.builder().id(10L).handle("@first").build();
+        UserEntity second = UserEntity.builder().id(20L).handle("@second").build();
+        when(userRepository.findAllById(List.of(10L, 20L))).thenReturn(List.of(first, second));
+
+        assertEquals(
+                java.util.Map.of(10L, "@first", 20L, "@second"),
+                userService.findUserHandlesByIds(List.of(10L, 10L, 20L)));
+
+        verify(userRepository).findAllById(List.of(10L, 20L));
+    }
+
+    @Test
+    void findUserHandlesByIdsKeepsMissingUserFailureSemantics() {
+        UserEntity existing = UserEntity.builder().id(10L).handle("@first").build();
+        when(userRepository.findAllById(List.of(10L, 20L))).thenReturn(List.of(existing));
+
+        assertThrows(
+                UserNotFoundException.class,
+                () -> userService.findUserHandlesByIds(List.of(10L, 20L)));
     }
 
     @Test

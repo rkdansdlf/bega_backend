@@ -58,6 +58,28 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AccountDeletionFinalizationConcurrencyIntegrationTest {
 
+    /** Lock-wait detection differs per engine: H2 exposes SESSIONS, PostgreSQL exposes pg_blocking_pids. */
+    private boolean isPostgres() {
+        return Boolean.TRUE.equals(jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) c ->
+                "PostgreSQL".equals(c.getMetaData().getDatabaseProductName())));
+    }
+
+    private String sessionIdSql() {
+        return isPostgres() ? "SELECT pg_backend_pid()" : "SELECT SESSION_ID()";
+    }
+
+    private boolean isBlockedBy(long waiterSession, long ownerSession) {
+        if (isPostgres()) {
+            return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                    "SELECT CAST(? AS integer) = ANY(pg_blocking_pids(CAST(? AS integer)))",
+                    Boolean.class, ownerSession, waiterSession));
+        }
+        Long blocker = jdbcTemplate.query("SELECT BLOCKER_ID FROM INFORMATION_SCHEMA.SESSIONS WHERE SESSION_ID = ?",
+                rows -> rows.next() && rows.getObject(1) != null ? ((Number) rows.getObject(1)).longValue() : null,
+                waiterSession);
+        return blocker != null && blocker == ownerSession;
+    }
+
     @Autowired
     private AccountDeletionService accountDeletionService;
 
@@ -125,13 +147,73 @@ class AccountDeletionFinalizationConcurrencyIntegrationTest {
     private AccountDeletionIdentityService identityService;
 
     @Test
-    void hashedAndLegacyRecoveryTokensAreConsumedAndCannotBeReplayed() throws Exception {
+    void deletionSchedulingWaitsForEvidenceClaimAndRejectsAfterCommit() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        UserEntity user = userRepository.saveAndFlush(UserEntity.builder().uniqueId(UUID.randomUUID())
+                .handle("@ev" + suffix).name("Synthetic").email(suffix + "@example.test")
+                .role("ROLE_USER").enabled(true).provider("LOCAL").password("encoded").build());
+        org.mockito.Mockito.when(passwordEncoder.matches("password", "encoded")).thenReturn(true);
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var started = new CountDownLatch(1);
+        var ownerSession = new java.util.concurrent.atomic.AtomicLong();
+        var scheduleSession = new java.util.concurrent.atomic.AtomicLong();
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var claim = workers.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                ownerSession.set(jdbcTemplate.queryForObject(sessionIdSql(), Long.class));
+                userRepository.findByIdForWrite(user.getId()).orElseThrow();
+                LocalDateTime now = LocalDateTime.now();
+                jdbcTemplate.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, status, delete_started_at, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, 'DELETE_PENDING', ?, 0, ?, ?, 0)",
+                        Long.MAX_VALUE - user.getId(), Long.MAX_VALUE - user.getId(), user.getId(),
+                        "synthetic/" + UUID.randomUUID(), now, now, now);
+                locked.countDown();
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("timed out");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return null;
+            }));
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+            var scheduling = workers.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                scheduleSession.set(jdbcTemplate.queryForObject(sessionIdSql(), Long.class));
+                started.countDown();
+                return accountDeletionService.scheduleAccountDeletion(user.getId(), "password");
+            }));
+            assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            boolean blocked;
+            do {
+                blocked = isBlockedBy(scheduleSession.get(), ownerSession.get());
+                if (!blocked) Thread.sleep(10);
+            } while (!blocked && System.nanoTime() < deadline);
+            assertThat(blocked).isTrue();
+            release.countDown();
+            claim.get(10, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> scheduling.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+            assertThat(userRepository.findById(user.getId()).orElseThrow().isEnabled()).isTrue();
+            verify(emailService, org.mockito.Mockito.never()).sendAccountDeletionRecoveryEmail(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void hashedAndLegacyRecoveryTokensReturnIdempotentSuccessForFifteenMinutes() throws Exception {
         for (boolean hashed : new boolean[] {true, false}) {
             LocalDateTime expiry = LocalDateTime.now().plusDays(1).truncatedTo(ChronoUnit.MICROS);
             UserEntity user = savePendingUser(expiry);
             String raw = UUID.randomUUID().toString();
-            String stored = hashed ? java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8))) : raw;
+            String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            String stored = hashed ? digest : raw;
             accountDeletionTokenRepository.saveAndFlush(AccountDeletionToken.builder()
                     .token(stored).user(user).expiryDate(expiry).build());
 
@@ -141,10 +223,60 @@ class AccountDeletionFinalizationConcurrencyIntegrationTest {
             }
             accountDeletionService.recoverAccount(raw);
             assertThat(userRepository.findById(user.getId()).orElseThrow().isEnabled()).isTrue();
-            assertThat(accountDeletionTokenRepository.findByToken(stored)).isEmpty();
-            assertThatThrownBy(() -> accountDeletionService.recoverAccount(raw))
-                    .isInstanceOf(BadRequestBusinessException.class);
+            AccountDeletionToken receipt = accountDeletionTokenRepository.findByToken(digest).orElseThrow();
+            assertThat(receipt.isUsed()).isTrue();
+            assertThat(accountDeletionTokenRepository.findByToken(raw)).isEmpty();
+            assertThat(receipt.getExpiryDate()).isAfter(LocalDateTime.now())
+                    .isBefore(LocalDateTime.now().plusMinutes(16));
+
+            int tokenVersionAfterRecovery = userRepository.findById(user.getId()).orElseThrow().getTokenVersion();
+            var recoveryInfo = accountDeletionService.getRecoveryInfo(raw);
+            assertThat(recoveryInfo.isAlreadyRecovered()).isTrue();
+            assertThat(recoveryInfo.getScheduledFor()).isNull();
+
+            accountDeletionService.recoverAccount(raw);
+            assertThat(userRepository.findById(user.getId()).orElseThrow().getTokenVersion())
+                    .isEqualTo(tokenVersionAfterRecovery);
+            assertThat(accountDeletionTokenRepository.findByToken(digest)).get().extracting(AccountDeletionToken::isUsed)
+                    .isEqualTo(true);
         }
+    }
+
+    @Test
+    void expiredRecoveryReceiptsAreCleanedWithoutDeletingActiveOrUnusedTokens() {
+        UserEntity user = savePendingUser(LocalDateTime.now().plusDays(1));
+        LocalDateTime cutoff = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        AccountDeletionToken expiredReceipt = AccountDeletionToken.builder()
+                .token(UUID.randomUUID().toString()).user(user).expiryDate(cutoff.minusMinutes(1)).used(true).build();
+        AccountDeletionToken activeReceipt = AccountDeletionToken.builder()
+                .token(UUID.randomUUID().toString()).user(user).expiryDate(cutoff.plusMinutes(10)).used(true).build();
+        AccountDeletionToken unusedToken = AccountDeletionToken.builder()
+                .token(UUID.randomUUID().toString()).user(user).expiryDate(cutoff.minusMinutes(1)).used(false).build();
+        accountDeletionTokenRepository.saveAllAndFlush(java.util.List.of(expiredReceipt, activeReceipt, unusedToken));
+
+        assertThat(accountDeletionService.cleanupExpiredRecoveryReceipts(cutoff)).isEqualTo(1);
+        assertThat(accountDeletionTokenRepository.findByToken(expiredReceipt.getToken())).isEmpty();
+        assertThat(accountDeletionTokenRepository.findByToken(activeReceipt.getToken())).isPresent();
+        assertThat(accountDeletionTokenRepository.findByToken(unusedToken.getToken())).isPresent();
+    }
+
+    @Test
+    void expiredRecoveryTokenDoesNotRestoreAccountWhenReceiptClaimFails() {
+        UserEntity user = savePendingUser(LocalDateTime.now().plusDays(1));
+        String raw = UUID.randomUUID().toString();
+        LocalDateTime expiredAt = LocalDateTime.now().minusMinutes(1).truncatedTo(ChronoUnit.MICROS);
+        accountDeletionTokenRepository.saveAndFlush(AccountDeletionToken.builder()
+                .token(raw).user(user).expiryDate(expiredAt).build());
+
+        assertThatThrownBy(() -> accountDeletionService.recoverAccount(raw))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        UserEntity unchanged = userRepository.findById(user.getId()).orElseThrow();
+        assertThat(unchanged.isPendingDeletion()).isTrue();
+        assertThat(unchanged.isEnabled()).isFalse();
+        assertThat(unchanged.getTokenVersion()).isEqualTo(1);
+        assertThat(accountDeletionTokenRepository.findByToken(raw)).get()
+                .extracting(AccountDeletionToken::isUsed).isEqualTo(false);
     }
 
     @Test
@@ -199,9 +331,9 @@ class AccountDeletionFinalizationConcurrencyIntegrationTest {
 
         assertThat(backfilled.get()).isTrue();
         assertThat(userRepository.findById(user.getId()).orElseThrow().isEnabled()).isTrue();
-        assertThat(accountDeletionTokenRepository.findByToken(digest)).isEmpty();
-        assertThatThrownBy(() -> accountDeletionService.recoverAccount(raw))
-                .isInstanceOf(BadRequestBusinessException.class);
+        assertThat(accountDeletionTokenRepository.findByToken(digest)).get().extracting(AccountDeletionToken::isUsed)
+                .isEqualTo(true);
+        accountDeletionService.recoverAccount(raw);
     }
 
     @Test
@@ -235,6 +367,8 @@ class AccountDeletionFinalizationConcurrencyIntegrationTest {
                 .token(stored).user(user).expiryDate(expiry).build());
         CountDownLatch start = new CountDownLatch(1);
         CountDownLatch bothResolvedUser = new CountDownLatch(2);
+        java.util.concurrent.ConcurrentLinkedQueue<BadRequestBusinessException> failures =
+                new java.util.concurrent.ConcurrentLinkedQueue<>();
         doAnswer(invocation -> {
             java.util.List<Long> ids = jdbcTemplate.query(
                     "select user_id from account_deletion_tokens where token = ?",
@@ -254,16 +388,22 @@ class AccountDeletionFinalizationConcurrencyIntegrationTest {
                     accountDeletionService.recoverAccount(raw);
                     return true;
                 } catch (BadRequestBusinessException expected) {
+                    failures.add(expected);
                     return false;
                 }
             };
             Future<Boolean> first = workers.submit(attempt);
             Future<Boolean> second = workers.submit(attempt);
             start.countDown();
-            assertThat(java.util.List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(true, false);
+            java.util.List<Boolean> results = java.util.List.of(
+                    first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+            assertThat(results)
+                    .withFailMessage("Recovery retries should both succeed; failures=%s", failures)
+                    .containsExactlyInAnyOrder(true, true);
             assertThat(bothResolvedUser.getCount()).isZero();
-            assertThat(accountDeletionTokenRepository.findByToken(stored)).isEmpty();
+            assertThat(accountDeletionTokenRepository.findByToken(digest)).get().extracting(AccountDeletionToken::isUsed)
+                    .isEqualTo(true);
+            assertThat(userRepository.findById(user.getId()).orElseThrow().getTokenVersion()).isEqualTo(2);
         } finally {
             workers.shutdownNow();
         }

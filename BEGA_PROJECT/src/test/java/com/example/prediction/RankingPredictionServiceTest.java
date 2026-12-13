@@ -9,6 +9,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,6 +56,10 @@ class RankingPredictionServiceTest {
     @Mock
     private com.example.notification.service.NotificationService notificationService;
 
+    private static final Clock KST_EARLY_MORNING_CLOCK =
+            Clock.fixed(Instant.parse("2026-05-19T15:30:00Z"), ZoneOffset.UTC);
+    private static final LocalDate TODAY_KST = LocalDate.of(2026, 5, 20);
+
     private RankingPredictionService rankingPredictionService;
 
     @BeforeEach
@@ -66,6 +74,7 @@ class RankingPredictionServiceTest {
                 userRepository,
                 cacheManager,
                 notificationService);
+        rankingPredictionService.setClock(KST_EARLY_MORNING_CLOCK);
     }
 
     @Test
@@ -84,8 +93,8 @@ class RankingPredictionServiceTest {
         when(rankingPredictionRepository.findByUserIdAndSeasonYear("7", 2026))
                 .thenReturn(Optional.of(prediction));
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.of());
-        when(gameRepository.findTeamRankingsBySeason(2025)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2025, TODAY_KST)).thenReturn(List.of());
         when(homePageTeamRepository.findAllById(any())).thenReturn(List.of());
 
         RankingPredictionResponseDto response = rankingPredictionService.getPrediction("7", 2026);
@@ -111,8 +120,8 @@ class RankingPredictionServiceTest {
         when(userRepository.findByUniqueId(uniqueId)).thenReturn(Optional.of(user));
         when(rankingPredictionRepository.findByUserIdAndSeasonYear("7", 2026))
                 .thenReturn(Optional.of(prediction));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.of());
-        when(gameRepository.findTeamRankingsBySeason(2025)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2025, TODAY_KST)).thenReturn(List.of());
         when(homePageTeamRepository.findAllById(any())).thenReturn(List.of());
 
         RankingPredictionResponseDto response = rankingPredictionService.getPredictionByShareIdAndSeason(
@@ -147,8 +156,8 @@ class RankingPredictionServiceTest {
         when(rankingPredictionRepository.findByUserIdAndSeasonYear("7", 2026))
                 .thenReturn(Optional.of(prediction));
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.<Object[]>of(new Object[] { 1, "LG" }));
-        when(gameRepository.findTeamRankingsBySeason(2025)).thenReturn(List.<Object[]>of(new Object[] { 3, "LG" }));
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.<Object[]>of(new Object[] { 1, "LG" }));
+        when(gameRepository.findTeamRankingsBySeason(2025, TODAY_KST)).thenReturn(List.<Object[]>of(new Object[] { 3, "LG" }));
         when(homePageTeamRepository.findAllById(any())).thenReturn(List.of());
 
         RankingPredictionResponseDto first = rankingPredictionService.getPrediction("7", 2026);
@@ -156,8 +165,8 @@ class RankingPredictionServiceTest {
 
         assertThat(first.getShareId()).isEqualTo(uniqueId.toString());
         assertThat(second.getShareId()).isEqualTo(uniqueId.toString());
-        org.mockito.Mockito.verify(gameRepository, org.mockito.Mockito.times(1)).findTeamRankingsBySeason(2026);
-        org.mockito.Mockito.verify(gameRepository, org.mockito.Mockito.times(1)).findTeamRankingsBySeason(2025);
+        org.mockito.Mockito.verify(gameRepository, org.mockito.Mockito.times(1)).findTeamRankingsBySeason(2026, TODAY_KST);
+        org.mockito.Mockito.verify(gameRepository, org.mockito.Mockito.times(1)).findTeamRankingsBySeason(2025, TODAY_KST);
         org.mockito.Mockito.verify(homePageTeamRepository, org.mockito.Mockito.times(1)).findAllById(any());
         org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.times(1)).findById(7L);
     }
@@ -184,8 +193,8 @@ class RankingPredictionServiceTest {
         when(rankingPredictionRepository.findByUserIdAndSeasonYear("7", 2026))
                 .thenReturn(Optional.of(prediction));
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.of());
-        when(gameRepository.findTeamRankingsBySeason(2025)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2025, TODAY_KST)).thenReturn(List.of());
         when(homePageTeamRepository.findAllById(any())).thenReturn(List.of());
 
         RankingPredictionService localService = new RankingPredictionService(
@@ -195,6 +204,7 @@ class RankingPredictionServiceTest {
                 userRepository,
                 cacheManager,
                 notificationService);
+        localService.setClock(KST_EARLY_MORNING_CLOCK);
 
         RankingPredictionResponseDto response = localService.getPrediction("7", 2026);
 
@@ -227,8 +237,8 @@ class RankingPredictionServiceTest {
         when(rankingPredictionRepository.findByUserIdAndSeasonYear("7", 2026))
                 .thenReturn(Optional.of(prediction));
         when(userRepository.findById(7L)).thenReturn(Optional.of(user));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.of());
-        when(gameRepository.findTeamRankingsBySeason(2025)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.of());
+        when(gameRepository.findTeamRankingsBySeason(2025, TODAY_KST)).thenReturn(List.of());
         when(homePageTeamRepository.findAllById(any())).thenReturn(List.of());
 
         RankingPredictionService localService = new RankingPredictionService(
@@ -238,6 +248,7 @@ class RankingPredictionServiceTest {
                 userRepository,
                 cacheManager,
                 notificationService);
+        localService.setClock(KST_EARLY_MORNING_CLOCK);
 
         RankingPredictionResponseDto response = localService.getPrediction("7", 2026);
 
@@ -296,7 +307,7 @@ class RankingPredictionServiceTest {
 
         when(rankingPredictionRepository.findBySeasonYearAndSettledAtIsNull(2026))
                 .thenReturn(new java.util.ArrayList<>(List.of(prediction)));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.<Object[]>of(
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.<Object[]>of(
                 new Object[] { 1, "LG" },
                 new Object[] { 2, "SSG" }, // 예측은 3위였으므로 불일치
                 new Object[] { 3, "DB" },
@@ -334,7 +345,7 @@ class RankingPredictionServiceTest {
 
         when(rankingPredictionRepository.findBySeasonYearAndSettledAtIsNull(2026))
                 .thenReturn(new java.util.ArrayList<>(List.of(predictionA, predictionB)));
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.<Object[]>of(
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.<Object[]>of(
                 new Object[] { 1, "LG" }, new Object[] { 2, "DB" }, new Object[] { 3, "SSG" },
                 new Object[] { 4, "KT" }, new Object[] { 5, "KH" }, new Object[] { 6, "NC" },
                 new Object[] { 7, "SS" }, new Object[] { 8, "LT" }, new Object[] { 9, "KIA" },
@@ -369,7 +380,8 @@ class RankingPredictionServiceTest {
         int settledCount = rankingPredictionService.settleSeason(2026);
 
         assertThat(settledCount).isEqualTo(0);
-        verify(gameRepository, org.mockito.Mockito.never()).findTeamRankingsBySeason(org.mockito.ArgumentMatchers.anyInt());
+        verify(gameRepository, org.mockito.Mockito.never()).findTeamRankingsBySeason(
+                org.mockito.ArgumentMatchers.anyInt(), any(LocalDate.class));
     }
 
     @Test
@@ -381,7 +393,7 @@ class RankingPredictionServiceTest {
         when(rankingPredictionRepository.findBySeasonYearAndSettledAtIsNull(2026))
                 .thenReturn(new java.util.ArrayList<>(List.of(prediction)));
         // 팀 순위가 일부만 확보된 상황 (내부 DB 동기화 미완료)
-        when(gameRepository.findTeamRankingsBySeason(2026)).thenReturn(List.<Object[]>of(
+        when(gameRepository.findTeamRankingsBySeason(2026, TODAY_KST)).thenReturn(List.<Object[]>of(
                 new Object[] { 1, "LG" },
                 new Object[] { 2, "SSG" }));
 

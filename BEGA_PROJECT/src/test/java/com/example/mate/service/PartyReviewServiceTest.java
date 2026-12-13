@@ -17,17 +17,25 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.security.Principal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -89,8 +97,8 @@ class PartyReviewServiceTest {
     }
 
     @Test
-    @DisplayName("getReviewsByHostHandle returns host reviews newest-first with mapped handles")
-    void getReviewsByHostHandle_returnsSortedReviews() {
+    @DisplayName("getReviewsByHostHandle maps only the requested newest-first page")
+    void getReviewsByHostHandle_returnsPageWithMappedHandles() {
         when(userService.getUserIdByHandle("@host")).thenReturn(100L);
         PartyReview older = PartyReview.builder()
                 .id(1L).partyId(7L).reviewerId(10L).revieweeId(100L).rating(5)
@@ -98,18 +106,23 @@ class PartyReviewServiceTest {
         PartyReview newer = PartyReview.builder()
                 .id(2L).partyId(8L).reviewerId(20L).revieweeId(100L).rating(4)
                 .comment("newer").createdAt(Instant.parse("2026-03-10T00:00:00Z")).build();
-        when(partyReviewRepository.findByRevieweeId(100L)).thenReturn(List.of(older, newer));
-        when(userService.findUserById(10L)).thenReturn(UserEntity.builder().id(10L).handle("@r1").build());
-        when(userService.findUserById(20L)).thenReturn(UserEntity.builder().id(20L).handle("@r2").build());
-        when(userService.findUserById(100L)).thenReturn(UserEntity.builder().id(100L).handle("@host").build());
+        Pageable pageable = PageRequest.of(0, 30, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Page<PartyReview> reviewPage = new PageImpl<>(List.of(newer, older), pageable, 35);
+        when(partyReviewRepository.findByRevieweeId(100L, pageable)).thenReturn(reviewPage);
+        when(userService.findUserHandlesByIds(Set.of(10L, 20L, 100L)))
+                .thenReturn(Map.of(10L, "@r1", 20L, "@r2", 100L, "@host"));
 
-        List<PartyReviewDTO.Response> result = partyReviewService.getReviewsByHostHandle("@host");
+        Page<PartyReviewDTO.Response> result = partyReviewService.getReviewsByHostHandle("@host", pageable);
 
-        assertThat(result).hasSize(2);
-        assertThat(result.get(0).getId()).isEqualTo(2L); // 최신 우선
-        assertThat(result.get(1).getId()).isEqualTo(1L);
-        assertThat(result.get(0).getReviewerHandle()).isEqualTo("@r2");
-        assertThat(result.get(0).getRevieweeHandle()).isEqualTo("@host");
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent().get(0).getId()).isEqualTo(2L); // 최신 우선
+        assertThat(result.getContent().get(1).getId()).isEqualTo(1L);
+        assertThat(result.getContent().get(0).getReviewerHandle()).isEqualTo("@r2");
+        assertThat(result.getContent().get(0).getRevieweeHandle()).isEqualTo("@host");
+        assertThat(result.getTotalElements()).isEqualTo(35);
+        verify(partyReviewRepository).findByRevieweeId(100L, pageable);
+        verify(userService).findUserHandlesByIds(Set.of(10L, 20L, 100L));
+        verify(userService, never()).findUserById(anyLong());
     }
 
     @Test

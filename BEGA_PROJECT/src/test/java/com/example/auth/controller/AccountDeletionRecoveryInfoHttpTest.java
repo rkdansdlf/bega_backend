@@ -68,7 +68,7 @@ class AccountDeletionRecoveryInfoHttpTest {
 
     @Test
     void oldQueryBasedGetDoesNotReadRecoveryInfo() throws Exception {
-        mockMvc.perform(get("/api/auth/account/deletion/recovery").param("token", "synthetic-token"))
+        mockMvc.perform(get("/api/auth/account/deletion/recovery/info").param("token", "synthetic-token"))
                 .andExpect(result -> assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
         verifyNoInteractions(deletionService);
     }

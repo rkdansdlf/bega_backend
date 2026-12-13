@@ -1,6 +1,7 @@
 package com.example.media.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -81,6 +82,8 @@ class MediaUploadServiceTest {
 
     @Mock
     private MediaFinalizeAttemptCleanupService finalizeAttemptCleanupService;
+    @Mock
+    private MediaCleanupReferenceGuard cleanupReferences;
 
     @Mock
     private MediaAssetLinkRepository mediaAssetLinkRepository;
@@ -275,7 +278,8 @@ class MediaUploadServiceTest {
             case CHEER, CHAT -> when(storageConfig.getCheerBucket()).thenReturn("bucket");
         }
         when(storageConfig.getMediaUploadUrlTtlSeconds()).thenReturn(900);
-        when(mediaAssetRepository.saveAndFlush(any(MediaAsset.class))).thenReturn(persisted);
+        persisted.setStagingObjectKey(domain.buildStagingObjectKey(7L, 81L, request.fileName()));
+        when(mediaQuotaService.reserveUpload(7L, request)).thenReturn(persisted);
         when(storageStrategy.presignPut(
                 eq("bucket"), any(String.class), eq("image/png"), eq(declaredBytes), eq(900)))
                 .thenReturn(Mono.just(new PresignedUpload("https://storage.example/put", java.util.Map.of(
@@ -285,9 +289,29 @@ class MediaUploadServiceTest {
 
         assertEquals(81L, response.assetId());
         assertEquals("https://storage.example/put", response.uploadUrl());
-        verify(mediaQuotaService).assertWithinQuota(7L, domain, declaredBytes);
+        verify(mediaQuotaService).reserveUpload(7L, request);
         verify(storageStrategy).presignPut(
                 eq("bucket"), any(String.class), eq("image/png"), eq(declaredBytes), eq(900));
+    }
+
+    @Test
+    void initUploadKeepsSigningFailureWhenReservationCancellationFails() {
+        var request = new InitMediaUploadRequest(MediaDomain.DIARY, "seat.png", "image/png", 100L, 10, 10);
+        var asset = MediaAsset.builder().id(81L).ownerUserId(7L).domain(MediaDomain.DIARY)
+                .status(MediaAssetStatus.PENDING).stagingObjectKey("media/staging/diary/synthetic")
+                .uploadExpiresAt(LocalDateTime.now().plusMinutes(15)).build();
+        when(mediaQuotaService.reserveUpload(7L, request)).thenReturn(asset);
+        when(storageConfig.getDiaryBucket()).thenReturn("bucket");
+        when(storageConfig.getMediaUploadUrlTtlSeconds()).thenReturn(900);
+        var signingFailure = new IllegalStateException("synthetic signing failure");
+        when(storageStrategy.presignPut(eq("bucket"), anyString(), eq("image/png"), eq(100L), eq(900)))
+                .thenReturn(Mono.error(signingFailure));
+        doThrow(new IllegalStateException("synthetic database failure"))
+                .when(mediaQuotaService).cancelUnissuedReservation(7L, 81L);
+
+        var thrown = assertThrows(IllegalStateException.class, () -> mediaUploadService.initUpload(7L, request));
+        assertEquals(signingFailure, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
     }
 
     @Test
@@ -516,6 +540,22 @@ class MediaUploadServiceTest {
     }
 
     @Test
+    void finalizeRetryPreservesReferencedOutputFromPreviousAttempt() {
+        MediaAsset asset = pendingDiaryAsset(93L);
+        String previousOutput = "media/diary/9/93/previous.webp";
+        asset.setFinalizeObjectKey(previousOutput);
+        when(mediaAssetRepository.findByIdAndOwnerUserId(93L, 9L)).thenReturn(Optional.of(asset));
+        when(storageConfig.getDiaryBucket()).thenReturn("diary-bucket");
+        when(cleanupReferences.hasReference("diary-bucket", previousOutput)).thenReturn(true);
+
+        assertThrows(ServiceUnavailableBusinessException.class, () -> mediaUploadService.finalizeUpload(9L, 93L));
+
+        verify(storageStrategy, never()).deleteChecked("diary-bucket", previousOutput);
+        verify(finalizeClaimService, never()).clearObjectKeys(any());
+        assertEquals(previousOutput, asset.getFinalizeObjectKey());
+    }
+
+    @Test
     @DisplayName("media delete는 타인 asset을 없는 업로드처럼 처리하고 링크 검사 전에 멈춘다")
     void deleteUpload_rejectsNonOwnedAssetAsNotFound() {
         when(mediaAssetRepository.findByIdAndOwnerUserId(41L, 8L)).thenReturn(Optional.empty());
@@ -527,6 +567,69 @@ class MediaUploadServiceTest {
         assertEquals("MEDIA_ASSET_NOT_FOUND", exception.getCode());
         verify(mediaAssetLinkRepository, never()).existsByAssetId(any());
         verify(storageStrategy, never()).deleteChecked(any(), any());
+    }
+
+    @Test
+    void expiredPendingBackfillDoesNotDeleteItsLegacySource() {
+        MediaAsset asset = MediaAsset.builder().id(51L).ownerUserId(3L).domain(MediaDomain.CHEER)
+                .status(MediaAssetStatus.PENDING).stagingObjectKey("posts/3/original.png")
+                .uploadExpiresAt(LocalDateTime.now().minusDays(2)).build();
+        when(storageConfig.getMediaPendingRetentionHours()).thenReturn(24);
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(100);
+        when(storageConfig.getCheerBucket()).thenReturn("cheer-bucket");
+        when(mediaAssetRepository.findByStatusAndUploadExpiresAtBeforeOrderByUploadExpiresAtAscIdAsc(
+                eq(MediaAssetStatus.PENDING), any(LocalDateTime.class), eq(PageRequest.of(0, 100))))
+                .thenReturn(List.of(asset));
+
+        MediaCleanupTargetReport report = mediaUploadService.cleanupExpiredPendingAssets();
+
+        assertEquals(1, report.errorCount());
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+        verify(finalizeClaimService, never()).markExpiredCleanupComplete(any());
+    }
+
+    @Test
+    void expiredCleanupUsesClaimedPathsInsteadOfTheCandidatePaths() {
+        MediaAsset candidate = pendingDiaryAsset(95L);
+        MediaAsset claimed = pendingDiaryAsset(95L);
+        claimed.setStatus(MediaAssetStatus.FINALIZING);
+        claimed.setStagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY);
+        String output = "media/diary/9/95/latest.webp";
+        claimed.setFinalizeObjectKey(output);
+        var claim = new MediaFinalizeClaimService.FinalizeCleanupClaim(claimed, testToken(95L));
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(10);
+        when(storageConfig.getDiaryBucket()).thenReturn("diary-bucket");
+        when(mediaAssetRepository.findByStatusAndUploadExpiresAtBeforeOrderByUploadExpiresAtAscIdAsc(
+                eq(MediaAssetStatus.PENDING), any(), eq(PageRequest.of(0, 10))))
+                .thenReturn(List.of(candidate));
+        doReturn(Optional.of(claim)).when(finalizeClaimService).claimExpiredPendingForCleanup(eq(candidate), any(), any());
+        when(storageStrategy.deleteChecked("diary-bucket", output)).thenReturn(Mono.empty());
+        when(storageStrategy.exists("diary-bucket", output)).thenReturn(Mono.just(false));
+
+        var report = mediaUploadService.cleanupExpiredPendingAssets();
+
+        assertEquals(1, report.deletedCount());
+        assertEquals(MediaAssetStatus.DELETED, claimed.getStatus());
+        verify(storageStrategy).deleteChecked("diary-bucket", output);
+        verify(storageStrategy, never()).deleteChecked("diary-bucket", candidate.getStagingObjectKey());
+    }
+
+    @Test
+    void expiredPendingBackfillWithNoStagingDoesNotDeleteSentinel() {
+        MediaAsset asset = MediaAsset.builder().id(51L).ownerUserId(3L).domain(MediaDomain.CHEER)
+                .status(MediaAssetStatus.PENDING).stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
+                .uploadExpiresAt(LocalDateTime.now().minusDays(2)).build();
+        when(storageConfig.getMediaPendingRetentionHours()).thenReturn(24);
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(100);
+        when(storageConfig.getCheerBucket()).thenReturn("cheer-bucket");
+        when(mediaAssetRepository.findByStatusAndUploadExpiresAtBeforeOrderByUploadExpiresAtAscIdAsc(
+                eq(MediaAssetStatus.PENDING), any(LocalDateTime.class), eq(PageRequest.of(0, 100))))
+                .thenReturn(List.of(asset));
+
+        MediaCleanupTargetReport report = mediaUploadService.cleanupExpiredPendingAssets();
+
+        assertEquals(1, report.deletedCount());
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
     }
 
     @Test
@@ -568,9 +671,10 @@ class MediaUploadServiceTest {
                 eq(PageRequest.of(0, 100)));
     }
 
-    @Test
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     @DisplayName("만료된 FINALIZING asset cleanup은 fencing claim 후 staging과 시도 객체를 함께 정리한다")
-    void cleanupExpiredPendingAssets_deletesExpiredFinalizeAttempt() {
+    void cleanupExpiredPendingAssets_deletesExpiredFinalizeAttempt(boolean referenced) {
         MediaAsset asset = pendingDiaryAsset(52L);
         asset.setStatus(MediaAssetStatus.FINALIZING);
         asset.setFinalizeToken(testToken(52L));
@@ -593,15 +697,44 @@ class MediaUploadServiceTest {
         when(storageStrategy.exists("diary-bucket", asset.getStagingObjectKey())).thenReturn(Mono.just(false));
         when(storageStrategy.exists("diary-bucket", asset.getFinalizeObjectKey())).thenReturn(Mono.just(false));
         when(storageStrategy.exists("diary-bucket", asset.getFinalizeFeedObjectKey())).thenReturn(Mono.just(false));
+        when(cleanupReferences.hasReference("diary-bucket", asset.getFinalizeObjectKey())).thenReturn(referenced);
 
         MediaCleanupTargetReport report = mediaUploadService.cleanupExpiredPendingAssets();
 
         assertEquals(1, report.scannedCount());
+        if (referenced) {
+            assertEquals(1, report.errorCount());
+            assertEquals(0, report.deletedCount());
+            assertEquals(MediaAssetStatus.FINALIZING, asset.getStatus());
+            verify(storageStrategy, never()).deleteChecked("diary-bucket", "media/diary/9/52/attempt.webp");
+            verify(storageStrategy).deleteChecked("diary-bucket", "media/profile-feed/9/52/attempt.webp");
+            return;
+        }
         assertEquals(1, report.deletedCount());
         assertEquals(MediaAssetStatus.DELETED, asset.getStatus());
         verify(storageStrategy).deleteChecked("diary-bucket", asset.getStagingObjectKey());
         verify(storageStrategy).deleteChecked("diary-bucket", "media/diary/9/52/attempt.webp");
         verify(storageStrategy).deleteChecked("diary-bucket", "media/profile-feed/9/52/attempt.webp");
+    }
+
+    @Test
+    void cleanupReadyStagingDoesNotDeleteLegacySourceObject() {
+        MediaAsset asset = MediaAsset.builder().id(53L).ownerUserId(7L).domain(MediaDomain.PROFILE)
+                .status(MediaAssetStatus.READY).stagingObjectKey("profiles/7/original.png")
+                .objectKey("media/profile/7/53/attempt.webp").build();
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(10);
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
+        LocalDateTime now = LocalDateTime.of(2026, 10, 25, 12, 0);
+        when(mediaAssetRepository
+                .findByStatusAndStagingObjectKeyIsNotNullAndStagingObjectKeyNotAndUploadExpiresAtBeforeAndIdGreaterThanOrderByIdAsc(
+                        eq(MediaAssetStatus.READY), eq(MediaAsset.CLEARED_STAGING_OBJECT_KEY),
+                        eq(now.minusMinutes(15)), anyLong(), eq(PageRequest.of(0, 10))))
+                .thenReturn(List.of(asset));
+
+        mediaUploadService.cleanupReadyStagingObjects(now);
+
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+        verify(mediaAssetRepository, never()).clearReadyStagingObjectKey(anyLong(), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -876,6 +1009,41 @@ class MediaUploadServiceTest {
         assertEquals(MediaAsset.CLEARED_STAGING_OBJECT_KEY, asset.getStagingObjectKey());
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void cleanupDeletedCheerUploadChecksWhetherStagingKeyWasOnlyAPlaceholder(boolean directUpload) {
+        String placeholder = "staging/cheer-upload/1bcd466b-dacf-4000-8845-6e8445720afb";
+        String key = "media/cheer/9/upload.webp";
+        MediaAsset asset = pendingDiaryAsset(86L);
+        asset.setDomain(MediaDomain.CHEER);
+        asset.setStatus(MediaAssetStatus.DELETED);
+        asset.setStagingObjectKey(placeholder);
+        asset.setDeclaredWidth(directUpload ? 0 : 640);
+        asset.setDeclaredHeight(directUpload ? 0 : 480);
+        asset.setObjectKey(key);
+        asset.setFinalizeToken(testToken(86L));
+        asset.setFinalizeLeaseUntil(LocalDateTime.now().minusMinutes(1));
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(10);
+        when(storageConfig.getCheerBucket()).thenReturn("cheer-bucket");
+        when(mediaAssetRepository
+                .findByStatusAndFinalizeTokenIsNotNullAndFinalizeLeaseUntilBeforeOrderByFinalizeLeaseUntilAscIdAsc(
+                        eq(MediaAssetStatus.DELETED), any(LocalDateTime.class), eq(PageRequest.of(0, 10))))
+                .thenReturn(List.of(asset));
+        when(storageStrategy.deleteChecked("cheer-bucket", key)).thenReturn(Mono.empty());
+        when(storageStrategy.exists("cheer-bucket", key)).thenReturn(Mono.just(false));
+
+        mediaUploadService.cleanupDeletedFinalizeTombstones();
+
+        if (directUpload) {
+            assertNotNull(asset.getFinalizeCleanupVerifiedAt());
+        } else {
+            assertNull(asset.getFinalizeCleanupVerifiedAt());
+        }
+        verify(storageStrategy).deleteChecked("cheer-bucket", key);
+        verify(storageStrategy, never()).deleteChecked("cheer-bucket", placeholder);
+        verify(storageStrategy, never()).exists("cheer-bucket", placeholder);
+    }
+
     @Test
     void cleanupDeletedTombstoneRemovesLateStagingObjectBeforeClearingKey() {
         MediaAsset asset = pendingDiaryAsset(57L);
@@ -908,6 +1076,44 @@ class MediaUploadServiceTest {
 
         org.junit.jupiter.api.Assertions.assertFalse(objectExists.get());
         verify(storageStrategy, times(2)).deleteChecked("diary-bucket", stagingKey);
+        verify(finalizeClaimService).clearDeletedTombstone(any());
+        assertEquals(MediaAsset.CLEARED_STAGING_OBJECT_KEY, asset.getStagingObjectKey());
+    }
+
+    @Test
+    void cleanupDeletedTombstoneDeletesStagingPutCompletedDuringOutputCleanup() {
+        MediaAsset asset = pendingDiaryAsset(58L);
+        asset.setStatus(MediaAssetStatus.DELETED);
+        asset.setOwnerUserId(null);
+        asset.setFinalizeToken(testToken(58L));
+        asset.setFinalizeLeaseUntil(LocalDateTime.now().minusMinutes(1));
+        asset.setFinalizeCleanupVerifiedAt(LocalDateTime.now().minusMinutes(16));
+        String stagingKey = asset.getStagingObjectKey();
+        String outputKey = "media/diary/9/58/attempt.webp";
+        asset.setFinalizeObjectKey(outputKey);
+        java.util.concurrent.atomic.AtomicBoolean stagingObjectExists =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        when(storageConfig.getMediaCleanupBatchSize()).thenReturn(10);
+        when(storageConfig.getDiaryBucket()).thenReturn("diary-bucket");
+        when(mediaAssetRepository
+                .findByStatusAndFinalizeTokenIsNotNullAndFinalizeLeaseUntilBeforeOrderByFinalizeLeaseUntilAscIdAsc(
+                        eq(MediaAssetStatus.DELETED), any(LocalDateTime.class), eq(PageRequest.of(0, 10))))
+                .thenReturn(List.of(asset));
+        when(storageStrategy.deleteChecked("diary-bucket", stagingKey)).thenAnswer(invocation -> {
+            stagingObjectExists.set(false);
+            return Mono.empty();
+        });
+        when(storageStrategy.exists("diary-bucket", stagingKey))
+                .thenAnswer(invocation -> Mono.just(stagingObjectExists.get()));
+        when(storageStrategy.deleteChecked("diary-bucket", outputKey)).thenAnswer(invocation -> {
+            stagingObjectExists.set(true); // A previously in-flight presigned PUT completes during output cleanup.
+            return Mono.empty();
+        });
+        when(storageStrategy.exists("diary-bucket", outputKey)).thenReturn(Mono.just(false));
+
+        mediaUploadService.cleanupDeletedFinalizeTombstones();
+
+        assertFalse(stagingObjectExists.get());
         verify(finalizeClaimService).clearDeletedTombstone(any());
         assertEquals(MediaAsset.CLEARED_STAGING_OBJECT_KEY, asset.getStagingObjectKey());
     }

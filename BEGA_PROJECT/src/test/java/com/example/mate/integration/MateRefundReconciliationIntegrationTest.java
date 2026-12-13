@@ -149,7 +149,7 @@ class MateRefundReconciliationIntegrationTest {
     void cancelApplication_reconcilesProviderActualAmount() throws Exception {
         Fixture fixture = savePaidApplication();
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
-                fixture.paymentKey(), "DONE", fixture.grossAmount());
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
         providerResponse.setBalanceAmount(0);
         TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
                 fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
@@ -223,7 +223,7 @@ class MateRefundReconciliationIntegrationTest {
     void cancelApplication_recoversCommittedRefundAfterOuterRollbackPastCutoff() throws Exception {
         Fixture fixture = savePaidApplication(true, false);
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
-                fixture.paymentKey(), "DONE", fixture.grossAmount());
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
         providerResponse.setBalanceAmount(0);
         TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
                 fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
@@ -282,7 +282,7 @@ class MateRefundReconciliationIntegrationTest {
     void cancelRefreshesApplicationStateReadBeforeConcurrentApprovalCommit() throws Exception {
         Fixture fixture = savePaidApplication(false, false);
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
-                fixture.paymentKey(), "DONE", fixture.grossAmount());
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
         providerResponse.setBalanceAmount(0);
         TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
                 fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
@@ -361,7 +361,7 @@ class MateRefundReconciliationIntegrationTest {
     void concurrentApplicantCancellationsRefundAndDecrementParticipantsOnlyOnce() throws Exception {
         Fixture fixture = savePaidApplication(true, false);
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
-                fixture.paymentKey(), "DONE", fixture.grossAmount());
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
         providerResponse.setBalanceAmount(0);
         TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
                 fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
@@ -426,7 +426,7 @@ class MateRefundReconciliationIntegrationTest {
     void cancellationAndPayoutClaimDoNotClaimRefundingPayment() throws Exception {
         Fixture fixture = savePaidApplication(true, false);
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
-                fixture.paymentKey(), "DONE", fixture.grossAmount());
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
         providerResponse.setBalanceAmount(0);
         TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
                 fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");

@@ -24,11 +24,14 @@ import com.example.cheerboard.storage.repository.PostImageRepository;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
 import com.example.kbo.entity.TeamEntity;
 import com.example.kbo.repository.TeamRepository;
+import com.example.media.service.MediaLinkService;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,7 +59,7 @@ import reactor.core.publisher.Mono;
  * Each test runs as an administrator (account number 7) unless it says otherwise.
  */
 @DataJpaTest
-@Import(ReportEvidenceMediaRetentionService.class)
+@Import({ReportEvidenceMediaRetentionService.class, MediaLinkService.class})
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:report_evidence_retention;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;LOCK_TIMEOUT=30000",
         "spring.datasource.driver-class-name=org.h2.Driver",
@@ -74,6 +77,7 @@ class ReportEvidenceMediaRetentionServiceTest {
     private static final String ADMIN_ACCOUNT = "7";
 
     @Autowired private ReportEvidenceMediaRetentionService service;
+    @Autowired private MediaLinkService mediaLinkService;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     private ReportEvidenceMediaRetentionRepository retentionRepository;
     @Autowired private CheerPostRepo postRepository;
@@ -221,7 +225,9 @@ class ReportEvidenceMediaRetentionServiceTest {
             }
             if (status == ReportEvidenceMediaStatus.URGENT_REVIEW) return List.of(retentionId);
             return List.of();
-        }).when(retentionRepository).findIdsByStatus(org.mockito.ArgumentMatchers.any());
+        }).when(retentionRepository).findIdsByStatusAfterId(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(Pageable.class));
 
         withField("monotonicNanos", (java.util.function.LongSupplier) elapsed::get,
                 () -> service.runDaily(BASE.plusDays(31)));
@@ -240,7 +246,9 @@ class ReportEvidenceMediaRetentionServiceTest {
         org.mockito.Mockito.doAnswer(invocation -> {
             elapsed.set(java.util.concurrent.TimeUnit.HOURS.toNanos(2));
             return List.of();
-        }).when(retentionRepository).findUnregisteredReportedImagesWithBase();
+        }).when(retentionRepository).findUnregisteredReportedImagesWithBaseAfterId(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
         when(storageStrategy.deleteChecked(anyString(), anyString())).thenAnswer(invocation -> {
             claimedAt.set(retentionRepository.findById(retentionId).orElseThrow().getDeleteClaimedAt());
             return Mono.empty();
@@ -624,6 +632,25 @@ class ReportEvidenceMediaRetentionServiceTest {
     }
 
     @Test
+    void expiredLegalHoldOnUndatedOpenCaseReturnsEvidenceToOperatorReview() {
+        Fixture fixture = reportedImage(null, CheerPostReport.ReportStatus.PENDING);
+        service.discover(BASE);
+        Long retentionId = rowFor(fixture).getId();
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+
+        placeLegalHoldAt(retentionId, "법령 보존 의무 검토 중", BASE.plusDays(10), BASE.plusDays(1));
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.ACTIVE);
+
+        assertThat(service.expireDueRows(BASE.plusDays(11))).isEqualTo(1);
+
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        assertThat(eventRepository.findByRetentionIdOrderByIdAsc(retentionId))
+                .extracting(ReportEvidenceMediaRetentionEvent::getEventType)
+                .contains(ReportEvidenceMediaRetentionEvent.EventType.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
     void legalHoldReviewDueMoreThanOneYearAheadIsRejectedAndNonAdministratorIsRejected() {
         Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
         service.discover(BASE);
@@ -812,6 +839,153 @@ class ReportEvidenceMediaRetentionServiceTest {
     }
 
     @Test
+    void wholePostPurgeReferenceGuardDetectsExistingAliasesAndEscapesWildcards() {
+        String suffix = UUID.randomUUID() + ".webp";
+        String path = "posts/shared/a%_!" + suffix;
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, path);
+        reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, "posts/shared/aXY!" + suffix);
+        var guard = new com.example.cheerboard.storage.service.CheerPostPurgeReferenceGuard(
+                retentionRepository, seatViewPhotos, storageConfig);
+
+        assertThat(guard.hasOtherReferences(first.postId(), path)).isFalse();
+        reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, "\u2003cheer-test/" + path + "\u2003");
+        assertThat(guard.hasOtherReferences(first.postId(), path)).isTrue();
+    }
+
+    @Test
+    void wholePostPurgeReferenceGuardProtectsRetentionEvenForTheSamePost() {
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        var guard = new com.example.cheerboard.storage.service.CheerPostPurgeReferenceGuard(
+                retentionRepository, seatViewPhotos, storageConfig);
+        assertThat(guard.hasOtherReferences(first.postId(), first.storagePath())).isFalse();
+
+        service.discover(BASE);
+        assertThat(guard.hasOtherReferences(first.postId(), first.storagePath())).isTrue();
+    }
+
+    @Test
+    void wholePostPurgeReferenceGuardProtectsOtherAssetsHoldsAndSeatViews() {
+        String path = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, path);
+        var guard = new com.example.cheerboard.storage.service.CheerPostPurgeReferenceGuard(
+                retentionRepository, seatViewPhotos, storageConfig);
+        String alias = "  cheer-test/" + path + "  ";
+        linkAsset(first.ownerId(), alias, first.postId() + 1000);
+        assertThat(guard.hasOtherReferences(first.postId(), path)).isTrue();
+        jdbcTemplate.update("DELETE FROM media_asset_links WHERE entity_id = ? AND domain = 'CHEER'", first.postId() + 1000);
+        jdbcTemplate.update("DELETE FROM media_assets WHERE object_key = ?", alias);
+        long heldImageId = Long.MAX_VALUE - first.postImageId();
+        jdbcTemplate.update("INSERT INTO legacy_post_image_holds (post_image_id, owner_user_id, post_id, storage_path, logical_bucket, report_protected, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'UNRESOLVED', ?)",
+                heldImageId, first.ownerId(), first.postId(), alias, "cheer-test", true, BASE);
+        try {
+            assertThat(guard.hasOtherReferences(first.postId(), path)).isTrue();
+        } finally {
+            jdbcTemplate.update("DELETE FROM legacy_post_image_holds WHERE post_image_id = ?", heldImageId);
+        }
+        jdbcTemplate.update("INSERT INTO seat_view_photo (user_id, storage_path, source_type, user_selected, reward_granted, createdat, updatedat) VALUES (?, ?, 'SEATMAP_UPLOAD', ?, ?, ?, ?)",
+                first.ownerId(), alias, false, false, BASE, BASE);
+        try {
+            assertThat(guard.hasOtherReferences(first.postId(), path)).isTrue();
+        } finally {
+            jdbcTemplate.update("DELETE FROM seat_view_photo WHERE storage_path = ?", alias);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"  ", "\u2003"})
+    void whitespacePaddedAliasOnAnotherImageKeepsTheObject(String padding) {
+        String sharedPath = "posts/shared/%_!" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+        reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, padding + "cheer-test/" + sharedPath + padding);
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(1));
+
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowFor(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "diary/10/100/shared.webp", "cheer-test/diary/10/100/shared.webp",
+            "media/diary/10/shared.webp", "cheer-test/media/diary/10/shared.webp"
+    })
+    void diaryObjectCannotBeAutomaticallyDeletedWhileReferenceWritersAreUncoordinated(String path) {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, path);
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(1));
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void evidenceDeletionRequiresKnownStorageBucket() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, "posts/10/example.webp");
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(1));
+        when(storageConfig.getCheerBucket()).thenReturn(null);
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void legacyProfileStillUsedByAnotherUserMustNotBeDeletedAsReportEvidence() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        Long reporterId = jdbcTemplate.queryForObject("SELECT reporter_id FROM cheer_post_reports WHERE id = ?",
+                Long.class, fixture.reportId());
+        String path = "profiles/" + reporterId + "/shared.webp";
+        jdbcTemplate.update("UPDATE post_images SET storage_path = ? WHERE id = ?", path, fixture.postImageId());
+        jdbcTemplate.update("UPDATE users SET profile_image_url = ? WHERE id = ?", path, reporterId);
+        fixture = new Fixture(fixture.postId(), fixture.postImageId(), path, fixture.ownerId(), fixture.reportId());
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(1));
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void legacyChatImageStillUsedByMessageMustNotBeDeletedAsReportEvidence() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        Long reporterId = jdbcTemplate.queryForObject("SELECT reporter_id FROM cheer_post_reports WHERE id = ?",
+                Long.class, fixture.reportId());
+        String path = "chat/" + reporterId + "/shared.webp";
+        jdbcTemplate.update("UPDATE post_images SET storage_path = ? WHERE id = ?", path, fixture.postImageId());
+        jdbcTemplate.update("INSERT INTO chat_messages (party_id, sender_id, sender_name, message, image_url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                999L, reporterId, "Synthetic", "synthetic", path, java.time.Instant.now());
+        Fixture shared = new Fixture(fixture.postId(), fixture.postImageId(), path, fixture.ownerId(), fixture.reportId());
+        try {
+            service.discover(BASE);
+            service.expireDueRows(BASE.plusDays(1));
+            assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+            assertThat(rowFor(shared).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+            verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+        } finally {
+            jdbcTemplate.update("DELETE FROM chat_messages WHERE image_url = ?", path);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "profiles/10/shared.webp", "cheer-test/profiles/10/shared.webp",
+            "media/profile/10/shared.webp", "cheer-test/media/profile/10/shared.webp",
+            "media/profile-feed/10/shared.webp", "cheer-test/media/profile-feed/10/shared.webp",
+            "chat/10/shared.webp", "cheer-test/chat/10/shared.webp",
+            "media/chat/10/shared.webp", "cheer-test/media/chat/10/shared.webp",
+            "media/seat-view/10/shared.webp", "cheer-test/media/seat-view/10/shared.webp"
+    })
+    void sharedObjectIsHeldWhileWritersAndEvidenceCleanupAreUncoordinated(String path) {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, path);
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(1));
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
     void wildcardCharactersInKeyDoNotMatchDifferentImagePath() {
         String suffix = UUID.randomUUID() + ".webp";
         Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true,
@@ -894,27 +1068,70 @@ class ReportEvidenceMediaRetentionServiceTest {
     void otherImageOnAnotherSpellingOfTheSameKeyKeepsTheObject() {
         String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
         Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
-        reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, "cheer-test/" + sharedPath);
+        Fixture second = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING, true, "cheer-test/" + sharedPath);
+        linkAsset(second.ownerId(), second.storagePath(), second.postId());
 
         service.discover(BASE);
         service.expireDueRows(BASE.plusDays(1));
 
         assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
-        assertThat(rowFor(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(rowForImage(second).getStatus()).isEqualTo(ReportEvidenceMediaStatus.ACTIVE);
         verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
     }
 
     @Test
-    void sharedStorageObjectGetsOneRowPerImageAndStaysUnderReviewWhileAnotherImageStillPointsAtIt() {
+    void sharedStorageObjectDeletesAfterEveryReportedImageIsDue() {
         String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
         Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
-        reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+        Fixture second = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+        linkAsset(second.ownerId(), sharedPath, second.postId());
 
         assertThat(service.discover(BASE)).isEqualTo(2);
         service.expireDueRows(BASE.plusDays(31));
 
+        assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(2);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(rowForImage(second).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM media_assets WHERE object_key = ?", String.class, sharedPath)).isEqualTo("DELETED");
+        verify(storageStrategy, times(2)).deleteChecked("cheer-test", sharedPath);
+    }
+
+    @Test
+    void completedEvidenceDeletionDoesNotKeepOwnerBlocked() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(31));
+
+        assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(1);
+        assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(rowFor(fixture).getDeleteStartedAt()).isNotNull();
+        assertThat(retentionRepository.existsUnresolvedDeletionStartedByOwner(fixture.ownerId())).isFalse();
+    }
+
+    @Test
+    void sharedObjectDefersDeletionWhileAnotherRetentionRowStillProtectsIt() {
+        String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+        Fixture second = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+
+        assertThat(service.discover(BASE)).isEqualTo(2);
+        ReportEvidenceMediaRetention firstRow = rowForImage(first);
+        ReportEvidenceMediaRetention secondRow = rowForImage(second);
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> retentionRepository
+                .findByIdForUpdate(secondRow.getId()).orElseThrow().markReviewRequired(BASE));
+        assertThat(retentionRepository.countProtectingRetentionRows(
+                java.util.Set.of(sharedPath), firstRow.getId(), sharedPath)).isEqualTo(1L);
+        service.expireDueRows(BASE.plusDays(31));
+        assertThat(retentionRepository.countOtherReferences(
+                java.util.Set.of(sharedPath), first.postImageId(), first.postId(), sharedPath)).isZero();
+        assertThat(retentionRepository.countProtectingRetentionRows(
+                java.util.Set.of(sharedPath), firstRow.getId(), sharedPath)).isEqualTo(1L);
+
         assertThat(service.deleteDueObjects(BASE.plusDays(31))).isZero();
-        assertThat(rowFor(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(rowForImage(second).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
         verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
     }
 
@@ -948,11 +1165,25 @@ class ReportEvidenceMediaRetentionServiceTest {
         verify(storageStrategy, times(2)).deleteChecked(anyString(), anyString());
     }
 
-    /**
-     * A live reference committed before the deletion check keeps the object. A reference that appears only while the
-     * storage call is running cannot be stopped: the call is outside any row lock by design, and the service logs an
-     * ALERT for it instead. That residual window is documented in ADR 0006.
-     */
+    @Test
+    void restoredSiblingImageStillProtectsSharedObject() {
+        String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
+        Fixture restored = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING, true, sharedPath);
+
+        assertThat(service.discover(BASE)).isEqualTo(2);
+        Long restoredRetentionId = rowForImage(restored).getId();
+        jdbcTemplate.update("UPDATE users SET pending_deletion = FALSE WHERE id = ?", restored.ownerId());
+        service.expireDueRows(BASE.plusDays(1));
+
+        assertThat(retentionRepository.findById(restoredRetentionId).orElseThrow().getStatus())
+                .isEqualTo(ReportEvidenceMediaStatus.RESOLVED_RESTORED);
+        assertThat(service.deleteDueObjects(BASE.plusDays(1))).isZero();
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    /** A direct DB writer that bypasses the media link service is still detected after the storage operation. */
     @Test
     void referenceCommittedBeforeTheDeletionCheckKeepsTheObject() {
         Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
@@ -965,6 +1196,74 @@ class ReportEvidenceMediaRetentionServiceTest {
         assertThat(service.deleteDueObjects(BASE.plusDays(31))).isZero();
         assertThat(rowFor(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
         verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void referenceCreatedDuringStorageDeletionRequiresDurableReview() {
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        Fixture other = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, null);
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(31));
+        Long retentionId = rowFor(first).getId();
+        when(storageStrategy.deleteChecked(anyString(), anyString())).thenAnswer(invocation -> {
+            jdbcTemplate.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, is_thumbnail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    other.postId(), first.storagePath(), "image/webp", 1L, false, java.time.Instant.now());
+            return Mono.empty();
+        });
+
+        assertThat(service.deleteDueObjects(BASE.plusDays(31))).isZero();
+        var row = rowFor(first);
+        assertThat(row.getStatus()).isEqualTo(ReportEvidenceMediaStatus.REVIEW_REQUIRED);
+        assertThat(row.getDeleteStartedAt()).isNotNull();
+        assertThat(retentionRepository.existsUnresolvedDeletionStartedByOwner(first.ownerId())).isTrue();
+        assertThat(row.getLastError()).isEqualTo("REFERENCE_DETECTED_AFTER_DELETE");
+        assertThat(postImageRepository.findById(first.postImageId())).isPresent();
+        assertThat(eventRepository.findByRetentionIdOrderByIdAsc(retentionId)).anySatisfy(event ->
+                assertThat(event.getEventType()).isEqualTo(ReportEvidenceMediaRetentionEvent.EventType.REVIEW_REQUIRED));
+        var controller = new ReportEvidenceRetentionAdminController(service, retentionRepository, eventRepository);
+        var review = controller.listReviews(0, 100).getBody().getData().items().stream()
+                .filter(item -> item.id().equals(retentionId)).findFirst().orElseThrow();
+        assertThat(review.lastError()).isEqualTo("REFERENCE_DETECTED_AFTER_DELETE");
+        assertThat(review.deleteStartedAt()).isEqualTo(row.getDeleteStartedAt());
+        assertThat(service.deleteDueObjects(BASE.plusDays(32))).isZero();
+        verify(storageStrategy, times(1)).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void mediaLinkWriterCannotAddReferenceAfterDeleteClaim() {
+        Fixture created = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        Fixture other = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, false, null);
+        String managedPath = "media/cheer/" + created.ownerId() + "/" + UUID.randomUUID() + ".webp";
+        jdbcTemplate.update("UPDATE post_images SET storage_path = ? WHERE id = ?", managedPath, created.postImageId());
+        Fixture first = new Fixture(created.postId(), created.postImageId(), managedPath, created.ownerId(), created.reportId());
+        service.discover(BASE);
+        service.expireDueRows(BASE.plusDays(31));
+
+        AtomicReference<Boolean> storageDeleteCompleted = new AtomicReference<>(false);
+        when(storageStrategy.deleteChecked(anyString(), anyString())).thenAnswer(invocation -> {
+            assertThatThrownBy(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                LocalDateTime now = LocalDateTime.now();
+                jdbcTemplate.update("INSERT INTO media_assets (owner_user_id, domain, status, declared_content_type, "
+                                + "declared_bytes, declared_width, declared_height, staging_object_key, object_key, "
+                                + "upload_expires_at, created_at, updated_at) "
+                                + "VALUES (?, 'CHEER', 'READY', 'image/webp', 1, 1, 1, ?, ?, ?, ?, ?)",
+                        first.ownerId(), "staging/" + UUID.randomUUID(), first.storagePath(), now, now, now);
+                mediaLinkService.syncCheerLinks(other.postId(), first.ownerId(), List.of(first.storagePath()));
+            })).isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+            storageDeleteCompleted.set(true);
+            return Mono.empty();
+        });
+
+        assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(1);
+        assertThat(storageDeleteCompleted.get()).isTrue();
+        assertThat(rowFor(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_assets WHERE object_key = ?", Integer.class, first.storagePath()))
+                .isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_asset_links WHERE domain = 'CHEER' AND entity_id = ?",
+                Integer.class, other.postId()))
+                .isZero();
     }
 
     @Test
@@ -992,6 +1291,13 @@ class ReportEvidenceMediaRetentionServiceTest {
 
         assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(1);
         assertThat(rowFor(fixture).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM media_assets WHERE object_key = ?", String.class, fixture.storagePath()))
+                .isEqualTo("DELETED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM media_asset_links WHERE domain = 'CHEER' AND entity_id = ?",
+                Integer.class, fixture.postId()))
+                .isZero();
     }
 
     @Test
@@ -1106,8 +1412,70 @@ class ReportEvidenceMediaRetentionServiceTest {
         withField("maxDeletesPerRun", 2, () ->
                 assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(2));
 
-        assertThat(retentionRepository.findIdsByStatus(ReportEvidenceMediaStatus.DELETE_PENDING)).hasSize(1);
+        assertThat(retentionRepository.countByStatus(ReportEvidenceMediaStatus.DELETE_PENDING)).isEqualTo(1);
         verify(storageStrategy, times(2)).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
+    void expirationScansRetentionIdsInBoundedKeysetPages() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING);
+        addRetentionRows(fixture, 101, false);
+
+        assertThat(service.expireDueRows(BASE.plusDays(31))).isEqualTo(101);
+        assertThat(retentionRepository.countByStatus(ReportEvidenceMediaStatus.URGENT_REVIEW)).isEqualTo(101);
+
+        ArgumentCaptor<Pageable> pages = ArgumentCaptor.forClass(Pageable.class);
+        verify(retentionRepository, times(2)).findIdsByStatusAfterId(
+                org.mockito.ArgumentMatchers.eq(ReportEvidenceMediaStatus.ACTIVE),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), pages.capture());
+        assertThat(pages.getAllValues()).allSatisfy(page -> assertThat(page.getPageSize()).isEqualTo(100));
+    }
+
+    @Test
+    void discoveryScansUnregisteredImagesInBoundedKeysetPages() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING);
+        addPostImages(fixture, 100);
+
+        assertThat(service.discover(BASE)).isEqualTo(101);
+        assertThat(retentionRepository.countByStatus(ReportEvidenceMediaStatus.ACTIVE)).isEqualTo(101);
+        verify(retentionRepository, times(2)).findUnregisteredReportedImagesWithBaseAfterId(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
+    }
+
+    @Test
+    void discoveryScansUndatedImagesInBoundedKeysetPages() {
+        Fixture fixture = reportedImage(null, CheerPostReport.ReportStatus.PENDING, true, null);
+        addPostImages(fixture, 100);
+
+        assertThat(service.discover(BASE)).isEqualTo(101);
+        assertThat(retentionRepository.countByStatus(ReportEvidenceMediaStatus.REVIEW_REQUIRED)).isEqualTo(101);
+        verify(retentionRepository, times(2)).findUnregisteredReportedImagesWithoutBaseAfterId(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
+    }
+
+    @Test
+    void deletionContinuesPastMoreThanOnePageOfRowsNotYetRetryable() {
+        Fixture fixture = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED);
+        List<Long> retentionIds = addRetentionRows(fixture, 101, true);
+        LocalDateTime retryAt = BASE.plusDays(32);
+        for (int index = 0; index < 100; index++) {
+            jdbcTemplate.update("UPDATE report_evidence_media_retention SET next_attempt_at = ? WHERE id = ?",
+                    retryAt, retentionIds.get(index));
+        }
+
+        withField("maxDeletesPerRun", 1, () ->
+                assertThat(service.deleteDueObjects(BASE.plusDays(31))).isEqualTo(1));
+
+        assertThat(retentionRepository.findById(retentionIds.get(100)).orElseThrow().getStatus())
+                .isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(retentionRepository.countByStatus(ReportEvidenceMediaStatus.DELETE_PENDING)).isEqualTo(100);
+        verify(storageStrategy, times(1)).deleteChecked(anyString(), anyString());
+        verify(retentionRepository, times(2)).findIdsByStatusAfterId(
+                org.mockito.ArgumentMatchers.eq(ReportEvidenceMediaStatus.DELETE_PENDING),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any(Pageable.class));
     }
 
     @Test
@@ -1653,6 +2021,43 @@ class ReportEvidenceMediaRetentionServiceTest {
                     .appealStatus(CheerPostReport.AppealStatus.NONE)
                     .build());
             return new Fixture(post.getId(), image.getId(), storagePath, author.getId(), report.getId());
+        });
+    }
+
+    private List<Long> addRetentionRows(Fixture fixture, int count, boolean deletePending) {
+        List<PostImage> images = addPostImages(fixture, count);
+        return new TransactionTemplate(transactionManager).execute(tx -> {
+            List<ReportEvidenceMediaRetention> rows = images.stream()
+                    .map(image -> {
+                        ReportEvidenceMediaRetention row = ReportEvidenceMediaRetention.activeWithBase(
+                                image.getId(), fixture.postId(), fixture.ownerId(), image.getStoragePath(),
+                                BASE, null, BASE);
+                        if (deletePending) {
+                            row.markDeletePending(ReportEvidenceDeleteReason.CASE_CLOSED, BASE);
+                        }
+                        return row;
+                    })
+                    .toList();
+            return retentionRepository.saveAllAndFlush(rows).stream()
+                    .map(ReportEvidenceMediaRetention::getId)
+                    .toList();
+        });
+    }
+
+    private List<PostImage> addPostImages(Fixture fixture, int count) {
+        return new TransactionTemplate(transactionManager).execute(tx -> {
+            CheerPost post = postRepository.findById(fixture.postId()).orElseThrow();
+            List<PostImage> images = java.util.stream.IntStream.range(0, count)
+                    .mapToObj(index -> PostImage.builder()
+                            .post(post)
+                            .storagePath("posts/" + fixture.postId() + "/batch-" + index + "-"
+                                    + UUID.randomUUID() + ".webp")
+                            .mimeType("image/webp")
+                            .bytes(1L)
+                            .isThumbnail(false)
+                            .build())
+                    .toList();
+            return postImageRepository.saveAllAndFlush(images);
         });
     }
 

@@ -39,18 +39,25 @@ public class OAuthNewAccountService {
                 .uniqueId(UUID.randomUUID())
                 .handle(generateRandomHandle())
                 .build();
+        UserEntity saved;
         try {
-            UserEntity saved = userRepository.saveAndFlush(user);
+            saved = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException exception) {
+            throw new BadRequestBusinessException(
+                    "MANUAL_LINK_REQUIRED", "기존 계정에서 소셜 계정을 연동해주세요.");
+        }
+
+        try {
             userProviderRepository.saveAndFlush(UserProvider.builder()
                     .user(saved)
                     .provider(provider)
                     .providerId(providerId)
                     .email(email)
                     .build());
-            return saved;
         } catch (DataIntegrityViolationException exception) {
             throw new BadRequestBusinessException("OAUTH_ACCOUNT_CONFLICT", "소셜 계정 생성 중 충돌이 발생했습니다.");
         }
+        return saved;
     }
 
     private String generateRandomHandle() {

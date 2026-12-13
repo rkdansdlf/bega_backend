@@ -23,9 +23,31 @@ public interface UserFollowRepository extends JpaRepository<UserFollow, Id> {
         @Query("SELECT uf.following FROM UserFollow uf WHERE uf.follower.id = :userId ORDER BY uf.createdAt DESC")
         Page<UserEntity> findFollowingByFollowerId(@Param("userId") Long userId, Pageable pageable);
 
+        // 내가 팔로우하는 유저 목록 (조회자와 양방향 차단 관계인 유저 제외)
+        @Query("SELECT uf.following FROM UserFollow uf WHERE uf.follower.id = :userId "
+                        + "AND NOT EXISTS (SELECT 1 FROM UserBlock ub "
+                        + "WHERE (ub.id.blockerId = :viewerId AND ub.id.blockedId = uf.following.id) "
+                        + "OR (ub.id.blockerId = uf.following.id AND ub.id.blockedId = :viewerId)) "
+                        + "ORDER BY uf.createdAt DESC")
+        Page<UserEntity> findFollowingByFollowerIdExcludingBlocked(
+                        @Param("userId") Long userId,
+                        @Param("viewerId") Long viewerId,
+                        Pageable pageable);
+
         // 나를 팔로우하는 유저 목록 (페이징)
         @Query("SELECT uf.follower FROM UserFollow uf WHERE uf.following.id = :userId ORDER BY uf.createdAt DESC")
         Page<UserEntity> findFollowersByFollowingId(@Param("userId") Long userId, Pageable pageable);
+
+        // 나를 팔로우하는 유저 목록 (조회자와 양방향 차단 관계인 유저 제외)
+        @Query("SELECT uf.follower FROM UserFollow uf WHERE uf.following.id = :userId "
+                        + "AND NOT EXISTS (SELECT 1 FROM UserBlock ub "
+                        + "WHERE (ub.id.blockerId = :viewerId AND ub.id.blockedId = uf.follower.id) "
+                        + "OR (ub.id.blockerId = uf.follower.id AND ub.id.blockedId = :viewerId)) "
+                        + "ORDER BY uf.createdAt DESC")
+        Page<UserEntity> findFollowersByFollowingIdExcludingBlocked(
+                        @Param("userId") Long userId,
+                        @Param("viewerId") Long viewerId,
+                        Pageable pageable);
 
         // 내가 팔로우하는 유저 ID 목록 (게시글 필터링용)
         @Query("SELECT uf.following.id FROM UserFollow uf WHERE uf.follower.id = :userId")

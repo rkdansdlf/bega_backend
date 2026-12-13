@@ -242,6 +242,21 @@ class HomePageRuntimeContractTest {
         }));
     }
 
+    @TestFactory
+    Stream<DynamicTest> explicitScopeNavigationPropagatesDatabaseErrorsThroughActualController() {
+        return Stream.of("sql", "transient", "connection").map(error -> dynamicTest(error, () -> {
+            try (Fixture fixture = new Fixture(false)) {
+                when(fixture.gameRepository.findScopedGameDateOnOrAfter(eq(SELECTED_DATE), eq(2026), anyList(), anyList()))
+                        .thenThrow(databaseFailure(error));
+
+                assertDatabaseError(fixture.mvc.perform(get("/api/home/navigation")
+                        .param("date", SELECTED_DATE.toString())
+                        .param("scope", "regular")
+                        .param("seasonYear", "2026")), error);
+            }
+        }));
+    }
+
     @Test
     void widgetsReturns409WhenAutomaticRankingRequiresMissingLeagueEvidence() throws Exception {
         try (Fixture fixture = new Fixture(false)) {
@@ -351,7 +366,8 @@ class HomePageRuntimeContractTest {
         }
 
         private void failRankings(RuntimeException failure) {
-            when(gameRepository.findTeamRankingsBySeasonFast(eq(2026), any(LocalDate.class), any(LocalDate.class)))
+            when(gameRepository.findTeamRankingsBySeasonFast(
+                    eq(2026), any(LocalDate.class), any(LocalDate.class), any(LocalDate.class)))
                     .thenThrow(failure);
         }
 

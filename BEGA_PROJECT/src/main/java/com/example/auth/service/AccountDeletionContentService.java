@@ -18,9 +18,16 @@ import com.example.cheerboard.storage.service.ImageService;
 import com.example.media.entity.MediaDomain;
 import com.example.media.service.AccountCheerAssetVerifier;
 import com.example.media.service.MediaUploadService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -32,6 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class AccountDeletionContentService {
 
     public enum Result { COMPLETED, MODERATION_PENDING, PURGE_PENDING, ASSET_CLEANUP_PENDING }
+    private record ReportedImage(CheerPost post, PostImage image) {}
 
     private static final String REDACTED_POST = "게시글이 비식별 처리되었습니다.";
     private static final String REDACTED_COMMENT = "댓글이 비식별 처리되었습니다.";
@@ -45,6 +53,8 @@ public class AccountDeletionContentService {
     private final ReportEvidenceMediaRetentionRepository evidenceRetention;
     private final StorageConfig storageConfig;
     private final AccountCheerAssetVerifier cheerAssetVerifier;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Transactional
     public Result anonymize(Long userId) {
@@ -69,11 +79,36 @@ public class AccountDeletionContentService {
             return Result.PURGE_PENDING;
         }
 
+        // Each reported image has its own retention row, so two images on one storage object each keep their own window.
+        var reportedByPost = new HashMap<Long, Boolean>();
+        var reportedImages = new ArrayList<ReportedImage>();
+        for (CheerPost post : authoredPosts) {
+            boolean reported = cheerPostRepo.existsReportByPostId(post.getId());
+            reportedByPost.put(post.getId(), reported);
+            if (!reported || post.getImages() == null) continue;
+            for (PostImage image : post.getImages()) {
+                String path = image.getStoragePath();
+                if (path == null || path.isBlank() || image.getId() == null) {
+                    return Result.PURGE_PENDING;
+                }
+                var existing = evidenceRetention.findFirstByPostImageIdAndStatusNot(
+                        image.getId(), ReportEvidenceMediaStatus.RESOLVED_RESTORED);
+                if (existing.isPresent() && !representsCurrentObligation(existing.get(), image, post, userId)) {
+                    return Result.PURGE_PENDING;
+                }
+                reportedImages.add(new ReportedImage(post, image));
+            }
+        }
+        reportedImages.sort(Comparator.comparing(entry -> entry.image().getStoragePath()));
+        for (var entry : reportedImages) {
+            registerEvidenceRetention(entry.post(), entry.image(), userId);
+        }
+
         Set<Long> reportedPostIds = new HashSet<>();
         for (CheerPost post : authoredPosts) {
             // A reported post keeps its media linked and protected: its evidence is retained, so its storage
             // objects are not deleted. Its image rows are still cleared so the public image endpoint stops serving them.
-            boolean reported = cheerPostRepo.existsReportByPostId(post.getId());
+            boolean reported = reportedByPost.get(post.getId());
             if (reported) {
                 reportedPostIds.add(post.getId());
             } else {
@@ -88,9 +123,6 @@ public class AccountDeletionContentService {
             post.setSourceChangedNote(null);
             post.setSourceSnapshotType(null);
             if (post.getImages() != null) {
-                if (reported) {
-                    registerEvidenceRetention(post, userId);
-                }
                 holdLegacyImages(post, userId, reported);
                 post.getImages().clear();
             }
@@ -107,11 +139,10 @@ public class AccountDeletionContentService {
     /**
      * Registers each reported image for evidence retention before its row is cleared. The daily discovery job finds
      * images only through post_images, so an image cleared here would stay linked with no retention or review row.
-     * Shared storage paths retain one row per image so the object stays protected through the latest image deadline.
      * The base date follows the same rule as discovery: the first deletion request for evidence that predates the
      * current deletion cycle, otherwise the current cycle start. Without a first request the image goes to review.
      */
-    private void registerEvidenceRetention(CheerPost post, Long ownerUserId) {
+    private void registerEvidenceRetention(CheerPost post, PostImage image, Long ownerUserId) {
         UserEntity owner = post.getAuthor();
         LocalDateTime cycleStartedAt = owner == null ? null : owner.getDeletionCycleStartedAt();
         LocalDateTime baseRequestedAt = owner == null ? null : ReportEvidenceRetentionPolicy.evidenceBase(
@@ -119,17 +150,34 @@ public class AccountDeletionContentService {
                 cycleStartedAt,
                 evidenceRetention.findEarliestReportAt(post.getId()));
         LocalDateTime now = LocalDateTime.now();
-        for (PostImage image : post.getImages()) {
-            String path = image.getStoragePath();
-            if (path == null || evidenceRetention.findFirstByPostImageIdAndStatusNot(
-                    image.getId(), ReportEvidenceMediaStatus.RESOLVED_RESTORED).isPresent()) {
-                continue;
+        String path = image.getStoragePath();
+        var existing = evidenceRetention.findFirstByPostImageIdAndStatusNot(
+                image.getId(), ReportEvidenceMediaStatus.RESOLVED_RESTORED);
+        if (existing.isPresent()) {
+            // The preflight may have loaded this entity before another transaction changed its status.
+            entityManager.refresh(existing.get(), LockModeType.PESSIMISTIC_WRITE);
+            if (!representsCurrentObligation(existing.get(), image, post, ownerUserId)) {
+                throw new IllegalStateException("Reported image is bound to another obligation");
             }
-            evidenceRetention.save(baseRequestedAt == null
-                    ? ReportEvidenceMediaRetention.reviewRequired(image.getId(), post.getId(), ownerUserId, path, now)
-                    : ReportEvidenceMediaRetention.activeWithBase(
-                            image.getId(), post.getId(), ownerUserId, path, baseRequestedAt, cycleStartedAt, now));
+            return;
         }
+        evidenceRetention.save(baseRequestedAt == null
+                ? ReportEvidenceMediaRetention.reviewRequired(image.getId(), post.getId(), ownerUserId, path, now)
+                : ReportEvidenceMediaRetention.activeWithBase(
+                        image.getId(), post.getId(), ownerUserId, path, baseRequestedAt, cycleStartedAt, now));
+    }
+
+    private static boolean representsCurrentObligation(ReportEvidenceMediaRetention row, PostImage image,
+                                                       CheerPost post, Long ownerUserId) {
+        var status = row.getStatus();
+        return Objects.equals(row.getPostImageId(), image.getId())
+                && Objects.equals(row.getPostId(), post.getId())
+                && Objects.equals(row.getOwnerUserId(), ownerUserId)
+                && row.getCycleStartedAt() != null
+                && Objects.equals(row.getCycleStartedAt(), post.getAuthor().getDeletionCycleStartedAt())
+                && (status == ReportEvidenceMediaStatus.ACTIVE
+                    || status == ReportEvidenceMediaStatus.URGENT_REVIEW
+                    || status == ReportEvidenceMediaStatus.REVIEW_REQUIRED);
     }
 
     /**

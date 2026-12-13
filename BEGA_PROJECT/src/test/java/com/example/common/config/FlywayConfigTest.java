@@ -100,6 +100,18 @@ class FlywayConfigTest {
     }
 
     @Test
+    void productionBlocksLegacyTokenIssuanceAfterReadersAreDeclaredReady() {
+        Flyway flyway = mock(Flyway.class);
+        var environment = new MockEnvironment().withProperty("spring.profiles.active", "prod")
+                .withProperty("app.flyway.account-deletion-hash-readers-ready", "true")
+                .withProperty("app.auth.account-deletion.hash-new-tokens", "false");
+
+        assertThrows(IllegalStateException.class,
+                () -> new FlywayConfig().flywayMigrationStrategy(false, environment).migrate(flyway));
+        verify(flyway, never()).migrate();
+    }
+
+    @Test
     void productionStartupStillRejectsUnsafeWriterWhenFlywayIsDisabled() {
         var runner = new ApplicationContextRunner().withUserConfiguration(FlywayConfig.class)
                 .withInitializer(context -> context.addBeanFactoryPostProcessor(new LazyInitializationBeanFactoryPostProcessor()))

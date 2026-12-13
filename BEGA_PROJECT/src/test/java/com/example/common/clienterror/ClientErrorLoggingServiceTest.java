@@ -2,6 +2,7 @@ package com.example.common.clienterror;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.BDDMockito.given;
@@ -102,6 +103,16 @@ class ClientErrorLoggingServiceTest {
     }
 
     @Test
+    void clientErrorDeduplicatesUsingTheSanitizedEventId() {
+        given(eventRepository.existsByEventId("evt-trimmed")).willReturn(true);
+
+        service.logClientError(requestWithUserId("evt-trimmed ", null), null);
+
+        verify(eventRepository).existsByEventId("evt-trimmed");
+        verify(eventRepository, never()).save(org.mockito.ArgumentMatchers.any(ClientErrorEventEntity.class));
+    }
+
+    @Test
     void feedbackRedactsSensitiveTextAndStripsRouteQueryBeforeStorage() {
         ClientErrorFeedbackRequest request = new ClientErrorFeedbackRequest(
                 "evt-feedback",
@@ -118,6 +129,23 @@ class ClientErrorLoggingServiceTest {
         assertThat(saved.getRoute()).isEqualTo("/account/deletion/recovery");
         assertThat(saved.getComment()).doesNotContain("raw-feedback-token");
         assertThat(saved.getComment()).doesNotContain("raw-bearer");
+    }
+
+    @Test
+    void feedbackIncrementsTheEventUsingTheSanitizedEventId() {
+        ClientErrorFeedbackRequest request = new ClientErrorFeedbackRequest(
+                "evt-feedback ",
+                "Please help",
+                "reported",
+                "/mypage",
+                "2026-06-03T00:00:00Z");
+
+        service.logClientFeedback(request, null);
+
+        ArgumentCaptor<ClientErrorFeedbackEntity> entityCaptor = ArgumentCaptor.forClass(ClientErrorFeedbackEntity.class);
+        verify(feedbackRepository).save(entityCaptor.capture());
+        assertThat(entityCaptor.getValue().getEventId()).isEqualTo("evt-feedback");
+        verify(eventRepository).incrementFeedbackCount("evt-feedback");
     }
 
     private ClientErrorEventRequest requestWithUserId(String eventId, Long userId) {

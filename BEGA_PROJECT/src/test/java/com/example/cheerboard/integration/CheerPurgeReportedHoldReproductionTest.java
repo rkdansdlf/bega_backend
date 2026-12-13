@@ -238,7 +238,8 @@ class CheerPurgeReportedHoldReproductionTest {
                 mock(MediaQuotaService.class),
                 mock(MediaRateLimitService.class),
                 mock(ImageUtil.class),
-                mock(ImageOptimizationMetricsService.class));
+                mock(ImageOptimizationMetricsService.class),
+                mock(com.example.media.service.MediaCleanupReferenceGuard.class));
         return new AccountDeletionContentService(postRepository, commentRepository, reportRepository,
                 mediaUploadService, mock(ImageService.class), legacyImageHolds, evidenceRetention, mock(StorageConfig.class),
                 new AccountCheerAssetVerifier(mediaAssetRepository, mediaAssetLinkRepository));

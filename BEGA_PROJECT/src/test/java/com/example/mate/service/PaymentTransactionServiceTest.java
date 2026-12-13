@@ -536,6 +536,40 @@ class PaymentTransactionServiceTest {
     }
 
     @Test
+    void processCancellation_rejectsDoneStatusWithCanceledBalance() {
+        PartyApplication application = PartyApplication.builder()
+                .id(211L)
+                .orderId("ORDER-DONE-WITH-CANCELED-BALANCE")
+                .isPaid(true)
+                .build();
+        PaymentTransaction tx = PaymentTransaction.builder()
+                .id(611L)
+                .orderId(application.getOrderId())
+                .paymentKey("pay_key_done_with_canceled_balance")
+                .grossAmount(20000)
+                .paymentStatus(PaymentStatus.PAID)
+                .settlementStatus(SettlementStatus.PENDING)
+                .build();
+
+        given(paymentTransactionRepository.findByOrderId(application.getOrderId()))
+                .willReturn(Optional.of(tx));
+        given(cancelPolicyService.decide(20000, CancelReasonType.BUYER_CHANGED_MIND))
+                .willReturn(new CancelPolicyService.RefundDecision(20000, 0, "FULL_REFUND"));
+        given(tossPaymentService.getPayment("pay_key_done_with_canceled_balance"))
+                .willReturn(providerLookupResponse("pay_key_done_with_canceled_balance", "DONE", 20000, 0));
+
+        assertThrows(IllegalStateException.class, () -> paymentTransactionService.processCancellation(
+                application,
+                PartyApplicationDTO.CancelRequest.builder()
+                        .cancelReasonType(CancelReasonType.BUYER_CHANGED_MIND)
+                        .build()));
+
+        assertThat(tx.getPaymentStatus()).isEqualTo(PaymentStatus.REFUND_FAILED);
+        assertThat(tx.getRefundAmount()).isNull();
+        verify(tossPaymentService, never()).cancelPayment(any(), any(), any());
+    }
+
+    @Test
     void processCancellation_reusesImmutableIntentOnRetry() {
         PartyApplication application = PartyApplication.builder()
                 .id(203L)

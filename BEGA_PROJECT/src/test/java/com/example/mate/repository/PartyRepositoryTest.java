@@ -191,6 +191,62 @@ class PartyRepositoryTest {
     }
 
     @Test
+    @DisplayName("visible public party page applies host, date, status, literal search, and privacy filters in SQL")
+    void findVisiblePublicPartiesWithCriteria_appliesAllFiltersBeforePaging() {
+        LocalDate baseDate = LocalDate.of(2026, 1, 1);
+        UserEntity publicHost = userRepository.save(MateTestFixtureFactory.user("bounded-host@example.com", "Bounded Host"));
+        UserEntity anotherHost = userRepository.save(MateTestFixtureFactory.user("bounded-other@example.com", "Other Host"));
+        UserEntity privateHost = MateTestFixtureFactory.user("bounded-private@example.com", "Private Host");
+        privateHost.setPrivateAccount(true);
+        privateHost = userRepository.save(privateHost);
+
+        Party exactMatch = createPartyForHost(
+                publicHost, "KT", "수원", "KT", "KIA", "needle%_ 섹션", "검색 설명 제외", Party.PartyStatus.PENDING);
+        exactMatch.setGameDate(baseDate.plusDays(2));
+        exactMatch = partyRepository.save(exactMatch);
+
+        Party wildcardOnlyMatch = createPartyForHost(
+                publicHost, "LG", "잠실", "LG", "SSG", "needleX1 섹션", "다른 설명", Party.PartyStatus.PENDING);
+        wildcardOnlyMatch.setGameDate(baseDate.plusDays(2));
+        partyRepository.save(wildcardOnlyMatch);
+
+        Party beforeDate = createPartyForHost(
+                publicHost, "WO", "고척", "WO", "LG", "needle%_ 섹션", "이전 설명", Party.PartyStatus.PENDING);
+        beforeDate.setGameDate(baseDate);
+        partyRepository.save(beforeDate);
+
+        Party anotherHostMatch = createPartyForHost(
+                anotherHost, "LT", "사직", "LT", "KT", "needle%_ 섹션", "다른 호스트", Party.PartyStatus.PENDING);
+        anotherHostMatch.setGameDate(baseDate.plusDays(3));
+        partyRepository.save(anotherHostMatch);
+
+        Party privateHostMatch = createPartyForHost(
+                privateHost, "NC", "창원", "NC", "HH", "needle%_ 섹션", "비공개 호스트", Party.PartyStatus.PENDING);
+        privateHostMatch.setGameDate(baseDate.plusDays(3));
+        partyRepository.save(privateHostMatch);
+
+        Party wrongStatus = createPartyForHost(
+                publicHost, "SS", "문학", "SS", "LG", "needle%_ 섹션", "잘못된 상태", Party.PartyStatus.MATCHED);
+        wrongStatus.setGameDate(baseDate.plusDays(3));
+        partyRepository.save(wrongStatus);
+
+        Page<Party> result = partyRepository.findVisiblePublicPartiesWithCriteria(
+                null,
+                null,
+                null,
+                "needle%_",
+                List.of(),
+                Party.PartyStatus.PENDING,
+                publicHost.getId(),
+                baseDate,
+                null,
+                PageRequest.of(0, 1, Sort.by(Sort.Direction.DESC, "createdAt")));
+
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        assertThat(result.getContent()).extracting(Party::getId).containsExactly(exactMatch.getId());
+    }
+
+    @Test
     @DisplayName("my history query includes hosted and approved parties with paging and no duplicates")
     void findMyHistory_includesHostedAndApprovedPartiesWithPaging() {
         UserEntity me = userRepository.save(MateTestFixtureFactory.user("history-user@example.com", "History User"));

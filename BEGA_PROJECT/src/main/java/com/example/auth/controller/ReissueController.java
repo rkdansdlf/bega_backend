@@ -73,7 +73,7 @@ public class ReissueController {
         }
 
         authSecurityMonitoringService.recordInvalidOrigin();
-        logReissueReject("INVALID_REISSUE_ORIGIN", request, null, null);
+        logReissueReject("INVALID_REISSUE_ORIGIN", request, null);
         throw new ForbiddenBusinessException(
                 "INVALID_REISSUE_ORIGIN",
                 "허용되지 않은 출처의 토큰 재발급 요청입니다.");
@@ -143,22 +143,20 @@ public class ReissueController {
         return value == null || value.isBlank();
     }
 
-    private void logReissueReject(String code, HttpServletRequest request, String email, Long userId) {
+    private void logReissueReject(String code, HttpServletRequest request, Long userId) {
         AuthSessionMetadataResolver.SessionMetadata metadata = authSessionService.resolveRequestMetadata(request);
         boolean hasRefreshCookie = authSessionService.extractRefreshToken(request) != null;
         String requestUri = request != null ? request.getRequestURI() : "unknown";
         String origin = request != null ? request.getHeader("Origin") : null;
         log.warn(
-                "security_event=REFRESH_REISSUE_REJECT code={} requestUri={} hasRefreshCookie={} email={} userId={} origin={} deviceType={} browser={} os={} ip={}",
+                "security_event=REFRESH_REISSUE_REJECT code={} requestUri={} hasRefreshCookie={} email=[REDACTED] userId={} origin={} deviceType={} browser={} os={} ip=[REDACTED]",
                 code,
                 requestUri,
                 hasRefreshCookie,
-                email,
                 userId,
                 origin,
                 metadata.deviceType(),
                 metadata.browser(),
-                metadata.os(),
-                metadata.ip());
+                metadata.os());
     }
 }

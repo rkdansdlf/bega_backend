@@ -68,6 +68,9 @@ public class MediaMaintenanceService {
     private final MediaLinkService mediaLinkService;
     private final MediaObjectKeyGuard mediaObjectKeyGuard;
     private final MediaUploadService mediaUploadService;
+    private final MediaFinalizeClaimService finalizeClaimService;
+    private final MediaFinalizeAttemptCleanupService finalizeAttemptCleanupService;
+    private final MediaBackfillReferenceCommitService backfillReferenceCommitService;
     private final ImageUtil imageUtil;
 
     public MediaSmokeReport runSmoke(int sampleLimit, Collection<MediaDomain> requestedDomains) {
@@ -89,6 +92,9 @@ public class MediaMaintenanceService {
             int batchSize,
             Collection<MediaDomain> requestedDomains,
             boolean clearBrokenChatImages) {
+        if (apply && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Media backfill must run outside an existing transaction");
+        }
         int normalizedBatchSize = clamp(batchSize, 1, MAX_BATCH_SIZE);
         List<MediaDomain> domainsToRun = resolveDomains(requestedDomains);
         List<MediaBackfillDomainReport> domains = domainsToRun.stream()
@@ -254,21 +260,28 @@ public class MediaMaintenanceService {
                     manualReviewCount++;
                 }
 
-                boolean changed = !Objects.equals(rawProfile, finalProfile) || !Objects.equals(rawFeed, finalFeed);
-                if (changed) {
+                boolean changed = !Objects.equals(user.getProfileImageUrl(), finalProfile)
+                        || !Objects.equals(user.getProfileFeedImageUrl(), finalFeed);
+                if (!apply && changed) {
                     normalizedCount++;
                     addSample(sampleNormalizedTargets, "userId=" + user.getId() + ":" + safeJoin(finalProfile, finalFeed));
                 }
 
-                if (apply && changed) {
-                    userRepository.updateProfileImageUrlsById(user.getId(), finalProfile, finalFeed);
-                    updatedCount++;
-                }
-
-                if (apply) {
-                    if (!skipLinkSync) {
-                        String syncKey = profileReadyForLink ? finalProfile : null;
-                        mediaLinkService.syncProfileLinks(user.getId(), syncKey);
+                if (apply && !skipLinkSync) {
+                    try {
+                        backfillReferenceCommitService.commitProfile(user.getId(), user.getProfileImageUrl(),
+                                user.getProfileFeedImageUrl(), finalProfile, finalFeed, profileReadyForLink);
+                        if (changed) {
+                            updatedCount++;
+                            normalizedCount++;
+                            addSample(sampleNormalizedTargets, "userId=" + user.getId() + ":" + safeJoin(finalProfile, finalFeed));
+                        }
+                    } catch (RuntimeException ex) {
+                        if (profileReadyForLink) linkSyncedCount--;
+                        manualReviewCount++;
+                        addSample(sampleManualReviewTargets, "userId=" + user.getId() + ":commit-conflict");
+                        log.warn("Profile media backfill commit failed: userId={}, error={}",
+                                user.getId(), ex.getClass().getSimpleName());
                     }
                 }
             }
@@ -310,11 +323,11 @@ public class MediaMaintenanceService {
 
         Pageable pageable = PageRequest.of(0, batchSize, Sort.by(Sort.Direction.ASC, BegaDiary::getId));
         while (true) {
-            Page<BegaDiary> page = begaDiaryRepository.findAllBy(pageable);
-            for (BegaDiary diary : page.getContent()) {
+            Page<MediaBackfillReferenceCommitService.DiarySnapshot> page = backfillReferenceCommitService.loadDiarySnapshots(pageable);
+            for (MediaBackfillReferenceCommitService.DiarySnapshot diary : page.getContent()) {
                 scannedCount++;
 
-                List<String> rawPaths = diary.getPhotoUrls() == null ? List.of() : List.copyOf(diary.getPhotoUrls());
+                List<String> rawPaths = diary.photoUrls();
                 List<String> finalPaths = imageService.normalizeDiaryStoragePaths(rawPaths);
                 boolean diaryReadyForLink = false;
                 boolean skipLinkSync = false;
@@ -322,13 +335,13 @@ public class MediaMaintenanceService {
                 try {
                     if (apply) {
                         finalPaths = finalPaths.stream()
-                                .map(path -> promoteManagedStoragePath(diary.getUser().getId(), MediaDomain.DIARY, path))
+                                .map(path -> promoteManagedStoragePath(diary.ownerId(), MediaDomain.DIARY, path))
                                 .toList();
                     }
 
                     List<String> managedKeys = managedKeys(finalPaths, MediaDomain.DIARY);
                     if (!managedKeys.isEmpty()) {
-                        mediaLinkService.resolveReadyAssets(diary.getUser().getId(), MediaDomain.DIARY, finalPaths);
+                        mediaLinkService.resolveReadyAssets(diary.ownerId(), MediaDomain.DIARY, finalPaths);
                         linkSyncedCount++;
                         diaryReadyForLink = true;
                     }
@@ -336,34 +349,38 @@ public class MediaMaintenanceService {
                     skipLinkSync = true;
                     if (apply) {
                         manualReviewCount++;
-                        addSample(sampleManualReviewTargets, "diaryId=" + diary.getId() + ":" + ex.getMessage());
+                        addSample(sampleManualReviewTargets, "diaryId=" + diary.id() + ":" + ex.getMessage());
                     }
-                    log.warn("Diary media backfill skipped: diaryId={}, reason={}", diary.getId(), ex.getMessage());
+                    log.warn("Diary media backfill skipped: diaryId={}, reason={}", diary.id(), ex.getMessage());
                 }
 
                 if (!apply) {
-                    auditDiaryDryRun(diary.getId(), diary.getUser().getId(), finalPaths, audit);
+                    auditDiaryDryRun(diary.id(), diary.ownerId(), finalPaths, audit);
                 }
 
                 legacyPathRetainedCount += countLegacyPaths(finalPaths, MediaDomain.DIARY);
-                collectLegacySamples(sampleLegacyTargets, "diaryId=" + diary.getId(), finalPaths, MediaDomain.DIARY);
+                collectLegacySamples(sampleLegacyTargets, "diaryId=" + diary.id(), finalPaths, MediaDomain.DIARY);
 
-                if (!Objects.equals(rawPaths, finalPaths)) {
+                if (!apply && !Objects.equals(rawPaths, finalPaths)) {
                     normalizedCount++;
-                    addSample(sampleNormalizedTargets, "diaryId=" + diary.getId() + ":" + String.join(",", finalPaths));
-                    if (apply) {
-                        diary.getPhotoUrls().clear();
-                        diary.getPhotoUrls().addAll(finalPaths);
-                        begaDiaryRepository.save(diary);
-                        updatedCount++;
-                    }
+                    addSample(sampleNormalizedTargets, "diaryId=" + diary.id() + ":" + String.join(",", finalPaths));
                 }
 
-                if (apply) {
-                    if (diaryReadyForLink) {
-                        mediaLinkService.syncDiaryLinks(diary.getId(), diary.getUser().getId(), finalPaths);
-                    } else if (!skipLinkSync) {
-                        mediaLinkService.unlinkEntity(MediaDomain.DIARY, diary.getId());
+                if (apply && !skipLinkSync) {
+                    try {
+                        backfillReferenceCommitService.commitDiary(diary.id(), diary.ownerId(), rawPaths,
+                                finalPaths, diaryReadyForLink);
+                        if (!Objects.equals(rawPaths, finalPaths)) {
+                            updatedCount++;
+                            normalizedCount++;
+                            addSample(sampleNormalizedTargets, "diaryId=" + diary.id() + ":" + String.join(",", finalPaths));
+                        }
+                    } catch (RuntimeException ex) {
+                        if (diaryReadyForLink) linkSyncedCount--;
+                        manualReviewCount++;
+                        addSample(sampleManualReviewTargets, "diaryId=" + diary.id() + ":commit-conflict");
+                        log.warn("Diary media backfill commit failed: diaryId={}, error={}",
+                                diary.id(), ex.getClass().getSimpleName());
                     }
                 }
             }
@@ -430,14 +447,8 @@ public class MediaMaintenanceService {
                     String reviewMessage = "messageId=" + message.messageId() + ":" + ex.getMessage();
                     if (shouldClearBrokenLegacyChatImage(apply, clearBrokenChatImages, finalImage, ex)) {
                         finalImage = null;
-                        normalizedCount++;
-                        updatedCount++;
-                        clearedCount++;
                         clearedBrokenReference = true;
-                        addSample(sampleNormalizedTargets,
-                                "messageId=" + message.messageId() + ":(cleared broken legacy chat image)");
-                        chatMediaReferenceMaintenance.updateImageReference(message.messageId(), null);
-                        mediaLinkService.unlinkEntity(MediaDomain.CHAT, message.messageId());
+                        skipLinkSync = false;
                     } else {
                         if (apply) {
                             manualReviewCount++;
@@ -457,20 +468,28 @@ public class MediaMaintenanceService {
                     addSample(sampleLegacyTargets, "messageId=" + message.messageId() + ":" + finalImage);
                 }
 
-                if (!clearedBrokenReference && !Objects.equals(rawImage, finalImage)) {
+                if (!apply && !Objects.equals(message.imageUrl(), finalImage)) {
                     normalizedCount++;
                     addSample(sampleNormalizedTargets, "messageId=" + message.messageId() + ":" + finalImage);
-                    if (apply) {
-                        chatMediaReferenceMaintenance.updateImageReference(message.messageId(), finalImage);
-                        updatedCount++;
-                    }
                 }
 
-                if (apply) {
-                    if (chatReadyForLink) {
-                        mediaLinkService.syncChatLink(message.messageId(), message.senderId(), finalImage);
-                    } else if (!skipLinkSync) {
-                        mediaLinkService.unlinkEntity(MediaDomain.CHAT, message.messageId());
+                if (apply && !skipLinkSync) {
+                    try {
+                        backfillReferenceCommitService.commitChat(message.messageId(), message.senderId(),
+                                message.imageUrl(), finalImage, chatReadyForLink);
+                        if (!Objects.equals(message.imageUrl(), finalImage)) {
+                            updatedCount++;
+                            normalizedCount++;
+                            if (clearedBrokenReference) clearedCount++;
+                            addSample(sampleNormalizedTargets, "messageId=" + message.messageId() + ":"
+                                    + (clearedBrokenReference ? "(cleared broken legacy chat image)" : finalImage));
+                        }
+                    } catch (RuntimeException ex) {
+                        if (chatReadyForLink) linkSyncedCount--;
+                        manualReviewCount++;
+                        addSample(sampleManualReviewTargets, "messageId=" + message.messageId() + ":commit-conflict");
+                        log.warn("Chat media backfill commit failed: messageId={}, error={}",
+                                message.messageId(), ex.getClass().getSimpleName());
                     }
                 }
             }
@@ -688,7 +707,6 @@ public class MediaMaintenanceService {
         MediaAsset asset = createBackfillAsset(
                 userId,
                 domain,
-                storagePath,
                 extractFileName(storagePath),
                 contentType,
                 storedObject.size(),
@@ -708,65 +726,36 @@ public class MediaMaintenanceService {
         MediaAsset primaryAsset = createBackfillAsset(
                 userId,
                 MediaDomain.PROFILE,
-                storagePath,
                 originalFileName,
                 sourceContentType,
                 storedObject.size(),
                 sourceDimension,
                 null);
-        MediaAsset feedAsset = null;
-        String primaryKey = null;
-        String feedKey = null;
+        String bucket = storageConfig.getProfileBucket();
+        var claim = claimBackfill(primaryAsset, bucket);
         try {
             ImageUtil.ProcessedImage processedImage = imageUtil.processProfileImage(file, "media_backfill_profile");
             ImageUtil.ImageDimension storedDimension = imageUtil.getImageDimension(processedImage.getBytes());
-            primaryKey = MediaDomain.PROFILE.buildFinalObjectKey(userId, primaryAsset.getId(), processedImage.getExtension());
-            storageStrategy.uploadBytes(
-                    processedImage.getBytes(),
-                    processedImage.getContentType(),
-                    storageConfig.getProfileBucket(),
-                    primaryKey).block();
-            primaryAsset.markReady(
-                    primaryKey,
-                    processedImage.getContentType(),
-                    processedImage.getSize(),
-                    storedDimension.width(),
-                    storedDimension.height());
-            mediaAssetRepository.save(primaryAsset);
-
             ImageUtil.ProcessedImage feedImage = imageUtil.processFeedProfileImage(file, "media_backfill_profile_feed");
             ImageUtil.ImageDimension feedDimension = imageUtil.getImageDimension(feedImage.getBytes());
-            feedKey = MediaDomain.PROFILE.buildProfileFeedObjectKey(userId, primaryAsset.getId(), feedImage.getExtension());
-            storageStrategy.uploadBytes(
-                    feedImage.getBytes(),
-                    feedImage.getContentType(),
-                    storageConfig.getProfileBucket(),
-                    feedKey).block();
-
-            feedAsset = createBackfillAsset(
-                    userId,
-                    MediaDomain.PROFILE,
-                    storagePath,
-                    originalFileName,
-                    sourceContentType,
-                    storedObject.size(),
-                    sourceDimension,
-                    primaryAsset);
-            feedAsset.markReady(
-                    feedKey,
-                    feedImage.getContentType(),
-                    feedImage.getSize(),
-                    feedDimension.width(),
-                    feedDimension.height());
-            mediaAssetRepository.save(feedAsset);
+            String primaryKey = MediaDomain.PROFILE.buildFinalObjectKey(userId, primaryAsset.getId(), claim.token(), processedImage.getExtension());
+            String feedKey = MediaDomain.PROFILE.buildProfileFeedObjectKey(userId, primaryAsset.getId(), claim.token(), feedImage.getExtension());
+            recordBackfillKeys(claim, primaryKey, feedKey);
+            storageStrategy.uploadBytes(processedImage.getBytes(), processedImage.getContentType(), bucket, primaryKey).block();
+            if (!finalizeClaimService.renew(claim)) {
+                throw new IllegalStateException("Media backfill claim was lost before feed upload");
+            }
+            storageStrategy.uploadBytes(feedImage.getBytes(), feedImage.getContentType(), bucket, feedKey).block();
+            completeBackfill(claim, new MediaFinalizeClaimService.FinalizedObject(primaryKey, processedImage.getContentType(),
+                    processedImage.getSize(), storedDimension.width(), storedDimension.height()),
+                    new MediaFinalizeClaimService.FinalizedObject(feedKey, feedImage.getContentType(), feedImage.getSize(),
+                            feedDimension.width(), feedDimension.height()));
             return new ProfilePromotionResult(primaryKey, feedKey);
         } catch (RuntimeException ex) {
-            rollbackBackfillAsset(primaryAsset, MediaDomain.PROFILE, primaryKey);
-            rollbackBackfillAsset(feedAsset, MediaDomain.PROFILE, feedKey);
+            failBackfill(claim);
             throw ex;
         } catch (IOException ex) {
-            rollbackBackfillAsset(primaryAsset, MediaDomain.PROFILE, primaryKey);
-            rollbackBackfillAsset(feedAsset, MediaDomain.PROFILE, feedKey);
+            failBackfill(claim);
             throw new IllegalStateException("기존 프로필 이미지 승격 중 오류가 발생했습니다.", ex);
         }
     }
@@ -781,45 +770,54 @@ public class MediaMaintenanceService {
         MediaAsset asset = createBackfillAsset(
                 userId,
                 domain,
-                storagePath,
                 originalFileName,
                 sourceContentType,
                 storedObject.size(),
                 sourceDimension,
                 null);
-        String finalObjectKey = null;
+        String bucket = domain.resolveBucket(storageConfig);
+        var claim = claimBackfill(asset, bucket);
         try {
             ImageUtil.ProcessedImage processedImage = imageUtil.process(file, "media_backfill_" + domain.getPathSegment());
             ImageUtil.ImageDimension storedDimension = imageUtil.getImageDimension(processedImage.getBytes());
-            finalObjectKey = domain.buildFinalObjectKey(userId, asset.getId(), processedImage.getExtension());
+            String finalObjectKey = domain.buildFinalObjectKey(userId, asset.getId(), claim.token(), processedImage.getExtension());
+            recordBackfillKeys(claim, finalObjectKey, null);
             storageStrategy.uploadBytes(
                     processedImage.getBytes(),
                     processedImage.getContentType(),
-                    domain.resolveBucket(storageConfig),
+                    bucket,
                     finalObjectKey).block();
-            asset.markReady(
-                    finalObjectKey,
-                    processedImage.getContentType(),
-                    processedImage.getSize(),
-                    storedDimension.width(),
-                    storedDimension.height());
-            mediaAssetRepository.save(asset);
+            completeBackfill(claim, new MediaFinalizeClaimService.FinalizedObject(finalObjectKey,
+                    processedImage.getContentType(), processedImage.getSize(), storedDimension.width(), storedDimension.height()), null);
             return finalObjectKey;
         } catch (RuntimeException ex) {
-            rollbackBackfillAsset(asset, domain, finalObjectKey);
+            failBackfill(claim);
             throw ex;
         } catch (IOException ex) {
-            rollbackBackfillAsset(asset, domain, finalObjectKey);
+            failBackfill(claim);
             throw new IllegalStateException("기존 이미지 승격 중 오류가 발생했습니다.", ex);
         }
     }
 
     private String ensureProfileFeedAsset(MediaAsset primaryAsset) {
         Optional<MediaAsset> existingFeedAsset = mediaAssetRepository.findByDerivedFrom_Id(primaryAsset.getId());
+        if (existingFeedAsset.filter(asset -> asset.getStatus() == MediaAssetStatus.DELETED).isPresent()) {
+            mediaAssetRepository.detachClearedProfileDerivative(
+                    existingFeedAsset.get().getId(), primaryAsset.getId(),
+                    MediaAsset.CLEARED_STAGING_OBJECT_KEY, LocalDateTime.now());
+            existingFeedAsset = mediaAssetRepository.findByDerivedFrom_Id(primaryAsset.getId());
+        }
         if (existingFeedAsset.isPresent()) {
             MediaAsset asset = existingFeedAsset.get();
-            validateManagedAsset(asset, primaryAsset.getOwnerUserId(), MediaDomain.PROFILE);
-            return asset.getObjectKey();
+            if (asset.getStatus() == MediaAssetStatus.READY) {
+                validateManagedAsset(asset, primaryAsset.getOwnerUserId(), MediaDomain.PROFILE);
+                return asset.getObjectKey();
+            }
+            if (!OwnerIdentity.isSameOwner(asset.getOwnerUserId(), primaryAsset.getOwnerUserId())
+                    || asset.getDomain() != MediaDomain.PROFILE
+                    || (asset.getStatus() != MediaAssetStatus.PENDING && asset.getStatus() != MediaAssetStatus.FINALIZING)) {
+                throw new IllegalStateException("기존 프로필 feed 이미지 상태를 확인해주세요.");
+            }
         }
 
         StoredObject storedObject = downloadStoredObject(MediaDomain.PROFILE, primaryAsset.getObjectKey());
@@ -829,41 +827,33 @@ public class MediaMaintenanceService {
         String contentType = resolveContentType(storedObject, originalFileName);
         ByteArrayMultipartFile file = new ByteArrayMultipartFile(originalFileName, contentType, storedObject.bytes());
 
-        MediaAsset feedAsset = createBackfillAsset(
-                primaryAsset.getOwnerUserId(),
-                MediaDomain.PROFILE,
-                primaryAsset.getObjectKey(),
-                originalFileName,
-                contentType,
-                storedObject.size(),
-                imageUtil.getImageDimension(storedObject.bytes()),
-                primaryAsset);
-        String feedKey = null;
+        MediaAsset feedAsset = existingFeedAsset.orElseGet(() -> createBackfillAsset(
+                primaryAsset.getOwnerUserId(), MediaDomain.PROFILE, originalFileName, contentType,
+                storedObject.size(), imageUtil.getImageDimension(storedObject.bytes()), primaryAsset));
+        String bucket = storageConfig.getProfileBucket();
+        var claim = claimBackfill(feedAsset, bucket);
         try {
             ImageUtil.ProcessedImage feedImage = imageUtil.processFeedProfileImage(file, "media_backfill_profile_feed");
             ImageUtil.ImageDimension feedDimension = imageUtil.getImageDimension(feedImage.getBytes());
-            feedKey = MediaDomain.PROFILE.buildProfileFeedObjectKey(
+            String feedKey = MediaDomain.PROFILE.buildProfileFeedObjectKey(
                     primaryAsset.getOwnerUserId(),
                     primaryAsset.getId(),
+                    claim.token(),
                     feedImage.getExtension());
+            recordBackfillKeys(claim, feedKey, null);
             storageStrategy.uploadBytes(
                     feedImage.getBytes(),
                     feedImage.getContentType(),
-                    storageConfig.getProfileBucket(),
+                    bucket,
                     feedKey).block();
-            feedAsset.markReady(
-                    feedKey,
-                    feedImage.getContentType(),
-                    feedImage.getSize(),
-                    feedDimension.width(),
-                    feedDimension.height());
-            mediaAssetRepository.save(feedAsset);
+            completeBackfill(claim, new MediaFinalizeClaimService.FinalizedObject(feedKey,
+                    feedImage.getContentType(), feedImage.getSize(), feedDimension.width(), feedDimension.height()), null);
             return feedKey;
         } catch (RuntimeException ex) {
-            rollbackBackfillAsset(feedAsset, MediaDomain.PROFILE, feedKey);
+            failBackfill(claim);
             throw ex;
         } catch (IOException ex) {
-            rollbackBackfillAsset(feedAsset, MediaDomain.PROFILE, feedKey);
+            failBackfill(claim);
             throw new IllegalStateException("프로필 feed derivative 복원 중 오류가 발생했습니다.", ex);
         }
     }
@@ -881,7 +871,6 @@ public class MediaMaintenanceService {
     private MediaAsset createBackfillAsset(
             Long userId,
             MediaDomain domain,
-            String sourcePath,
             String originalFileName,
             String contentType,
             long size,
@@ -896,7 +885,7 @@ public class MediaMaintenanceService {
                 .declaredBytes(size)
                 .declaredWidth(dimension.width())
                 .declaredHeight(dimension.height())
-                .stagingObjectKey(sourcePath)
+                .stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
                 .uploadExpiresAt(LocalDateTime.now())
                 .derivedFrom(derivedFrom)
                 .build());
@@ -914,23 +903,34 @@ public class MediaMaintenanceService {
         }
     }
 
-    private void rollbackBackfillAsset(MediaAsset asset, MediaDomain domain, String objectKey) {
-        if (asset == null) {
-            return;
-        }
-        deleteQuietly(domain, objectKey);
-        asset.markDeleted();
-        mediaAssetRepository.save(asset);
+    private MediaFinalizeClaimService.FinalizeClaim claimBackfill(MediaAsset asset, String bucket) {
+        return finalizeClaimService.claim(asset.getOwnerUserId(), asset.getId(), bucket)
+                .orElseThrow(() -> new IllegalStateException("Media backfill claim is unavailable"));
     }
 
-    private void deleteQuietly(MediaDomain domain, String objectKey) {
-        if (!StringUtils.hasText(objectKey)) {
-            return;
+    private void recordBackfillKeys(MediaFinalizeClaimService.FinalizeClaim claim, String key, String feedKey) {
+        if (!finalizeClaimService.recordObjectKeys(claim, key, feedKey) || !finalizeClaimService.renew(claim)) {
+            throw new IllegalStateException("Media backfill claim was lost before upload");
+        }
+    }
+
+    private void completeBackfill(MediaFinalizeClaimService.FinalizeClaim claim,
+            MediaFinalizeClaimService.FinalizedObject primary, MediaFinalizeClaimService.FinalizedObject feed) {
+        if (!finalizeClaimService.renew(claim) || finalizeClaimService.complete(claim, primary, feed).isEmpty()) {
+            throw new IllegalStateException("Media backfill claim was lost before publication");
+        }
+    }
+
+    private void failBackfill(MediaFinalizeClaimService.FinalizeClaim claim) {
+        try {
+            finalizeAttemptCleanupService.cleanupAfterFailedFinalize(claim);
+        } catch (RuntimeException ex) {
+            log.warn("Backfill cleanup scheduling failed: assetId={}, error={}", claim.asset().getId(), ex.getClass().getSimpleName());
         }
         try {
-            storageStrategy.delete(domain.resolveBucket(storageConfig), objectKey).block();
+            finalizeClaimService.release(claim);
         } catch (RuntimeException ex) {
-            log.warn("Backfill cleanup failed: domain={}, key={}, reason={}", domain, objectKey, ex.getMessage());
+            log.warn("Backfill claim release failed: assetId={}, error={}", claim.asset().getId(), ex.getClass().getSimpleName());
         }
     }
 

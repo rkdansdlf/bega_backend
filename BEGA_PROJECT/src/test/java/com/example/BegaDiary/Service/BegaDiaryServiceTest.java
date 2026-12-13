@@ -73,6 +73,22 @@ class BegaDiaryServiceTest {
     private BegaDiaryService begaDiaryService;
 
     @Test
+    void addImagesLinksManagedAssetsBeforeSavingDiary() {
+        BegaDiary diary = createDiary(100L, 10L, List.of());
+        var file = new org.springframework.mock.web.MockMultipartFile("images", "test.png", "image/png", new byte[] {1});
+        String key = "media/diary/10/synthetic.webp";
+        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
+        when(imageService.uploadDiaryImages(10L, 100L, List.of(file))).thenReturn(reactor.core.publisher.Mono.just(List.of(key)));
+        org.springframework.test.util.ReflectionTestUtils.setField(begaDiaryService, "entityManager", org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
+
+        assertThat(begaDiaryService.addImages(100L, 10L, List.of(file)).join()).containsExactly(key);
+        var order = org.mockito.Mockito.inOrder(mediaLinkService, diaryRepository);
+        order.verify(mediaLinkService).syncDiaryLinks(100L, 10L, List.of(key));
+        order.verify(diaryRepository).save(diary);
+    }
+
+    @Test
     @DisplayName("getDiaryById rejects another user's diary")
     void getDiaryById_rejectsAnotherUsersDiary() {
         when(diaryRepository.findByIdAndUserId(100L, 77L)).thenReturn(Optional.empty());
@@ -234,7 +250,7 @@ class BegaDiaryServiceTest {
     @DisplayName("update stores canonical diary keys instead of signed URLs")
     void update_normalizesSignedUrlsToStoragePaths() {
         BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
-        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
         when(imageService.normalizeDiaryStoragePathsForWrite(List.of(
                 "https://signed.example.com/diary/10/100/existing.webp?sig=abc",
                 "kbo-bucket/media/diary/10/new.webp"), 10L, 100L, true))
@@ -261,6 +277,45 @@ class BegaDiaryServiceTest {
     }
 
     @Test
+    void updateDoesNotDiscardLegacyPhotoWhenSafeCleanupIsUnavailable() {
+        String legacyPath = "diary/10/100/existing.webp";
+        BegaDiary diary = createDiary(100L, 10L, List.of(legacyPath));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
+        when(imageService.deleteDiaryImages(List.of(legacyPath), 10L, 100L))
+                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
+                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
+        DiaryRequestDto request = new DiaryRequestDto();
+        request.setEmojiName("즐거움");
+        request.setWinningName("WIN");
+        request.setPhotos(List.of());
+        assertThatThrownBy(() -> begaDiaryService.update(100L, 10L, request))
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        assertThat(diary.getPhotoUrls()).containsExactly(legacyPath);
+        verifyNoInteractions(mediaLinkService, seatViewService);
+    }
+
+    @Test
+    void updateAllowsKeepingSameLegacyPhotoWithCanonicalPath() {
+        String alias = "bucket/diary/10/100/existing.webp";
+        String canonical = "diary/10/100/existing.webp";
+        BegaDiary diary = createDiary(100L, 10L, List.of(alias));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
+        when(imageService.normalizeDiaryStoragePathsForWrite(List.of(canonical), 10L, 100L, true))
+                .thenReturn(List.of(canonical));
+        when(imageService.sameDiaryStorageObject(alias, canonical)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(imageService.deleteDiaryImages(List.of(alias), 10L, 100L))
+                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
+                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
+        DiaryRequestDto request = new DiaryRequestDto();
+        request.setEmojiName("즐거움");
+        request.setWinningName("WIN");
+        request.setPhotos(List.of(canonical));
+        BegaDiary updated = begaDiaryService.update(100L, 10L, request);
+        assertThat(updated.getPhotoUrls()).containsExactly(canonical);
+        verify(imageService, org.mockito.Mockito.never()).deleteDiaryImages(any(), any(), any());
+    }
+
+    @Test
     @DisplayName("update can convert scheduled diary to attended with winning")
     void update_convertsScheduledDiaryToAttended() {
         BegaDiary diary = createDiary(
@@ -270,7 +325,7 @@ class BegaDiaryServiceTest {
                 BegaDiary.DiaryType.SCHEDULED,
                 null);
         GameEntity game = game(77L);
-        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
         when(gameService.getGameById(77L)).thenReturn(game);
         when(imageService.normalizeDiaryStoragePathsForWrite(List.of("media/diary/10/new.webp"), 10L, 100L, true))
                 .thenReturn(List.of("media/diary/10/new.webp"));
@@ -297,7 +352,7 @@ class BegaDiaryServiceTest {
     void update_convertsAttendedDiaryToScheduled() {
         BegaDiary diary = createDiary(100L, 10L, List.of("media/diary/10/existing.webp"));
         GameEntity game = game(77L);
-        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
         when(gameService.getGameById(77L)).thenReturn(game);
 
         DiaryRequestDto requestDto = new DiaryRequestDto();
@@ -320,7 +375,7 @@ class BegaDiaryServiceTest {
     @Test
     @DisplayName("update treats another user's diary as not found")
     void update_rejectsAnotherUsersDiaryAsNotFound() {
-        when(diaryRepository.findByIdAndUserId(100L, 77L)).thenReturn(Optional.empty());
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 77L)).thenReturn(Optional.empty());
 
         DiaryRequestDto requestDto = new DiaryRequestDto();
 
@@ -335,7 +390,7 @@ class BegaDiaryServiceTest {
     @DisplayName("delete removes only the authenticated owner's diary")
     void delete_removesOwnersDiary() {
         BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
-        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
         when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L)).thenReturn(Mono.empty());
 
         begaDiaryService.delete(100L, 10L);
@@ -347,9 +402,34 @@ class BegaDiaryServiceTest {
     }
 
     @Test
+    void deleteRetainsDiaryAndReferencesWhenLegacyImageCleanupIsUnavailable() {
+        BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
+        when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L))
+                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
+                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
+        assertThatThrownBy(() -> begaDiaryService.delete(100L, 10L))
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(diaryRepository, org.mockito.Mockito.never()).delete(any());
+        verifyNoInteractions(seatViewService, mediaLinkService);
+    }
+
+    @Test
+    void deleteRetainsDiaryWhenImageValidationFailsUnexpectedly() {
+        BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
+        when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L))
+                .thenReturn(Mono.error(new IllegalStateException("synthetic storage validation failure")));
+        assertThatThrownBy(() -> begaDiaryService.delete(100L, 10L))
+                .isInstanceOf(IllegalStateException.class);
+        verify(diaryRepository, org.mockito.Mockito.never()).delete(any());
+        verifyNoInteractions(seatViewService, mediaLinkService);
+    }
+
+    @Test
     @DisplayName("delete treats another user's diary as not found")
     void delete_rejectsAnotherUsersDiaryAsNotFound() {
-        when(diaryRepository.findByIdAndUserId(100L, 77L)).thenReturn(Optional.empty());
+        when(diaryRepository.findOwnedByIdForUpdate(100L, 77L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> begaDiaryService.delete(100L, 77L))
                 .isInstanceOf(DiaryNotFoundException.class)

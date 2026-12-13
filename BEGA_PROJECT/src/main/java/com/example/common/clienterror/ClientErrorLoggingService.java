@@ -25,6 +25,7 @@ public class ClientErrorLoggingService {
     @Transactional
     public void logClientError(ClientErrorEventRequest request, Authentication authentication) {
         Long authenticatedUserId = extractUserId(authentication);
+        String sanitizedEventId = ClientErrorSupport.sanitize(request.eventId(), 64);
         ClientErrorSource source = ClientErrorSource.fromCategory(request.category());
         ClientErrorBucket bucket = source.getBucket();
         String sanitizedMessage = ClientErrorSupport.sanitizeSensitive(request.message(), ClientErrorSupport.MESSAGE_LOG_LIMIT);
@@ -44,9 +45,9 @@ public class ClientErrorLoggingService {
 
         recordClientErrorMetric(request);
 
-        if (!eventRepository.existsByEventId(request.eventId())) {
+        if (!eventRepository.existsByEventId(sanitizedEventId)) {
             eventRepository.save(ClientErrorEventEntity.builder()
-                    .eventId(ClientErrorSupport.sanitize(request.eventId(), 64))
+                    .eventId(sanitizedEventId)
                     .bucket(bucket)
                     .source(source)
                     .message(sanitizedMessage)
@@ -70,7 +71,7 @@ public class ClientErrorLoggingService {
 
         log.info(
                 "event=frontend_client_error eventId={} category={} route={} statusCode={} responseCode={} method={} endpoint={} userId={} sessionId={} message={}",
-                ClientErrorSupport.sanitize(request.eventId(), 64),
+                sanitizedEventId,
                 ClientErrorSupport.sanitize(request.category(), 64),
                 sanitizedRoute,
                 request.statusCode(),
@@ -93,20 +94,21 @@ public class ClientErrorLoggingService {
     @Transactional
     public void logClientFeedback(ClientErrorFeedbackRequest request, Authentication authentication) {
         Long authenticatedUserId = extractUserId(authentication);
+        String sanitizedEventId = ClientErrorSupport.sanitize(request.eventId(), 64);
 
         recordClientFeedbackMetric(request);
         feedbackRepository.save(ClientErrorFeedbackEntity.builder()
-                .eventId(ClientErrorSupport.sanitize(request.eventId(), 64))
+                .eventId(sanitizedEventId)
                 .comment(ClientErrorSupport.sanitizeSensitive(request.comment(), ClientErrorSupport.COMMENT_LOG_LIMIT))
                 .actionTaken(ClientErrorSupport.sanitize(request.actionTaken(), 64))
                 .route(ClientErrorSupport.sanitizeRouteForStorage(request.route()))
                 .occurredAt(ClientErrorSupport.parseOccurredAt(request.timestamp()))
                 .build());
-        eventRepository.incrementFeedbackCount(request.eventId());
+        eventRepository.incrementFeedbackCount(sanitizedEventId);
 
         log.info(
                 "event=frontend_client_feedback eventId={} actionTaken={} route={} userId={} comment={}",
-                ClientErrorSupport.sanitize(request.eventId(), 64),
+                sanitizedEventId,
                 ClientErrorSupport.sanitize(request.actionTaken(), 64),
                 ClientErrorSupport.sanitizeRouteForStorage(request.route()),
                 authenticatedUserId,

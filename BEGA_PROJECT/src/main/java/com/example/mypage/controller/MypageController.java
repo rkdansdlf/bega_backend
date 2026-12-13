@@ -214,7 +214,7 @@ public class MypageController {
                         @AuthenticationPrincipal Long userId,
                         HttpServletRequest request) {
                 UserEntity user = requireAuthenticatedUser(userId, "요청한 사용자의 프로필 정보를 찾을 수 없습니다.");
-                List<RefreshToken> refreshTokens = authSessionService.findRefreshTokensByEmail(user.getEmail());
+                List<RefreshToken> refreshTokens = authSessionService.findActiveRefreshTokensByEmail(user.getEmail());
                 RefreshToken currentSessionToken = authSessionService.resolveCurrentSessionToken(refreshTokens, request);
                 String currentSessionId = authSessionService.resolveSessionIdentifier(currentSessionToken);
                 AuthSessionMetadataResolver.SessionMetadata requestMetadata = authSessionService.resolveRequestMetadata(request);
@@ -246,13 +246,10 @@ public class MypageController {
                         HttpServletRequest request) {
                 UserEntity user = requireAuthenticatedUser(userId, "요청한 사용자의 프로필 정보를 찾을 수 없습니다.");
 
-                List<RefreshToken> refreshTokens = authSessionService.findRefreshTokensByEmail(user.getEmail());
-                RefreshToken currentSessionToken = authSessionService.resolveCurrentSessionToken(refreshTokens, request);
+                RefreshToken currentSessionToken = authSessionService.resolveCurrentActiveSessionToken(user.getEmail(), request);
                 String currentSessionId = authSessionService.resolveSessionIdentifier(currentSessionToken);
-                RefreshToken targetToken = refreshTokens.stream()
-                                .filter(item -> sessionId.equals(authSessionService.resolveSessionIdentifier(item)))
-                                .findFirst()
-                                .orElse(null);
+                RefreshToken targetToken = authSessionService.findActiveRefreshTokenBySessionIdentifier(
+                                user.getEmail(), sessionId);
 
                 if (targetToken == null) {
                         throw new NotFoundBusinessException("SESSION_NOT_FOUND", "종료할 세션 정보를 찾을 수 없습니다.");
@@ -265,7 +262,7 @@ public class MypageController {
                                         "현재 사용 중인 세션은 직접 종료할 수 없습니다.");
                 }
 
-                authSessionService.deleteRefreshToken(targetToken);
+                authSessionService.deleteRefreshSession(user.getEmail(), targetToken);
                 accountSecurityService.recordSessionRevoked(user.getId(), targetToken);
                 return ResponseEntity.ok(ApiResponse.success("선택한 세션을 종료했습니다."));
         }
@@ -283,8 +280,7 @@ public class MypageController {
                         throw new BadRequestBusinessException("UNSUPPORTED_SESSION_CLEANUP_REQUEST", "지원되지 않는 요청입니다.");
                 }
 
-                List<RefreshToken> refreshTokens = authSessionService.findRefreshTokensByEmail(user.getEmail());
-                RefreshToken currentSessionToken = authSessionService.resolveCurrentSessionToken(refreshTokens, request);
+                RefreshToken currentSessionToken = authSessionService.resolveCurrentActiveSessionToken(user.getEmail(), request);
 
                 if (currentSessionToken == null) {
                         throw new ConflictBusinessException(
@@ -292,18 +288,11 @@ public class MypageController {
                                         "현재 세션을 확인하지 못해 다른 기기 로그아웃을 중단했습니다. 다시 로그인 후 시도해주세요.");
                 }
 
-                List<RefreshToken> targets = refreshTokens.stream()
-                                .filter(token -> !Objects.equals(
-                                                authSessionService.resolveSessionIdentifier(token),
-                                                authSessionService.resolveSessionIdentifier(currentSessionToken)))
-                                .toList();
-
-                if (targets.isEmpty()) {
+                int revokedCount = authSessionService.deleteOtherActiveRefreshSessions(user.getEmail(), currentSessionToken);
+                if (revokedCount == 0) {
                         return ResponseEntity.ok(ApiResponse.success("종료할 다른 세션이 없습니다."));
                 }
 
-                int revokedCount = targets.size();
-                authSessionService.deleteRefreshTokens(targets);
                 accountSecurityService.recordOtherSessionsRevoked(userId, revokedCount);
                 return ResponseEntity.ok(ApiResponse.success("현재 기기 제외 다른 기기 로그아웃이 완료되었습니다."));
         }

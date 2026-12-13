@@ -23,6 +23,7 @@ public class ChatMediaMaintenanceAdapter
 
     private final ChatMessageRepository chatMessageRepository;
     private final ChatImageService chatImageService;
+    private final jakarta.persistence.EntityManager entityManager;
 
     @Override
     @Transactional(readOnly = true)
@@ -43,6 +44,16 @@ public class ChatMediaMaintenanceAdapter
     @Override
     public String normalizeStoragePath(String pathOrUrl) {
         return chatImageService.normalizeChatStoragePath(pathOrUrl);
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public java.util.Optional<ChatMediaReference> lockImageReference(Long messageId) {
+        return chatMessageRepository.findByIdForUpdate(messageId)
+                .map(message -> {
+                    entityManager.refresh(message, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+                    return new ChatMediaReference(message.getId(), message.getSenderId(), message.getImageUrl());
+                });
     }
 
     @Override

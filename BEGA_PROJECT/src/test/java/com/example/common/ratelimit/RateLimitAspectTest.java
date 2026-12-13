@@ -117,6 +117,23 @@ class RateLimitAspectTest {
                 .isInstanceOf(RateLimitExceededException.class);
     }
 
+    @Test
+    void ipOnlyLimitUsesResolvedClientIpEvenWhenRequestIsAuthenticated() throws Exception {
+        String email = "private@example.test";
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                email, "ignored", List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        RateLimitAspect aspect = new RateLimitAspect(rateLimitService, clientIpResolver, reporter);
+
+        assertThatThrownBy(() -> aspect.checkRateLimit(joinPointFor("ipLimited")))
+                .isInstanceOf(RateLimitExceededException.class);
+
+        verify(rateLimitService).isAllowed(
+                "rate:limit:public:matches-range:Fixture.ipLimited():127.0.0.1",
+                60,
+                60,
+                true);
+    }
+
     private JoinPoint joinPointFor(String methodName) throws Exception {
         Method method = Fixture.class.getDeclaredMethod(methodName);
         MethodSignature signature = mock(MethodSignature.class);
@@ -136,6 +153,10 @@ class RateLimitAspectTest {
 
         @RateLimit(limit = 1, window = 60, key = "general:test")
         void generalLimited() {
+        }
+
+        @RateLimit(limit = 60, window = 60, key = "public:matches-range", failClosed = true, ipOnly = true)
+        void ipLimited() {
         }
     }
 }

@@ -5,16 +5,17 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **329**
+Schemas: **331**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
-Schema: `{<br>  "properties" : {<br>    "scheduledFor" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "alreadyRecovered" : {<br>      "description" : "15분 이내 복구 완료 영수증이 있으면 true",<br>      "type" : "boolean"<br>    },<br>    "scheduledFor" : {<br>      "description" : "계정 삭제 예약 시각. 이미 복구된 경우 null",<br>      "type" : [ "string", "null" ]<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
-| `scheduledFor` | no | `string` | — | — |
+| `alreadyRecovered` | no | `boolean` | 15분 이내 복구 완료 영수증이 있으면 true | — |
+| `scheduledFor` | no | `{<br>  "description" : "계정 삭제 예약 시각. 이미 복구된 경우 null",<br>  "type" : [ "string", "null" ]<br>}` | 계정 삭제 예약 시각. 이미 복구된 경우 null | — |
 
 <a id="accountdeletionrecoveryrequestdto"></a>
 ## AccountDeletionRecoveryRequestDto
@@ -2385,13 +2386,13 @@ Required properties: `content`
 
 <a id="createpostreq"></a>
 ## CreatePostReq
-Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "minLength" : 1,<br>      "type" : "string"<br>    },<br>    "diaryId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "images" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postType" : {<br>      "type" : "string"<br>    },<br>    "shareMode" : {<br>      "enum" : [ "INTERNAL_REPOST", "INTERNAL_QUOTE", "EXTERNAL_LINK", "EXTERNAL_COPY", "EXTERNAL_EMBED", "EXTERNAL_SUMMARY" ],<br>      "type" : "string"<br>    },<br>    "sourceAuthor" : {<br>      "type" : "string"<br>    },<br>    "sourceChangedNote" : {<br>      "type" : "string"<br>    },<br>    "sourceLicense" : {<br>      "type" : "string"<br>    },<br>    "sourceLicenseUrl" : {<br>      "type" : "string"<br>    },<br>    "sourceSnapshotType" : {<br>      "type" : "string"<br>    },<br>    "sourceTitle" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "content" ],<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "description" : "최대 5,000 Unicode code point 및 UTF-8 20KB",<br>      "maxLength" : 5000,<br>      "minLength" : 1,<br>      "type" : "string"<br>    },<br>    "diaryId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "images" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postType" : {<br>      "type" : "string"<br>    },<br>    "shareMode" : {<br>      "enum" : [ "INTERNAL_REPOST", "INTERNAL_QUOTE", "EXTERNAL_LINK", "EXTERNAL_COPY", "EXTERNAL_EMBED", "EXTERNAL_SUMMARY" ],<br>      "type" : "string"<br>    },<br>    "sourceAuthor" : {<br>      "type" : "string"<br>    },<br>    "sourceChangedNote" : {<br>      "type" : "string"<br>    },<br>    "sourceLicense" : {<br>      "type" : "string"<br>    },<br>    "sourceLicenseUrl" : {<br>      "type" : "string"<br>    },<br>    "sourceSnapshotType" : {<br>      "type" : "string"<br>    },<br>    "sourceTitle" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "content" ],<br>  "type" : "object"<br>}`
 Required properties: `content`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
-| `content` | yes | `string` | — | minLength=1 |
+| `content` | yes | `string` | 최대 5,000 Unicode code point 및 UTF-8 20KB | minLength=1, maxLength=5000 |
 | `diaryId` | no | `integer (int64)` | — | — |
 | `images` | no | `array<string>` | — | — |
 | `partyId` | no | `integer (int64)` | — | — |
@@ -3422,7 +3423,7 @@ Required properties: `aiSummary`, `awayPitcher`, `awayScore`, `awayTeam`, `gameD
 
 <a id="matchrangepageresponsedto"></a>
 ## MatchRangePageResponseDto
-Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MatchDto"<br>      },<br>      "type" : "array"<br>    },<br>    "hasNext" : {<br>      "type" : "boolean"<br>    },<br>    "hasPrevious" : {<br>      "type" : "boolean"<br>    },<br>    "page" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "size" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalElements" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "totalPages" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "required" : [ "content", "page", "size", "totalElements", "totalPages", "hasNext", "hasPrevious" ]<br>}`
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MatchDto"<br>      },<br>      "type" : "array"<br>    },<br>    "hasNext" : {<br>      "type" : "boolean"<br>    },<br>    "hasPrevious" : {<br>      "type" : "boolean"<br>    },<br>    "page" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "size" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalElements" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "totalPages" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "required" : [ "content", "hasNext", "hasPrevious", "page", "size", "totalElements", "totalPages" ],<br>  "type" : "object"<br>}`
 Required properties: `content`, `hasNext`, `hasPrevious`, `page`, `size`, `totalElements`, `totalPages`
 
 ### Properties
@@ -3487,6 +3488,21 @@ Required properties: `partyId`
 
 #### Property metadata: `paymentType`
 - Enum: `DEPOSIT`, `FULL`
+
+<a id="mateapplicationpageresponse"></a>
+## MateApplicationPageResponse
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MateApplicationResponse"<br>      },<br>      "type" : "array"<br>    },<br>    "last" : {<br>      "type" : "boolean"<br>    },<br>    "number" : {<br>      "format" : "int32",<br>      "minimum" : 0,<br>      "type" : "integer"<br>    },<br>    "size" : {<br>      "format" : "int32",<br>      "maximum" : 100,<br>      "minimum" : 1,<br>      "type" : "integer"<br>    },<br>    "totalElements" : {<br>      "format" : "int64",<br>      "minimum" : 0,<br>      "type" : "integer"<br>    },<br>    "totalPages" : {<br>      "format" : "int32",<br>      "minimum" : 0,<br>      "type" : "integer"<br>    }<br>  },<br>  "required" : [ "content", "last", "number", "size", "totalElements", "totalPages" ],<br>  "type" : "object"<br>}`
+Required properties: `content`, `last`, `number`, `size`, `totalElements`, `totalPages`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `content` | yes | `array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>` | — | — |
+| `last` | yes | `boolean` | — | — |
+| `number` | yes | `integer (int32)` | — | minimum=0 |
+| `size` | yes | `integer (int32)` | — | minimum=1, maximum=100 |
+| `totalElements` | yes | `integer (int64)` | — | minimum=0 |
+| `totalPages` | yes | `integer (int32)` | — | minimum=0 |
 
 <a id="mateapplicationresponse"></a>
 ## MateApplicationResponse
@@ -4510,6 +4526,16 @@ Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>  
 | `content` | no | `array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicresponse)>` | — | — |
 | `page` | no | [PageMetadata](openapi-schemas.md#pagemetadata) | — | — |
 
+<a id="pagedmodelmatereviewresponse"></a>
+## PagedModelMateReviewResponse
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MateReviewResponse"<br>      },<br>      "type" : "array"<br>    },<br>    "page" : {<br>      "$ref" : "#/components/schemas/PageMetadata"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `content` | no | `array<[MateReviewResponse](openapi-schemas.md#matereviewresponse)>` | — | — |
+| `page` | no | [PageMetadata](openapi-schemas.md#pagemetadata) | — | — |
+
 <a id="pagedmodelpostsummaryres"></a>
 ## PagedModelPostSummaryRes
 Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/PostSummaryRes"<br>      },<br>      "type" : "array"<br>    },<br>    "page" : {<br>      "$ref" : "#/components/schemas/PageMetadata"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -5337,13 +5363,13 @@ Schema: `{<br>  "properties" : {<br>    "adminMessage" : {<br>      "type" : "st
 
 <a id="reportrequest"></a>
 ## ReportRequest
-Schema: `{<br>  "properties" : {<br>    "description" : {<br>      "type" : "string"<br>    },<br>    "evidenceUrl" : {<br>      "type" : "string"<br>    },<br>    "hasRightEvidence" : {<br>      "type" : "boolean"<br>    },<br>    "license" : {<br>      "type" : "string"<br>    },<br>    "ownerContact" : {<br>      "type" : "string"<br>    },<br>    "reason" : {<br>      "enum" : [ "SPAM", "INAPPROPRIATE_CONTENT", "ABUSIVE_LANGUAGE", "ADVERTISEMENT", "COPYRIGHT_INFRINGEMENT", "FAKE_INFORMATION", "OTHER" ],<br>      "type" : "string"<br>    },<br>    "requestedAction" : {<br>      "type" : "string"<br>    },<br>    "requestedReason" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "description" : {<br>      "type" : "string"<br>    },<br>    "evidenceUrl" : {<br>      "maxLength" : 1024,<br>      "minLength" : 0,<br>      "type" : "string"<br>    },<br>    "hasRightEvidence" : {<br>      "type" : "boolean"<br>    },<br>    "license" : {<br>      "type" : "string"<br>    },<br>    "ownerContact" : {<br>      "type" : "string"<br>    },<br>    "reason" : {<br>      "enum" : [ "SPAM", "INAPPROPRIATE_CONTENT", "ABUSIVE_LANGUAGE", "ADVERTISEMENT", "COPYRIGHT_INFRINGEMENT", "FAKE_INFORMATION", "OTHER" ],<br>      "type" : "string"<br>    },<br>    "requestedAction" : {<br>      "type" : "string"<br>    },<br>    "requestedReason" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
 | `description` | no | `string` | — | — |
-| `evidenceUrl` | no | `string` | — | — |
+| `evidenceUrl` | no | `string` | — | minLength=0, maxLength=1024 |
 | `hasRightEvidence` | no | `boolean` | — | — |
 | `license` | no | `string` | — | — |
 | `ownerContact` | no | `string` | — | — |
@@ -5379,13 +5405,14 @@ Required properties: `content`, `roomId`
 
 <a id="reviewitem"></a>
 ## ReviewItem
-Schema: `{<br>  "properties" : {<br>    "attemptCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "deleteReason" : {<br>      "enum" : [ "CASE_CLOSED", "HOLD_LAPSED", "URGENT_GRACE_EXPIRED", "OVER_CAP_NO_GRACE", "OPERATOR_RELEASED" ],<br>      "type" : "string"<br>    },<br>    "extensionUntil" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "hardLimitAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "lastError" : {<br>      "type" : "string"<br>    },<br>    "legalReviewDueAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "nextAttemptAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "ownerUserId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "retainUntil" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "enum" : [ "ACTIVE", "DELETE_PENDING", "DELETED", "REVIEW_REQUIRED", "URGENT_REVIEW", "RESOLVED_RESTORED" ],<br>      "type" : "string"<br>    },<br>    "urgentReviewDueAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "attemptCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "deleteReason" : {<br>      "enum" : [ "CASE_CLOSED", "HOLD_LAPSED", "URGENT_GRACE_EXPIRED", "OVER_CAP_NO_GRACE", "OPERATOR_RELEASED" ],<br>      "type" : "string"<br>    },<br>    "deleteStartedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "extensionUntil" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "hardLimitAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "lastError" : {<br>      "type" : "string"<br>    },<br>    "legalReviewDueAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "nextAttemptAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "ownerUserId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "retainUntil" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "enum" : [ "ACTIVE", "DELETE_PENDING", "DELETED", "REVIEW_REQUIRED", "URGENT_REVIEW", "RESOLVED_RESTORED" ],<br>      "type" : "string"<br>    },<br>    "urgentReviewDueAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
 | `attemptCount` | no | `integer (int32)` | — | — |
 | `deleteReason` | no | `string` | — | — |
+| `deleteStartedAt` | no | `string (date-time)` | — | — |
 | `extensionUntil` | no | `string (date-time)` | — | — |
 | `hardLimitAt` | no | `string (date-time)` | — | — |
 | `id` | no | `integer (int64)` | — | — |
@@ -5839,13 +5866,13 @@ Schema: `{<br>  "properties" : {<br>    "browser" : {<br>      "type" : "string"
 
 <a id="updatepostreq"></a>
 ## UpdatePostReq
-Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "minLength" : 1,<br>      "type" : "string"<br>    },<br>    "images" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "shareMode" : {<br>      "enum" : [ "INTERNAL_REPOST", "INTERNAL_QUOTE", "EXTERNAL_LINK", "EXTERNAL_COPY", "EXTERNAL_EMBED", "EXTERNAL_SUMMARY" ],<br>      "type" : "string"<br>    },<br>    "sourceAuthor" : {<br>      "type" : "string"<br>    },<br>    "sourceChangedNote" : {<br>      "type" : "string"<br>    },<br>    "sourceLicense" : {<br>      "type" : "string"<br>    },<br>    "sourceLicenseUrl" : {<br>      "type" : "string"<br>    },<br>    "sourceSnapshotType" : {<br>      "type" : "string"<br>    },<br>    "sourceTitle" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "content" ],<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "description" : "최대 5,000 Unicode code point 및 UTF-8 20KB",<br>      "maxLength" : 5000,<br>      "minLength" : 1,<br>      "type" : "string"<br>    },<br>    "images" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "shareMode" : {<br>      "enum" : [ "INTERNAL_REPOST", "INTERNAL_QUOTE", "EXTERNAL_LINK", "EXTERNAL_COPY", "EXTERNAL_EMBED", "EXTERNAL_SUMMARY" ],<br>      "type" : "string"<br>    },<br>    "sourceAuthor" : {<br>      "type" : "string"<br>    },<br>    "sourceChangedNote" : {<br>      "type" : "string"<br>    },<br>    "sourceLicense" : {<br>      "type" : "string"<br>    },<br>    "sourceLicenseUrl" : {<br>      "type" : "string"<br>    },<br>    "sourceSnapshotType" : {<br>      "type" : "string"<br>    },<br>    "sourceTitle" : {<br>      "type" : "string"<br>    },<br>    "sourceUrl" : {<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "content" ],<br>  "type" : "object"<br>}`
 Required properties: `content`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
-| `content` | yes | `string` | — | minLength=1 |
+| `content` | yes | `string` | 최대 5,000 Unicode code point 및 UTF-8 20KB | minLength=1, maxLength=5000 |
 | `images` | no | `array<string>` | — | — |
 | `shareMode` | no | `string` | — | — |
 | `sourceAuthor` | no | `string` | — | — |

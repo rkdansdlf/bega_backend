@@ -43,19 +43,19 @@ public class ChatImageService {
             String fileName = UUID.randomUUID() + "." + processed.getExtension();
             String storagePath = "chat/" + userId + "/" + fileName;
 
+            String signedUrl = storageStrategy
+                    .getUrl(storageConfig.getCheerBucket(), storagePath, storageConfig.getSignedUrlTtlSeconds())
+                    .block();
+            if (signedUrl == null || signedUrl.isBlank()) {
+                throw new InternalServerBusinessException("CHAT_IMAGE_URL_GENERATION_FAILED", "채팅 이미지 URL 생성에 실패했습니다.");
+            }
+
             String uploadedPath = storageStrategy
                     .uploadBytes(processed.getBytes(), processed.getContentType(), storageConfig.getCheerBucket(),
                             storagePath)
                     .block();
             if (uploadedPath == null || uploadedPath.isBlank()) {
                 throw new InternalServerBusinessException("CHAT_IMAGE_UPLOAD_FAILED", "채팅 이미지 업로드에 실패했습니다.");
-            }
-
-            String signedUrl = storageStrategy
-                    .getUrl(storageConfig.getCheerBucket(), storagePath, storageConfig.getSignedUrlTtlSeconds())
-                    .block();
-            if (signedUrl == null || signedUrl.isBlank()) {
-                throw new InternalServerBusinessException("CHAT_IMAGE_URL_GENERATION_FAILED", "채팅 이미지 URL 생성에 실패했습니다.");
             }
 
             return new UploadResult(storagePath, signedUrl);

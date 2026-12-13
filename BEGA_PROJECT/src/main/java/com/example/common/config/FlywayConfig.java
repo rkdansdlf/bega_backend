@@ -30,10 +30,16 @@ public class FlywayConfig {
         boolean production = environment.acceptsProfiles(Profiles.of("prod"));
         boolean readersReady = environment.getProperty(
                 "app.flyway.account-deletion-hash-readers-ready", Boolean.class, false);
+        boolean hashNewTokens = environment.getProperty(
+                "app.auth.account-deletion.hash-new-tokens", Boolean.class, true);
         if (production && !readersReady
-                && environment.getProperty("app.auth.account-deletion.hash-new-tokens", Boolean.class, true)) {
+                && hashNewTokens) {
             throw new IllegalStateException("Account deletion token hash issuance requires compatible readers "
                     + "and a compatible rollback version before enabling it.");
+        }
+        if (production && readersReady && !hashNewTokens) {
+            throw new IllegalStateException("Account deletion token hash issuance cannot be disabled after "
+                    + "compatible readers are declared ready.");
         }
         return flyway -> {
             if (production && !readersReady) {

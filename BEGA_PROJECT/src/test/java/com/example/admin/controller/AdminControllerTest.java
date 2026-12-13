@@ -21,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -29,6 +30,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import org.springframework.validation.beanvalidation.MethodValidationInterceptor;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -37,6 +39,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -121,6 +124,18 @@ class AdminControllerTest {
                 .build();
     }
 
+    private MockMvc methodValidationMockMvc() {
+        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+        validator.afterPropertiesSet();
+        ProxyFactory proxyFactory = new ProxyFactory(controller);
+        proxyFactory.addAdvice(
+                new MethodValidationInterceptor((jakarta.validation.Validator) validator));
+        return MockMvcBuilders.standaloneSetup(proxyFactory.getProxy())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setValidator(validator)
+                .build();
+    }
+
     // ── getStats ──
 
     @Test
@@ -186,6 +201,15 @@ class AdminControllerTest {
         assertThat(result.getBody().isSuccess()).isTrue();
     }
 
+    @Test
+    void getReports_rejectsPageSizeAbove100BeforeServiceCall() throws Exception {
+        methodValidationMockMvc().perform(get("/api/admin/reports").param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        verifyNoInteractions(adminService);
+    }
+
     // ── getReport ──
 
     @Test
@@ -239,6 +263,33 @@ class AdminControllerTest {
         assertThat(result.getBody().getData()).isEqualTo(dto);
     }
 
+    @Test
+    void handleSeatView_acceptsMaximumLengthKoreanAdminMemo() throws Exception {
+        String memo = "검".repeat(1000);
+        AdminSeatViewDto dto = mock(AdminSeatViewDto.class);
+        when(seatViewService.reviewSeatView(eq(1L), isNull(), any(AdminSeatViewActionReq.class))).thenReturn(dto);
+
+        validatorMockMvc().perform(patch("/api/admin/seat-views/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminLabel\":\"SEAT_VIEW\",\"moderationStatus\":\"APPROVED\",\"adminMemo\":\"" + memo + "\"}"))
+                .andExpect(status().isOk());
+
+        verify(seatViewService).reviewSeatView(eq(1L), isNull(), argThat(req -> memo.equals(req.adminMemo())));
+    }
+
+    @Test
+    void handleSeatView_rejectsOverlongAdminMemoBeforeServiceCall() throws Exception {
+        validatorMockMvc().perform(patch("/api/admin/seat-views/1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminLabel\":\"SEAT_VIEW\",\"moderationStatus\":\"APPROVED\",\"adminMemo\":\""
+                                + "검".repeat(1001) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errors.adminMemo").value("시야뷰 검수 메모는 1000자 이하여야 합니다."));
+
+        verifyNoInteractions(seatViewService);
+    }
+
     // ── handleReport ──
 
     @Test
@@ -256,15 +307,16 @@ class AdminControllerTest {
     @Test
     @DisplayName("신고 조치 메모 1000자는 허용한다")
     void handleReport_acceptsMaximumLengthAdminMemo() throws Exception {
+        String memo = "검".repeat(1000);
         AdminReportDto dto = AdminReportDto.builder().id(1L).build();
         when(adminService.handleReport(eq(1L), any(AdminReportActionReq.class), isNull())).thenReturn(dto);
 
         validatorMockMvc().perform(patch("/api/admin/reports/1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"TAKE_DOWN\",\"adminMemo\":\"" + "m".repeat(1000) + "\"}"))
+                        .content("{\"action\":\"TAKE_DOWN\",\"adminMemo\":\"" + memo + "\"}"))
                 .andExpect(status().isOk());
 
-        verify(adminService).handleReport(eq(1L), argThat(req -> req.adminMemo().length() == 1000), isNull());
+        verify(adminService).handleReport(eq(1L), argThat(req -> memo.equals(req.adminMemo())), isNull());
     }
 
     @Test
@@ -272,7 +324,7 @@ class AdminControllerTest {
     void handleReport_rejectsOverlongAdminMemoBeforeServiceCall() throws Exception {
         validatorMockMvc().perform(patch("/api/admin/reports/1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"TAKE_DOWN\",\"adminMemo\":\"" + "m".repeat(1001) + "\"}"))
+                        .content("{\"action\":\"TAKE_DOWN\",\"adminMemo\":\"" + "검".repeat(1001) + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.errors.adminMemo").value("관리자 메모는 1000자 이하여야 합니다."));

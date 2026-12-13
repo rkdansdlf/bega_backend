@@ -7,9 +7,12 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.auth.entity.UserEntity;
+import com.example.auth.entity.UserFollow;
 import com.example.BegaDiary.Entity.BegaDiary;
 import com.example.BegaDiary.Repository.BegaDiaryRepository;
 import com.example.auth.repository.UserBlockRepository;
@@ -24,6 +27,7 @@ import com.example.cheerboard.domain.CheerPostBookmark;
 import com.example.cheerboard.domain.CheerPostLike;
 import com.example.cheerboard.domain.CheerPostRepost;
 import com.example.cheerboard.domain.PostType;
+import com.example.cheerboard.dto.PostSummaryRes;
 import com.example.cheerboard.repo.CheerBookmarkRepo;
 import com.example.cheerboard.repo.CheerCommentLikeRepo;
 import com.example.cheerboard.repo.CheerCommentRepo;
@@ -138,6 +142,7 @@ class CheerQueryCountIntegrationTest {
     private ImageService imageService;
     private RedisPostService redisPostService;
     private ProfileImageService profileImageService;
+    private FollowService followService;
 
     @BeforeEach
     void setUp() {
@@ -145,7 +150,7 @@ class CheerQueryCountIntegrationTest {
         redisPostService = mock(RedisPostService.class);
         profileImageService = mock(ProfileImageService.class);
         PopularFeedScoringService scoringService = mock(PopularFeedScoringService.class);
-        FollowService followService = mock(FollowService.class);
+        followService = mock(FollowService.class);
         BlockService blockService = mock(BlockService.class);
         UserService userService = mock(UserService.class);
         NotificationService notificationService = mock(NotificationService.class);
@@ -155,7 +160,8 @@ class CheerQueryCountIntegrationTest {
         when(redisPostService.getViewCounts(anyCollection())).thenReturn(Collections.emptyMap());
         when(profileImageService.getProfileImageUrlForCheerFeed(anyLong(), any(), any())).thenReturn(null);
         when(scoringService.isHotEligible(any(CheerPost.class), anyInt(), any(Instant.class))).thenReturn(false);
-        when(followService.getFollowingIds(anyLong())).thenReturn(Collections.emptyList());
+        when(followService.getFollowingIds(anyLong())).thenAnswer(invocation ->
+                userFollowRepository.findFollowingIdsByFollowerId(invocation.getArgument(0)));
         when(blockService.getBlockedIds(anyLong())).thenReturn(Collections.emptyList());
         when(blockService.getBlockerIds(anyLong())).thenReturn(Collections.emptyList());
 
@@ -175,6 +181,7 @@ class CheerQueryCountIntegrationTest {
                 repostRepo,
                 userRepository,
                 mock(com.example.media.repository.MediaAssetRepository.class),
+                mock(com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository.class),
                 notificationService,
                 blockService,
                 publicVisibilityVerifier,
@@ -256,6 +263,28 @@ class CheerQueryCountIntegrationTest {
                 .as("observed lightweight cheer feed queries")
                 .isLessThanOrEqualTo(LIGHTWEIGHT_FEED_MAX_QUERIES);
         assertThat(lightweightQueryCount).isLessThanOrEqualTo(fullQueryCount);
+    }
+
+    @Test
+    @DisplayName("following feed filters in the database without loading every followed user id")
+    void followingFeedUsesFollowRelationWithoutMaterializingIds() {
+        TeamEntity team = persistTeam();
+        UserEntity viewer = persistUser("following-viewer@example.test", "followingviewer", false);
+        UserEntity followedPrivateAuthor = persistUser("followed-private@example.test", "followedprivate", true);
+        UserEntity unrelatedAuthor = persistUser("unrelated-author@example.test", "unrelatedauthor", false);
+        CheerPost followedPost = persistPost(followedPrivateAuthor, team, "followed-private-post");
+        persistPost(unrelatedAuthor, team, "unrelated-post");
+        persistFollow(viewer, followedPrivateAuthor);
+        entityManager.flush();
+        entityManager.clear();
+
+        UserEntity detachedViewer = userRepository.findById(viewer.getId()).orElseThrow();
+        var page = feedService.listFollowingPosts(PageRequest.of(0, 10), detachedViewer);
+
+        assertThat(page.getContent())
+                .extracting(PostSummaryRes::id)
+                .containsExactly(followedPost.getId());
+        verify(followService, never()).getFollowingIds(viewer.getId());
     }
 
     @Test
@@ -474,6 +503,14 @@ class CheerQueryCountIntegrationTest {
                 .build();
         entityManager.persist(user);
         return user;
+    }
+
+    private void persistFollow(UserEntity follower, UserEntity following) {
+        UserFollow follow = new UserFollow();
+        follow.setId(new UserFollow.Id(follower.getId(), following.getId()));
+        follow.setFollower(follower);
+        follow.setFollowing(following);
+        entityManager.persist(follow);
     }
 
     private CheerPost persistPost(UserEntity author, TeamEntity team, String content) {

@@ -109,9 +109,18 @@ class MediaObjectKeyGuardTest {
     @Test
     @DisplayName("profile legacy key는 owner 일치 시 허용하고 owner 불일치 시 거부한다")
     void requireProfileWriteKey_validatesLegacyOwner() {
+        when(mediaLinkService.canReferenceLegacyProfileKey("profiles/7/avatar.webp", 7L)).thenReturn(true);
         guard.requireProfileWriteKey("profiles/7/avatar.webp", 7L);
 
         assertNotFound(() -> guard.requireProfileWriteKey("profiles/99/avatar.webp", 7L));
+    }
+
+    @Test
+    @DisplayName("cleanup 예약된 profile legacy key는 다시 연결하지 않는다")
+    void requireProfileWriteKey_rejectsLegacyCleanupReservation() {
+        when(mediaLinkService.canReferenceLegacyProfileKey("profiles/7/avatar.webp", 7L)).thenReturn(false);
+
+        assertNotFound(() -> guard.requireProfileWriteKey("profiles/7/avatar.webp", 7L));
     }
 
     @Test

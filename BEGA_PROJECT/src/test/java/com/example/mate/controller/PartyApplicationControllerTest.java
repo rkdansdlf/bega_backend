@@ -8,6 +8,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -47,14 +50,16 @@ class PartyApplicationControllerTest {
 
     @Test
     @DisplayName("파티별 신청 목록을 조회한다")
-    void getApplicationsByPartyId_returnsList() {
+    void getApplicationsByPartyId_returnsPage() {
         PartyApplicationDTO.Response resp = PartyApplicationDTO.Response.builder().id(1L).build();
-        when(applicationService.getApplicationsByPartyId(5L, 42L)).thenReturn(List.of(resp));
+        PartyApplicationDTO.PageResponse page = page(List.of(resp), 1, 30, 61, 3, false);
+        when(applicationService.getApplicationsByPartyId(eq(5L), eq(42L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<?> result = controller.getApplicationsByPartyId(5L, 42L);
+        ResponseEntity<?> result = controller.getApplicationsByPartyId(5L, 42L, 1, 30);
 
         assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat((List<?>) result.getBody()).hasSize(1);
+        assertThat(result.getBody()).isEqualTo(page);
+        verify(applicationService).getApplicationsByPartyId(eq(5L), eq(42L), eq(pageRequest(1, 30)));
     }
 
     // ── getMyApplicationByPartyId ──
@@ -74,50 +79,83 @@ class PartyApplicationControllerTest {
 
     @Test
     @DisplayName("내 전체 신청 목록을 조회한다")
-    void getMyApplications_returnsList() {
-        when(applicationService.getMyApplications(42L)).thenReturn(List.of());
+    void getMyApplications_returnsPage() {
+        PartyApplicationDTO.PageResponse page = page(List.of(), 0, 30, 0, 0, true);
+        when(applicationService.getMyApplications(eq(42L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<?> result = controller.getMyApplications(42L);
+        ResponseEntity<?> result = controller.getMyApplications(42L, 0, 30);
 
-        assertThat((List<?>) result.getBody()).isEmpty();
-        verify(applicationService).getMyApplications(42L);
+        assertThat(result.getBody()).isEqualTo(page);
+        verify(applicationService).getMyApplications(eq(42L), eq(pageRequest(0, 30)));
     }
 
     // ── getPendingApplications ──
 
     @Test
     @DisplayName("대기 중인 신청 목록을 조회한다")
-    void getPendingApplications_returnsList() {
+    void getPendingApplications_returnsPage() {
         PartyApplicationDTO.Response resp = PartyApplicationDTO.Response.builder().id(1L).build();
-        when(applicationService.getPendingApplications(5L, 42L)).thenReturn(List.of(resp));
+        PartyApplicationDTO.PageResponse page = page(List.of(resp), 0, 30, 1, 1, true);
+        when(applicationService.getPendingApplications(eq(5L), eq(42L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<?> result = controller.getPendingApplications(5L, 42L);
+        ResponseEntity<?> result = controller.getPendingApplications(5L, 42L, 0, 30);
 
-        assertThat((List<?>) result.getBody()).hasSize(1);
+        assertThat(result.getBody()).isEqualTo(page);
     }
 
     // ── getApprovedApplications ──
 
     @Test
     @DisplayName("승인된 신청 목록을 조회한다")
-    void getApprovedApplications_returnsList() {
-        when(applicationService.getApprovedApplications(5L, 42L)).thenReturn(List.of());
+    void getApprovedApplications_returnsPage() {
+        PartyApplicationDTO.PageResponse page = page(List.of(), 0, 30, 0, 0, true);
+        when(applicationService.getApprovedApplications(eq(5L), eq(42L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<?> result = controller.getApprovedApplications(5L, 42L);
+        ResponseEntity<?> result = controller.getApprovedApplications(5L, 42L, 0, 30);
 
-        assertThat((List<?>) result.getBody()).isEmpty();
+        assertThat(result.getBody()).isEqualTo(page);
     }
 
     // ── getRejectedApplications ──
 
     @Test
     @DisplayName("거절된 신청 목록을 조회한다")
-    void getRejectedApplications_returnsList() {
-        when(applicationService.getRejectedApplications(5L, 42L)).thenReturn(List.of());
+    void getRejectedApplications_returnsPage() {
+        PartyApplicationDTO.PageResponse page = page(List.of(), 0, 30, 0, 0, true);
+        when(applicationService.getRejectedApplications(eq(5L), eq(42L), any(Pageable.class))).thenReturn(page);
 
-        ResponseEntity<?> result = controller.getRejectedApplications(5L, 42L);
+        ResponseEntity<?> result = controller.getRejectedApplications(5L, 42L, 0, 30);
 
-        assertThat((List<?>) result.getBody()).isEmpty();
+        assertThat(result.getBody()).isEqualTo(page);
+    }
+
+    @Test
+    @DisplayName("신청 목록의 page와 size가 허용 범위를 벗어나면 서비스 조회 전에 거부한다")
+    void applicationPage_rejectsInvalidBoundsBeforeQuery() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.getMyApplications(42L, -1, 30))
+                .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.getApplicationsByPartyId(5L, 42L, 0, 101))
+                .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.getPendingApplications(5L, 42L, 0, 0))
+                .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.getApprovedApplications(5L, 42L, -1, 30))
+                .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.getRejectedApplications(5L, 42L, 0, 101))
+                .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
+
+        org.mockito.Mockito.verifyNoInteractions(applicationService);
+    }
+
+    @Test
+    @DisplayName("신청 목록은 최대 페이지 크기 100을 허용한다")
+    void applicationPage_allowsMaximumSize() {
+        PartyApplicationDTO.PageResponse page = page(List.of(), 0, 100, 0, 0, true);
+        when(applicationService.getMyApplications(eq(42L), any(Pageable.class))).thenReturn(page);
+
+        ResponseEntity<?> result = controller.getMyApplications(42L, 0, 100);
+
+        assertThat(result.getBody()).isEqualTo(page);
+        verify(applicationService).getMyApplications(eq(42L), eq(pageRequest(0, 100)));
     }
 
     // ── approveApplication ──
@@ -186,5 +224,26 @@ class PartyApplicationControllerTest {
 
         assertThat(result.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         verify(applicationService).cancelApplication(10L, 42L);
+    }
+
+    private static PartyApplicationDTO.PageResponse page(
+            List<PartyApplicationDTO.Response> content,
+            int number,
+            int size,
+            long totalElements,
+            int totalPages,
+            boolean last) {
+        return PartyApplicationDTO.PageResponse.builder()
+                .content(content)
+                .number(number)
+                .size(size)
+                .totalElements(totalElements)
+                .totalPages(totalPages)
+                .last(last)
+                .build();
+    }
+
+    private static Pageable pageRequest(int page, int size) {
+        return PageRequest.of(page, size, Sort.by(Sort.Order.desc("id")));
     }
 }

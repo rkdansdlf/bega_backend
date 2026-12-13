@@ -12,6 +12,7 @@ import com.example.cheerboard.storage.config.StorageConfig;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
 import com.example.cheerboard.storage.validator.ImageValidator;
 import com.example.common.exception.BadRequestBusinessException;
+import com.example.common.exception.InternalServerBusinessException;
 import com.example.common.image.ImageOptimizationMetricsService;
 import com.example.common.image.ImageUtil;
 import com.example.media.service.MediaObjectKeyGuard;
@@ -153,6 +154,24 @@ class ChatImageServiceTest {
         verify(storageStrategy, never()).delete("cheer-bucket", "chat/3/uppercase.webp");
         verify(storageStrategy, never()).delete("cheer-bucket", "https://outside.example/private-image.webp");
         verify(storageStrategy, never()).delete("cheer-bucket", "media/chat/3/77.webp");
+    }
+
+    @Test
+    @DisplayName("URL 발급 실패 시 채팅 이미지 객체를 스토리지에 남기지 않는다")
+    void uploadChatImageDoesNotPersistObjectWhenUrlCannotBeGenerated() throws Exception {
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "chat.jpg", "image/jpeg", new byte[] { 1, 2, 3 });
+        when(imageUtil.process(file, "mate_chat"))
+                .thenReturn(new ImageUtil.ProcessedImage(new byte[] { 1, 2, 3 }, "image/jpeg", "jpg"));
+        when(storageConfig.getCheerBucket()).thenReturn("cheer-bucket");
+        when(storageConfig.getSignedUrlTtlSeconds()).thenReturn(600);
+        when(storageStrategy.getUrl(any(), any(), anyInt())).thenReturn(Mono.empty());
+
+        assertThatThrownBy(() -> chatImageService.uploadChatImage(10L, file))
+                .isInstanceOf(InternalServerBusinessException.class);
+
+        verify(storageStrategy).getUrl(any(), any(), anyInt());
+        verify(storageStrategy, never()).uploadBytes(any(), any(), any(), any());
     }
 
     @Test

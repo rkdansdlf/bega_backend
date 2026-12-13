@@ -6,6 +6,8 @@ import com.example.kbo.repository.GameRepository;
 import com.example.kbo.repository.MatchRangeProjection;
 import com.example.kbo.repository.SeasonInfoProjection;
 import com.example.kbo.util.GameSummaryDisplayPolicy;
+import com.example.kbo.util.KstDates;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,7 +15,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +27,13 @@ import org.springframework.stereotype.Service;
 public class BaseballDataIntegrityGuard {
 
     private final GameRepository gameRepository;
+
+    /**
+     * KST 기준 "오늘"(지난 경기 판정, 쿼리 파라미터)에 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock.
+     * Lombok 생성자 주입 대상이 아니므로 non-final 필드로 두고 테스트에서만 교체한다.
+     */
+    @Setter(AccessLevel.PACKAGE)
+    private Clock clock = Clock.systemUTC();
 
     public void ensurePredictionDateMatches(
             String scope,
@@ -377,13 +388,15 @@ public class BaseballDataIntegrityGuard {
 
         String normalizedStatus = normalizeStatus(rawGameStatus);
         boolean hasKnownScore = homeScore != null && awayScore != null;
-        boolean isPastDate = gameDate.isBefore(LocalDate.now());
+        boolean isPastDate = gameDate.isBefore(KstDates.today(clock));
         boolean scoreRequiredStatus = switch (normalizedStatus) {
             case "COMPLETED", "DRAW" -> true;
             default -> false;
         };
         boolean unresolvedPastStatus = isPastDate && switch (normalizedStatus) {
             case "", "UNKNOWN", "SCHEDULED", "LIVE", "IN_PROGRESS", "INPROGRESS", "DELAYED", "SUSPENDED" -> true;
+            // KBO_playwright가 원천 부재로 확정한 결과 미확정 경기는 정상 API 반환 대상이므로 차단하지 않는다.
+            case "UNRESOLVED_MISSING" -> false;
             default -> false;
         };
 
@@ -412,7 +425,7 @@ public class BaseballDataIntegrityGuard {
             Integer awayScore) {
         String normalizedStatus = normalizeStatus(rawGameStatus);
         boolean noSummaryExpectedStatus = switch (normalizedStatus) {
-            case "CANCELLED", "POSTPONED", "SUSPENDED", "DELAYED" -> true;
+            case "CANCELLED", "POSTPONED", "SUSPENDED", "DELAYED", "UNRESOLVED_MISSING" -> true;
             default -> false;
         };
         if (noSummaryExpectedStatus) {
@@ -424,7 +437,7 @@ public class BaseballDataIntegrityGuard {
             case "COMPLETED", "DRAW", "FINAL" -> true;
             default -> false;
         };
-        boolean isResolvedPastGame = gameDate != null && gameDate.isBefore(LocalDate.now()) && hasKnownScore;
+        boolean isResolvedPastGame = gameDate != null && gameDate.isBefore(KstDates.today(clock)) && hasKnownScore;
         return isFinishedStatus || isResolvedPastGame;
     }
 
@@ -454,7 +467,8 @@ public class BaseballDataIntegrityGuard {
         }
 
         LocalDate stageStart = gameRepository.findConfiguredStartDateByTypeFromSeasonYear(leagueTypeCode, seasonYear)
-                .or(() -> gameRepository.findFirstStartDateByTypeFromSeasonYear(leagueTypeCode, seasonYear))
+                .or(() -> gameRepository.findFirstStartDateByTypeFromSeasonYear(
+                        leagueTypeCode, seasonYear, KstDates.today(clock)))
                 .or(() -> gameRepository.findLatestStartDateByTypeAsOf(leagueTypeCode, seasonYear, gameDate))
                 .orElse(null);
         if (stageStart != null) {

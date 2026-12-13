@@ -109,6 +109,10 @@ public class MediaObjectKeyGuard {
         if (decision.allowed() && isLegacyProfileFeedKey(objectKey)) {
             return new KeyDecision(false, DecisionReason.PROFILE_FEED_PATH_IN_PRIMARY);
         }
+        if (decision.allowed() && objectKey.startsWith(LEGACY_PROFILE_PREFIX)
+                && !mediaLinkService.canReferenceLegacyProfileKey(objectKey, ownerUserId)) {
+            return new KeyDecision(false, DecisionReason.LEGACY_PROFILE_CLEANUP_IN_PROGRESS);
+        }
         return decision;
     }
 
@@ -253,6 +257,7 @@ public class MediaObjectKeyGuard {
     enum DecisionReason {
         LEGACY_OWNER_MATCH,
         LEGACY_OWNER_MISMATCH,
+        LEGACY_PROFILE_CLEANUP_IN_PROGRESS,
         LEGACY_DIARY_ID_MISMATCH,
         LEGACY_FORMAT_INVALID,
         PROFILE_FEED_PATH_IN_PRIMARY,

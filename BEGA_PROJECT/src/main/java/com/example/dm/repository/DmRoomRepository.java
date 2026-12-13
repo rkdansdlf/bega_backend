@@ -46,4 +46,22 @@ public interface DmRoomRepository extends JpaRepository<DmRoom, Long> {
             order by room.createdAt desc
             """)
     List<DmRoom> findAllByParticipantId(@Param("userId") Long userId);
+
+    @Query("""
+            select room from DmRoom room
+            where (room.participantOneId = :userId or room.participantTwoId = :userId)
+              and not exists (
+                  select block from UserBlock block
+                  where (block.id.blockerId = :userId
+                         and block.id.blockedId = case
+                             when room.participantOneId = :userId then room.participantTwoId
+                             else room.participantOneId end)
+                     or (block.id.blockedId = :userId
+                         and block.id.blockerId = case
+                             when room.participantOneId = :userId then room.participantTwoId
+                             else room.participantOneId end)
+              )
+            order by room.createdAt desc
+            """)
+    List<DmRoom> findAllUnblockedByParticipantId(@Param("userId") Long userId);
 }

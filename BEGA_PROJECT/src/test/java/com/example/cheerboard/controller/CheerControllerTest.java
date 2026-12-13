@@ -17,9 +17,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.*;
 import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.security.Principal;
@@ -31,6 +33,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.handler;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -393,6 +396,28 @@ class CheerControllerTest {
         ResponseEntity<ReportCaseRes> result = controller.reportPost(5L, req);
 
         assertThat(result.getBody()).isEqualTo(res);
+    }
+
+    @Test
+    @DisplayName("DB 컬럼 길이를 넘는 신고 증거 URL은 서비스 호출 전에 거부한다")
+    void reportPost_rejectsEvidenceUrlBeyondColumnLimit() throws Exception {
+        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+        validator.afterPropertiesSet();
+        try {
+            MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                    .setValidator(validator)
+                    .build();
+            String payload = "{\"reason\":\"OTHER\",\"evidenceUrl\":\"" + "x".repeat(1025) + "\"}";
+
+            mockMvc.perform(post("/api/cheer/posts/5/report")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isBadRequest());
+
+            verify(svc, never()).reportPost(eq(5L), any(ReportRequest.class));
+        } finally {
+            validator.destroy();
+        }
     }
 
     // ── comments ──

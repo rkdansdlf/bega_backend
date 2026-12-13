@@ -29,6 +29,8 @@ class GameRepositoryStageStartDateQueryIntegrationTest {
 
     private static final int PLAYOFF = 4;
     private static final int KOREAN_SERIES = 5;
+    /** DB 세션 타임존/실행 시각과 무관하게 결과가 고정되도록 쿼리에 바인딩하는 KST 기준 오늘. */
+    private static final LocalDate TODAY_KST = LocalDate.of(2026, 5, 20);
 
     @Autowired
     private GameRepository gameRepository;
@@ -62,9 +64,9 @@ class GameRepositoryStageStartDateQueryIntegrationTest {
         saveGame("20261018POKT0", LocalDate.of(2026, 10, 18), 20264, "COMPLETED");
         saveGame("20261026KSLG0", LocalDate.of(2026, 10, 26), 20265, "COMPLETED");
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(PLAYOFF, 2026))
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(PLAYOFF, 2026, TODAY_KST))
                 .contains(LocalDate.of(2026, 10, 18));
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026))
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026, TODAY_KST))
                 .contains(LocalDate.of(2026, 10, 26));
     }
 
@@ -77,11 +79,11 @@ class GameRepositoryStageStartDateQueryIntegrationTest {
         saveGame("20261024KSXX0", LocalDate.of(2026, 10, 24), 20265, "CANCELLED");
         saveGame("20261025KSXX0", LocalDate.of(2026, 10, 25), 20265, "SCHEDULED", false, null, null);
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026)).isEmpty();
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026, TODAY_KST)).isEmpty();
 
         saveGame("20261027KSLG0", LocalDate.of(2026, 10, 27), 20265, "live");
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026))
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2026, TODAY_KST))
                 .contains(LocalDate.of(2026, 10, 27));
     }
 
@@ -93,7 +95,7 @@ class GameRepositoryStageStartDateQueryIntegrationTest {
         saveGame("MOCK-KS-20251021", LocalDate.of(2025, 10, 21), 20255, "COMPLETED", false, 3, 2);
         saveGame("20251026KSLG0", LocalDate.of(2025, 10, 26), 20255, "COMPLETED");
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2025))
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2025, TODAY_KST))
                 .contains(LocalDate.of(2025, 10, 26));
     }
 
@@ -106,31 +108,31 @@ class GameRepositoryStageStartDateQueryIntegrationTest {
         saveGame("20251026KSSC0", LocalDate.of(2025, 10, 26), 20255, " scheduled ", false, 5, 1);
         saveGame("20251027KSLG0", LocalDate.of(2025, 10, 27), 20255, "COMPLETED");
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2025))
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, 2025, TODAY_KST))
                 .contains(LocalDate.of(2025, 10, 26));
     }
 
     @Test
     @DisplayName("점수가 있어도 아직 오지 않은 SCHEDULED 경기는 진행된 경기로 보지 않는다")
     void findFirstStartDateByTypeFromSeasonYear_ignoresFutureScheduledGameWithScores() {
-        int futureYear = LocalDate.now().getYear() + 1;
+        int futureYear = TODAY_KST.getYear() + 1;
         int seasonId = futureYear * 10 + KOREAN_SERIES;
         insertSeason(seasonId, futureYear, KOREAN_SERIES, null);
         saveGame(futureYear + "1026KSSC0", LocalDate.of(futureYear, 10, 26), seasonId, "SCHEDULED", false, 0, 0);
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, futureYear)).isEmpty();
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, futureYear, TODAY_KST)).isEmpty();
     }
 
     @Test
     @DisplayName("오늘 날짜의 SCHEDULED 0:0 경기는 사전 입력 점수일 수 있으므로 진행된 경기로 보지 않는다")
     void findFirstStartDateByTypeFromSeasonYear_ignoresTodayScheduledGameWithZeroScores() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = TODAY_KST;
         int seasonYear = today.getYear();
         int seasonId = seasonYear * 10 + KOREAN_SERIES;
         insertSeason(seasonId, seasonYear, KOREAN_SERIES, null);
         saveGame("TODAYKSSC0", today, seasonId, "SCHEDULED", false, 0, 0);
 
-        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, seasonYear)).isEmpty();
+        assertThat(gameRepository.findFirstStartDateByTypeFromSeasonYear(KOREAN_SERIES, seasonYear, TODAY_KST)).isEmpty();
     }
 
     @Test

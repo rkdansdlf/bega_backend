@@ -8,6 +8,7 @@ import com.example.cheerboard.storage.config.StorageConfig;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
 import com.example.auth.repository.UserRepository;
 import com.example.media.service.MediaObjectKeyGuard;
+import com.example.media.service.MediaBackfillReferenceCommitService;
 import com.example.profile.storage.dto.ProfileImageDto;
 import com.example.profile.storage.validator.ProfileImageValidator;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +19,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.net.URI;
 import java.util.Objects;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.UUID;
 
@@ -57,6 +62,7 @@ public class ProfileImageService {
     private final com.example.common.image.ImageOptimizationMetricsService metricsService;
     private final CacheManager cacheManager;
     private final MediaObjectKeyGuard mediaObjectKeyGuard;
+    private final MediaBackfillReferenceCommitService profileReferenceCommitService;
 
     /**
      * 프로필 이미지 업로드 (최적화된 트랜잭션 처리)
@@ -139,17 +145,18 @@ public class ProfileImageService {
                 throw new InternalServerBusinessException("PROFILE_IMAGE_URL_GENERATION_FAILED", "프로필 이미지 업로드 중 오류가 발생했습니다.");
             }
 
-            // 3. DB 업데이트 (트랜잭션 진입) -> URL이 아닌 경로(Key)를 저장
-            updateUserProfileImageUrls(userId, storagePath, uploadedFeedPath != null ? feedStoragePath : null);
-
-            // 4. 성공 시 기존 이미지 삭제 (Best effort)
-            // 기존 URL인 경우 (UserEntity에 저장된 값이 URL이었던 시절 데이터) -> 처리가 복잡하므로 path 추출 시도
-            if (oldProfileUrl != null && !oldProfileUrl.isEmpty()) {
-                deleteImageByUrl(oldProfileUrl, userId);
-            }
-            if (oldProfileFeedUrl != null && !oldProfileFeedUrl.isEmpty()) {
-                deleteImageByUrl(oldProfileFeedUrl, userId);
-            }
+            // 3. 경로 변경과 legacy 객체 정리 예약을 같은 DB 트랜잭션에 기록한다.
+            String profileFeedPath = uploadedFeedPath != null ? feedStoragePath : null;
+            List<String> legacyCleanupKeys = collectLegacyProfileCleanupKeys(
+                    userId, oldProfileUrl, oldProfileFeedUrl, storagePath, profileFeedPath);
+            profileReferenceCommitService.commitProfile(
+                    userId,
+                    oldProfileUrl,
+                    oldProfileFeedUrl,
+                    storagePath,
+                    profileFeedPath,
+                    false,
+                    legacyCleanupKeys);
 
             return Objects.requireNonNull(new ProfileImageDto(
                     userId,
@@ -575,18 +582,88 @@ public class ProfileImageService {
         }
     }
 
-    private void deleteImageByUrl(String url, Long ownerUserId) {
-        try {
-            String storagePath = extractStoragePathFromUrl(url);
-            if (storagePath != null && mediaObjectKeyGuard.canReadProfileKey(storagePath, ownerUserId, true)) {
-                storageStrategy.delete(config.getProfileBucket(), storagePath).block();
-                log.info("기존 프로필 이미지 삭제 완료: path={}", storagePath);
-            } else if (storagePath != null) {
-                log.warn("프로필 이미지 삭제 건너뜀: owner mismatch path={}", storagePath);
-            }
-        } catch (Exception e) {
-            log.warn("기존 프로필 이미지 삭제 실패 (계속 진행): {}", e.getMessage());
+    List<String> collectLegacyProfileCleanupKeys(
+            Long ownerUserId,
+            String oldProfilePath,
+            String oldFeedPath,
+            String newProfilePath,
+            String newFeedPath) {
+        Set<String> cleanupKeys = new LinkedHashSet<>();
+        collectLegacyProfileCleanupKey(ownerUserId, oldProfilePath, newProfilePath, newFeedPath, cleanupKeys);
+        collectLegacyProfileCleanupKey(ownerUserId, oldFeedPath, newProfilePath, newFeedPath, cleanupKeys);
+        return List.copyOf(cleanupKeys);
+    }
+
+    private void collectLegacyProfileCleanupKey(
+            Long ownerUserId,
+            String oldPathOrUrl,
+            String newProfilePath,
+            String newFeedPath,
+            Set<String> cleanupKeys) {
+        if (!StringUtils.hasText(oldPathOrUrl)) {
+            return;
         }
+        String storagePath = legacyProfileStoragePathForCleanup(oldPathOrUrl);
+        String ownedLegacyPrefix = "profiles/" + ownerUserId + "/";
+        if (!StringUtils.hasText(storagePath)
+                || !storagePath.startsWith(ownedLegacyPrefix)
+                || storagePath.equals(newProfilePath)
+                || storagePath.equals(newFeedPath)) {
+            return;
+        }
+        if (mediaObjectKeyGuard.canReadProfileKey(storagePath, ownerUserId, true)) {
+            cleanupKeys.add(storagePath);
+        }
+    }
+
+    private String legacyProfileStoragePathForCleanup(String pathOrUrl) {
+        String candidate = pathOrUrl.strip();
+        if (!isHttpUrl(candidate)) {
+            return normalizeProfileStoragePath(candidate);
+        }
+        try {
+            URI uri = URI.create(candidate);
+            if (!usesConfiguredStorageOrigin(uri)) {
+                return null;
+            }
+            String extracted = extractStoragePathFromUrl(uri.getRawPath());
+            return StringUtils.hasText(extracted) ? normalizeProfileStoragePath(extracted) : null;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private boolean usesConfiguredStorageOrigin(URI candidate) {
+        String configuredEndpoint = config.getS3Endpoint();
+        if (!StringUtils.hasText(configuredEndpoint)) {
+            return false;
+        }
+        try {
+            URI endpoint = URI.create(configuredEndpoint.strip());
+            return candidate.getUserInfo() == null
+                    && endpoint.getUserInfo() == null
+                    && candidate.getScheme() != null
+                    && candidate.getScheme().equalsIgnoreCase(endpoint.getScheme())
+                    && candidate.getHost() != null
+                    && endpoint.getHost() != null
+                    && candidate.getHost().equalsIgnoreCase(endpoint.getHost())
+                    && effectivePort(candidate) == effectivePort(endpoint);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        if ("https".equalsIgnoreCase(uri.getScheme())) {
+            return 443;
+        }
+        if ("http".equalsIgnoreCase(uri.getScheme())) {
+            return 80;
+        }
+        return -1;
     }
 
     private boolean isInternalProfileStorageReference(String path) {

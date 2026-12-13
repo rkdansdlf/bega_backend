@@ -1,13 +1,17 @@
 package com.example.cheerboard.dto;
 
 import com.example.cheerboard.domain.CheerPost;
+import com.example.cheerboard.validation.CheerContentBounds;
 import jakarta.validation.constraints.NotBlank;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
 
 public record CreatePostReq(String teamId,
                 // title removed
                 @NotBlank(message = "내용은 필수입니다.")
+                @CheerContentBounds
+                @Schema(description = "최대 5,000 Unicode code point 및 UTF-8 20KB", maxLength = 5000)
                 String content,
                 List<String> images,
                 String postType,

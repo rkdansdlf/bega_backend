@@ -21,7 +21,12 @@ import com.example.kbo.entity.GameEntity;
 import com.example.kbo.repository.PredictionStatsGameProjection;
 import com.example.kbo.service.LeagueStageResolver;
 import com.example.kbo.validation.BaseballDataIntegrityGuard;
+import com.example.kbo.validation.ManualBaseballDataOverrideService;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -289,7 +294,8 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
 
         PredictionStatsGameProjection g1 = mock(PredictionStatsGameProjection.class);
         PredictionStatsGameProjection g2 = mock(PredictionStatsGameProjection.class);
-        when(gameRepository.findPredictionStatsGameSummaries(eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList()))
+        when(gameRepository.findPredictionStatsGameSummaries(
+                eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList(), any(LocalDate.class)))
                 .thenReturn(List.of(g1, g2));
 
         // p1: voted "home", winner "home" → correct
@@ -323,7 +329,8 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
         when(firstGame.getWinner()).thenReturn("home");
         when(secondGame.getGameId()).thenReturn("SYNTHETIC-GAME-1");
         when(secondGame.getWinner()).thenReturn("away");
-        when(gameRepository.findPredictionStatsGameSummaries(eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList()))
+        when(gameRepository.findPredictionStatsGameSummaries(
+                eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList(), any(LocalDate.class)))
                 .thenReturn(List.of(firstGame, secondGame));
 
         UserPredictionStatsDto stats = predictionService.getUserStats(7L);
@@ -336,7 +343,7 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
         verify(predictionRepository).findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
                 eq(7L), eq(0L), eq(2L), any(Pageable.class));
         verify(gameRepository).findPredictionStatsGameSummaries(
-                eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList());
+                eq(List.of("SYNTHETIC-GAME-1", "SYNTHETIC-GAME-2")), anyList(), any(LocalDate.class));
         verify(predictionRepository, never()).findAllByUserIdOrderByCreatedAtDesc(any());
         verify(gameRepository, never()).findByGameIdIn(any());
     }
@@ -352,7 +359,7 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
                         LocalDateTime.of(2026, 1, 1, 0, 0).plusSeconds(id)))
                 .toList();
         stubStatsRows(9L, rows);
-        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList()))
+        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList(), any(LocalDate.class)))
                 .thenAnswer(invocation -> {
                     Collection<String> gameIds = invocation.getArgument(0);
                     assertThat(gameIds.size()).isLessThanOrEqualTo(500);
@@ -373,7 +380,7 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
                 eq(9L), eq(500L), eq(1_001L), any(Pageable.class));
         verify(predictionRepository).findStatsRowsByUserIdAfterIdAndIdAtMostOrderByIdAsc(
                 eq(9L), eq(1_000L), eq(1_001L), any(Pageable.class));
-        verify(gameRepository, times(3)).findPredictionStatsGameSummaries(anyCollection(), anyList());
+        verify(gameRepository, times(3)).findPredictionStatsGameSummaries(anyCollection(), anyList(), any(LocalDate.class));
     }
 
     @Test
@@ -388,7 +395,7 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
                         id == 1 ? base.plusDays(3) : id >= 501 ? base.plusDays(2) : base.plusSeconds(id)))
                 .toList();
         stubStatsRows(11L, rows);
-        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList()))
+        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList(), any(LocalDate.class)))
                 .thenAnswer(invocation -> {
                     Collection<String> gameIds = invocation.getArgument(0);
                     return gameIds.stream().map(gameId -> gameSummary(gameId, "home")).toList();
@@ -412,7 +419,7 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
                         LocalDateTime.of(2026, 1, 1, 0, 0).plusSeconds(id)))
                 .toList();
         stubStatsRows(10L, rows);
-        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList()))
+        when(gameRepository.findPredictionStatsGameSummaries(anyCollection(), anyList(), any(LocalDate.class)))
                 .thenAnswer(invocation -> {
                     Collection<String> gameIds = invocation.getArgument(0);
                     return gameIds.stream()
@@ -429,6 +436,41 @@ class PredictionServiceVoteTest extends PredictionServiceTestFixture {
         assertThat(stats.getCorrectPredictions()).isEqualTo(1);
         assertThat(stats.getAccuracy()).isEqualTo(50.0);
         assertThat(stats.getStreak()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("getUserStats passes KST date (2026-05-20) to repository at 2026-05-20T00:30+09:00 even with UTC clock")
+    void getUserStats_passesKstDateToGameRepositoryWhenClockIsUtc() {
+        Clock utcClockAtKstEarlyMorning = Clock.fixed(Instant.parse("2026-05-19T15:30:00Z"), ZoneOffset.UTC);
+        PredictionService clockBoundService = new PredictionService(
+                predictionRepository,
+                gameRepository,
+                gameMetadataRepository,
+                gameInningScoreRepository,
+                gameSummaryRepository,
+                voteFinalResultRepository,
+                userRepository,
+                new LeagueStageResolver(gameRepository),
+                baseballDataIntegrityGuard,
+                cacheManager,
+                transactionManager,
+                new ManualBaseballDataOverrideService(java.util.Set.of()),
+                utcClockAtKstEarlyMorning);
+
+        PredictionStatsRowProjection row = statsRow(
+                1L, "SYNTHETIC-GAME-1", "home", LocalDateTime.of(2026, 5, 19, 18, 30));
+        PredictionStatsGameProjection summary = gameSummary("SYNTHETIC-GAME-1", "home");
+        stubStatsRows(42L, List.of(row));
+        when(gameRepository.findPredictionStatsGameSummaries(
+                eq(List.of("SYNTHETIC-GAME-1")), anyList(), eq(LocalDate.of(2026, 5, 20))))
+                .thenReturn(List.of(summary));
+
+        UserPredictionStatsDto stats = clockBoundService.getUserStats(42L);
+
+        assertThat(stats.getTotalPredictions()).isEqualTo(1);
+        assertThat(stats.getCorrectPredictions()).isEqualTo(1);
+        verify(gameRepository).findPredictionStatsGameSummaries(
+                eq(List.of("SYNTHETIC-GAME-1")), anyList(), eq(LocalDate.of(2026, 5, 20)));
     }
 
     private void stubStatsRows(Long userId, List<PredictionStatsRowProjection> rows) {

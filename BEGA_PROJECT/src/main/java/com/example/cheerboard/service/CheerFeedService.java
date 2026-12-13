@@ -37,6 +37,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -366,12 +367,7 @@ public class CheerFeedService {
             throw new AuthenticationCredentialsNotFoundException("로그인이 필요합니다.");
         }
 
-        List<Long> followingIds = followService.getFollowingIds(me.getId());
-        if (followingIds.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, 0);
-        }
-
-        Specification<CheerPost> spec = authorIdIn(followingIds)
+        Specification<CheerPost> spec = followedBy(me.getId())
                 .and(visibleToViewer(me));
         Page<CheerPost> page = postRepo.findAll(spec, pageable);
         return buildPostSummaryPage(page, me);
@@ -459,9 +455,14 @@ public class CheerFeedService {
             if (queryText == null || queryText.isBlank()) {
                 return cb.conjunction();
             }
+            String escapedQuery = queryText.trim().toLowerCase(Locale.ROOT)
+                    .replace("!", "!!")
+                    .replace("%", "!%")
+                    .replace("_", "!_");
             return cb.like(
                     cb.lower(root.get("content").as(String.class)),
-                    "%" + queryText.trim().toLowerCase() + "%");
+                    "%" + escapedQuery + "%",
+                    '!');
         };
     }
 
@@ -473,6 +474,18 @@ public class CheerFeedService {
         return (root, query, cb) -> authorIds == null || authorIds.isEmpty()
                 ? cb.disjunction()
                 : root.get("author").get("id").in(authorIds);
+    }
+
+    private Specification<CheerPost> followedBy(Long followerId) {
+        return (root, query, cb) -> {
+            var followSubquery = query.subquery(Integer.class);
+            var followRoot = followSubquery.from(UserFollow.class);
+            followSubquery.select(cb.literal(1));
+            followSubquery.where(
+                    cb.equal(followRoot.get("id").get("followerId"), followerId),
+                    cb.equal(followRoot.get("id").get("followingId"), root.get("author").get("id")));
+            return cb.exists(followSubquery);
+        };
     }
 
     private Specification<CheerPost> visibleToViewer(UserEntity me) {
@@ -533,8 +546,8 @@ public class CheerFeedService {
     // --- Hot Post Logic ---
 
     private Page<PostSummaryRes> getGlobalHotPosts(Pageable pageable, PopularFeedAlgorithm algorithm, UserEntity me) {
-        int start = (int) pageable.getOffset();
-        int end = start + pageable.getPageSize() - 1;
+        long start = pageable.getOffset();
+        long end = start + pageable.getPageSize() - 1L;
         long totalElements = redisPostService.getHotListSize(algorithm);
 
         Set<Long> hotPostIds = redisPostService.getHotPostIds(start, end, algorithm);
@@ -596,10 +609,16 @@ public class CheerFeedService {
     private static final int HYBRID_HOT_FEED_CANDIDATE_CAP = 499;
 
     private Page<PostSummaryRes> getHybridHotPosts(Pageable pageable, UserEntity me) {
-        int start = (int) pageable.getOffset();
-        int end = start + pageable.getPageSize() - 1;
-        int candidateEnd = Math.min(HYBRID_HOT_FEED_CANDIDATE_CAP, end + 200);
+        long start = pageable.getOffset();
+        long end = start + pageable.getPageSize() - 1L;
+        if (start > HYBRID_HOT_FEED_CANDIDATE_CAP) {
+            return new PageImpl<>(
+                    Collections.emptyList(),
+                    pageable,
+                    redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY));
+        }
 
+        long candidateEnd = Math.min(HYBRID_HOT_FEED_CANDIDATE_CAP, end + 200L);
         Set<Long> candidateIds = redisPostService.getHotPostIds(0, candidateEnd, PopularFeedAlgorithm.TIME_DECAY);
         long totalElements = redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY);
         if (candidateIds.isEmpty()) {
@@ -685,8 +704,8 @@ public class CheerFeedService {
             return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
         }
 
-        int fromIndex = Math.min(start, scoredPosts.size());
-        int toIndex = Math.min(end + 1, scoredPosts.size());
+        int fromIndex = (int) Math.min(start, scoredPosts.size());
+        int toIndex = (int) Math.min(end + 1L, scoredPosts.size());
         if (fromIndex >= toIndex) { // Handle case where start is beyond size due to filtering
             return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
         }

@@ -47,6 +47,8 @@ public class AccountSecurityScheduler {
                 this::cleanupSecurityEvents);
         jobScheduler.scheduleRecurrently("account-deletion-finalizer", Cron.daily(4, 0),
                 this::finalizePendingDeletions);
+        jobScheduler.scheduleRecurrently("account-recovery-receipts-cleanup", "*/15 * * * *",
+                this::cleanupExpiredRecoveryReceipts);
         jobScheduler.scheduleRecurrently("account-deletion-stale-deferral-check", Cron.daily(5, 0),
                 this::checkStaleDeferredDeletions);
         jobScheduler.scheduleRecurrently("account-content-anonymization-retry", "*/10 * * * *",
@@ -84,6 +86,14 @@ public class AccountSecurityScheduler {
     @Job(name = "Finalize Pending Account Deletions")
     public void finalizePendingDeletions() {
         accountDeletionService.finalizeDueDeletions();
+    }
+
+    @Job(name = "Cleanup Expired Account Recovery Receipts")
+    public void cleanupExpiredRecoveryReceipts() {
+        int deleted = accountDeletionService.cleanupExpiredRecoveryReceipts(java.time.LocalDateTime.now());
+        if (deleted > 0) {
+            log.info("Cleaned expired account recovery receipts count={}", deleted);
+        }
     }
 
     @Job(name = "Retry Account Content Anonymization")

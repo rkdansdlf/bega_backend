@@ -423,6 +423,38 @@ class PayoutClaimServiceTest {
     }
 
     @Test
+    void claimRetryWithMissingPaymentTurnsDuePayoutIntoManualHold() {
+        PayoutTransaction payout = PayoutTransaction.builder()
+                .id(51L)
+                .paymentTransactionId(50L)
+                .sellerId(20L)
+                .status(SettlementStatus.REQUESTED)
+                .claimProtocol("SNAPSHOT_V1")
+                .retryCount(0)
+                .nextRetryAt(Instant.now().minusSeconds(1))
+                .build();
+        given(payoutTransactionRepository.findById(51L)).willReturn(Optional.of(payout));
+        given(paymentTransactionRepository.findByIdForUpdate(50L)).willReturn(Optional.empty());
+        given(payoutTransactionRepository.findByIdForUpdate(51L)).willReturn(Optional.of(payout));
+        given(payoutTransactionRepository.saveAndFlush(payout)).willReturn(payout);
+
+        PayoutClaimService.ClaimedPayout claimed = claimService.claimRetry(51L, true);
+
+        assertThat(claimed.payment()).isNull();
+        assertThat(claimed.action()).isEqualTo(PayoutClaimService.ClaimAction.NONE);
+        assertThat(payout.getStatus()).isEqualTo(SettlementStatus.REQUESTED);
+        assertThat(payout.getFailureCode()).isEqualTo(PayoutStateService.MANUAL_RECONCILIATION_FAILURE_CODE);
+        assertThat(payout.getNextRetryAt()).isNull();
+        verify(payoutTransactionRepository).saveAndFlush(payout);
+        verify(metricsService).recordPayout("manual_reconciliation");
+        verify(reconciliationCaseRecorder).record(
+                null,
+                null,
+                50L,
+                MateLinkReconciliationReasonCode.PAYMENT_TRANSACTION_MISSING);
+    }
+
+    @Test
     void providerPayloadIsDurablyBoundOnce() {
         PaymentTransaction payment = PaymentTransaction.builder().id(10L).build();
         PayoutTransaction payout = PayoutTransaction.builder()

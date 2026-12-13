@@ -7,6 +7,8 @@ import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.QueryHint;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -27,13 +29,19 @@ public interface PartyApplicationRepository extends JpaRepository<PartyApplicati
     // 파티별 신청 목록
     List<PartyApplication> findByPartyId(Long partyId);
 
+    Page<PartyApplication> findByPartyId(Long partyId, Pageable pageable);
+
     boolean existsByPartyId(Long partyId);
 
     // 신청자별 신청 목록
     List<PartyApplication> findByApplicantId(Long applicantId);
 
+    Page<PartyApplication> findByApplicantId(Long applicantId, Pageable pageable);
+
     // 파티별 승인된 신청 목록
     List<PartyApplication> findByPartyIdAndIsApprovedTrue(Long partyId);
+
+    Page<PartyApplication> findByPartyIdAndIsApprovedTrue(Long partyId, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "5000"))
@@ -55,8 +63,12 @@ public interface PartyApplicationRepository extends JpaRepository<PartyApplicati
     // 파티별 대기중인 신청 목록
     List<PartyApplication> findByPartyIdAndIsApprovedFalseAndIsRejectedFalse(Long partyId);
 
+    Page<PartyApplication> findByPartyIdAndIsApprovedFalseAndIsRejectedFalse(Long partyId, Pageable pageable);
+
     // 파티별 거절된 신청 목록
     List<PartyApplication> findByPartyIdAndIsRejectedTrue(Long partyId);
+
+    Page<PartyApplication> findByPartyIdAndIsRejectedTrue(Long partyId, Pageable pageable);
 
     // 특정 신청자의 특정 파티 신청 확인
     Optional<PartyApplication> findByPartyIdAndApplicantId(Long partyId, Long applicantId);

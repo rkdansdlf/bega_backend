@@ -18,6 +18,7 @@ import com.example.kbo.service.LeagueStageResolver;
 import com.example.kbo.validation.BaseballDataIntegrityGuard;
 import com.example.kbo.validation.ManualBaseballDataOverrideService;
 import com.example.common.config.CacheConfig;
+import com.example.common.exception.GlobalExceptionHandler;
 import com.example.prediction.MatchDto;
 import com.example.prediction.MatchRangePageResponseDto;
 import com.example.prediction.Prediction;
@@ -120,7 +121,9 @@ class PredictionQueryCountIntegrationTest {
     @BeforeEach
     void setUp() {
         jdbcTemplate = new JdbcTemplate(dataSource);
-        mockMvc = MockMvcBuilders.standaloneSetup(new PredictionController(predictionService, predictionRepository)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new PredictionController(predictionService, predictionRepository))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
         jdbcTemplate.execute("DROP TABLE IF EXISTS kbo_seasons");
         jdbcTemplate.execute("""
                 CREATE TABLE kbo_seasons (
@@ -256,6 +259,62 @@ class PredictionQueryCountIntegrationTest {
                 .andExpect(jsonPath("$.content[2].seriesGameNo").value(3));
 
         assertThat(statistics.getPrepareStatementCount()).isLessThanOrEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("matches range rejects windows over 31 days and pages outside 0..100 before querying")
+    void getMatchesByRangeApi_rejectsUnboundedRequestsBeforeDatabaseQuery() throws Exception {
+        Statistics statistics = HibernateQueryCountSupport.reset(entityManagerFactory);
+
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", "2026-04-01")
+                        .param("endDate", "2026-05-02")
+                        .param("withMeta", "false"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MATCH_RANGE"));
+        assertThat(statistics.getPrepareStatementCount()).isZero();
+
+        statistics = HibernateQueryCountSupport.reset(entityManagerFactory);
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", "2026-04-01")
+                        .param("endDate", "2026-05-02")
+                        .param("withMeta", "true"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MATCH_RANGE"));
+        assertThat(statistics.getPrepareStatementCount()).isZero();
+
+        statistics = HibernateQueryCountSupport.reset(entityManagerFactory);
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", "2026-04-01")
+                        .param("endDate", "2026-04-01")
+                        .param("page", "-1")
+                        .param("withMeta", "false"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MATCH_PAGE"));
+        assertThat(statistics.getPrepareStatementCount()).isZero();
+
+        statistics = HibernateQueryCountSupport.reset(entityManagerFactory);
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", "2026-04-01")
+                        .param("endDate", "2026-04-01")
+                        .param("page", "101")
+                        .param("withMeta", "true"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_MATCH_PAGE"));
+        assertThat(statistics.getPrepareStatementCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("matches range accepts the maximum 31 calendar-day window and page 100")
+    void getMatchesByRangeApi_acceptsRangeAndPageBoundaries() throws Exception {
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", "2026-04-01")
+                        .param("endDate", "2026-05-01")
+                        .param("page", "100")
+                        .param("size", "500")
+                        .param("withMeta", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test

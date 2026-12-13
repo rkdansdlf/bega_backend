@@ -3,12 +3,15 @@ package com.example.prediction;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -173,5 +176,126 @@ class PredictionControllerBoundsTest {
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("MATCH_NOT_FOUND"))
                 .andExpect(jsonPath("$.message").value("경기 정보를 찾을 수 없습니다."));
+    }
+
+    @Test
+    void getMatchesByRangeRejectsInvalidDatesAndPagesBeforeServiceForBothResponses() throws Exception {
+        PredictionService predictionService = mock(PredictionService.class);
+        PredictionRepository predictionRepository = mock(PredictionRepository.class);
+        PredictionController controller = new PredictionController(predictionService, predictionRepository);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        String[][] invalidRequests = {
+                {"2026-01-02", "2026-01-01", "0", "INVALID_MATCH_RANGE"},
+                {"2026-01-01", "2026-02-01", "0", "INVALID_MATCH_RANGE"},
+                {"2026-01-01", "2026-01-31", "-1", "INVALID_MATCH_PAGE"},
+                {"2026-01-01", "2026-01-31", "101", "INVALID_MATCH_PAGE"}
+        };
+
+        for (String[] invalidRequest : invalidRequests) {
+            for (boolean withMeta : new boolean[] {false, true}) {
+                var request = get("/api/matches/range")
+                        .param("startDate", invalidRequest[0])
+                        .param("endDate", invalidRequest[1])
+                        .param("page", invalidRequest[2]);
+                if (withMeta) {
+                    request.param("withMeta", "true");
+                }
+
+                mockMvc.perform(request)
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(invalidRequest[3]));
+            }
+        }
+
+        verifyNoInteractions(predictionService, predictionRepository);
+    }
+
+    @Test
+    void getMatchesByRangeAcceptsThirtyOneDaysAndMaximumPage() throws Exception {
+        PredictionService predictionService = mock(PredictionService.class);
+        PredictionRepository predictionRepository = mock(PredictionRepository.class);
+        PredictionController controller = new PredictionController(predictionService, predictionRepository);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        LocalDate startDate = LocalDate.of(2026, 1, 1);
+        LocalDate endDate = LocalDate.of(2026, 1, 31);
+        when(predictionService.getMatchesByDateRange(startDate, endDate, true, 100, 100))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/matches/range")
+                        .param("startDate", startDate.toString())
+                        .param("endDate", endDate.toString())
+                        .param("page", "100"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(predictionService).getMatchesByDateRange(startDate, endDate, true, 100, 100);
+    }
+
+    @Test
+    void getMatchesByRangeAcceptsSpringMatrixParameterPath() throws Exception {
+        PredictionService predictionService = mock(PredictionService.class);
+        PredictionRepository predictionRepository = mock(PredictionRepository.class);
+        PredictionController controller = new PredictionController(predictionService, predictionRepository);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        LocalDate startDate = LocalDate.of(2026, 4, 1);
+        LocalDate endDate = LocalDate.of(2026, 4, 1);
+        when(predictionService.getMatchesByDateRange(startDate, endDate, true, 0, 100))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/matches/range;v=1")
+                        .param("startDate", startDate.toString())
+                        .param("endDate", endDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(predictionService).getMatchesByDateRange(startDate, endDate, true, 0, 100);
+    }
+
+    @Test
+    void getMatchesByRangeAcceptsPercentEncodedPathSegment() throws Exception {
+        PredictionService predictionService = mock(PredictionService.class);
+        PredictionRepository predictionRepository = mock(PredictionRepository.class);
+        PredictionController controller = new PredictionController(predictionService, predictionRepository);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        LocalDate date = LocalDate.of(2026, 4, 1);
+        when(predictionService.getMatchesByDateRange(date, date, true, 0, 100))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get(java.net.URI.create("/api/matches/%72ange"))
+                        .param("startDate", date.toString())
+                        .param("endDate", date.toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(predictionService).getMatchesByDateRange(date, date, true, 0, 100);
+    }
+
+    @Test
+    void getMatchesByRangeAcceptsEncodedSlashInsideMatrixParameter() throws Exception {
+        PredictionService predictionService = mock(PredictionService.class);
+        PredictionRepository predictionRepository = mock(PredictionRepository.class);
+        PredictionController controller = new PredictionController(predictionService, predictionRepository);
+        MockMvc mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        LocalDate date = LocalDate.of(2026, 4, 1);
+        when(predictionService.getMatchesByDateRange(date, date, true, 0, 100))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get(java.net.URI.create("/api/matches/range;v=1%2F2"))
+                        .param("startDate", date.toString())
+                        .param("endDate", date.toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(predictionService).getMatchesByDateRange(date, date, true, 0, 100);
     }
 }

@@ -17,7 +17,15 @@ import com.example.BegaDiary.Entity.BegaDiary.DiaryType;
 import com.example.BegaDiary.Entity.BegaDiary.DiaryWinning;
 import com.example.auth.entity.UserEntity;
 
-public interface BegaDiaryRepository extends JpaRepository<BegaDiary, Long> {
+public interface BegaDiaryRepository extends JpaRepository<BegaDiary, Long>, DiaryPhotoReferenceLookup {
+
+       @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+       @Query("select d from BegaDiary d where d.id = :id")
+       Optional<BegaDiary> findByIdForUpdate(@Param("id") Long id);
+
+       @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+       @Query("select d from BegaDiary d where d.id = :id and d.user.id = :userId")
+       Optional<BegaDiary> findOwnedByIdForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
        Optional<BegaDiary> findByDiaryDate(LocalDate diaryDate);
 

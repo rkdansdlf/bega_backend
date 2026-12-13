@@ -1,7 +1,7 @@
 package com.example.common.ratelimit;
 
-import com.example.common.web.ClientIpBucket;
 import com.example.common.exception.RateLimitExceededException;
+import com.example.common.web.ClientIpBucket;
 import com.example.common.web.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -88,7 +88,9 @@ public class RateLimitAspect {
         String clientIdentifier;
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 
-        if (auth != null && auth.isAuthenticated() && !auth.getPrincipal().equals("anonymousUser")) {
+        if (annotation.ipOnly()) {
+            clientIdentifier = ClientIpBucket.of(clientIpResolver.resolveOrUnknown(request));
+        } else if (auth != null && auth.isAuthenticated() && !auth.getPrincipal().equals("anonymousUser")) {
             clientIdentifier = auth.getName(); // Email or Username
         } else {
             clientIdentifier = ClientIpBucket.of(clientIpResolver.resolveOrUnknown(request));

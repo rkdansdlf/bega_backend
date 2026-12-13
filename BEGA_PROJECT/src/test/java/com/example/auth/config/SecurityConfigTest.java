@@ -2,6 +2,7 @@ package com.example.auth.config;
 
 import com.example.ai.config.AiServiceSettings;
 import com.example.ai.filter.AiProxyRequestLimitFilter;
+import com.example.auth.ratelimit.RateLimitFilter;
 import com.example.common.config.AllowedOriginResolver;
 import com.example.admin.controller.AdminController;
 import org.junit.jupiter.api.DisplayName;
@@ -269,6 +270,19 @@ class SecurityConfigTest {
 
         FilterRegistrationBean<AiProxyRequestLimitFilter> registration =
                 securityConfig.aiProxyRequestLimitFilterRegistration(filter);
+
+        assertThat(registration.isEnabled()).isFalse();
+        assertThat(registration.getFilter()).isSameAs(filter);
+    }
+
+    @Test
+    @DisplayName("rate-limit filter is registered only in the Spring Security chain")
+    void rateLimitFilterRegistration_disablesServletAutoRegistration() {
+        SecurityConfig securityConfig = newSecurityConfig("dev");
+        RateLimitFilter filter = mock(RateLimitFilter.class);
+
+        FilterRegistrationBean<RateLimitFilter> registration =
+                securityConfig.rateLimitFilterRegistration(filter);
 
         assertThat(registration.isEnabled()).isFalse();
         assertThat(registration.getFilter()).isSameAs(filter);

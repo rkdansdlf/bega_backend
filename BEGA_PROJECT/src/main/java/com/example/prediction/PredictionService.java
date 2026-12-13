@@ -24,6 +24,7 @@ import com.example.kbo.validation.ManualBaseballDataRequest;
 import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import com.example.kbo.util.GameStatusResolver;
 import com.example.kbo.util.KboTeamCodePolicy;
+import com.example.kbo.util.KstDates;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -42,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -81,6 +83,8 @@ public class PredictionService {
     private final ManualBaseballDataOverrideService manualBaseballDataOverrideService;
     private final CacheManager cacheManager;
     private final PlatformTransactionManager transactionManager;
+    /** KST 기준 "오늘"을 쿼리 파라미터로 바인딩할 때 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock. */
+    private final Clock clock;
     private static final Set<String> BLOCKED_VOTE_STATUSES = Set.of(
             "COMPLETED",
             "CANCELLED",
@@ -96,6 +100,8 @@ public class PredictionService {
     private static final int MAX_INNING_SCORE_ROWS = 40;
     private static final int PREDICTION_STATS_BATCH_SIZE = 500;
     private static final int PREDICTION_STATS_STREAK_LIMIT = 50;
+    private static final int MAX_MATCH_RANGE_DAYS = 31;
+    private static final int MAX_MATCH_RANGE_PAGE = 100;
     private static final long MAX_SNAPSHOT_SYNC_RANGE_DAYS = 31;
 
     private static final Comparator<CompletedPredictionStatsRow> RECENT_COMPLETED_PREDICTION_ORDER =
@@ -126,6 +132,37 @@ public class PredictionService {
             CacheManager cacheManager,
             @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
             ManualBaseballDataOverrideService manualBaseballDataOverrideService) {
+        this(
+                predictionRepository,
+                gameRepository,
+                gameMetadataRepository,
+                gameInningScoreRepository,
+                gameSummaryRepository,
+                voteFinalResultRepository,
+                userRepository,
+                leagueStageResolver,
+                baseballDataIntegrityGuard,
+                cacheManager,
+                transactionManager,
+                manualBaseballDataOverrideService,
+                Clock.systemUTC());
+    }
+
+    PredictionService(
+            PredictionRepository predictionRepository,
+            GameRepository gameRepository,
+            GameMetadataRepository gameMetadataRepository,
+            GameInningScoreRepository gameInningScoreRepository,
+            GameSummaryRepository gameSummaryRepository,
+            VoteFinalResultRepository voteFinalResultRepository,
+            com.example.auth.repository.UserRepository userRepository,
+            LeagueStageResolver leagueStageResolver,
+            BaseballDataIntegrityGuard baseballDataIntegrityGuard,
+            CacheManager cacheManager,
+            PlatformTransactionManager transactionManager,
+            ManualBaseballDataOverrideService manualBaseballDataOverrideService,
+            Clock clock) {
+        this.clock = clock == null ? Clock.systemUTC() : clock;
         this.predictionRepository = predictionRepository;
         this.gameRepository = gameRepository;
         this.gameMetadataRepository = gameMetadataRepository;
@@ -223,7 +260,9 @@ public class PredictionService {
             CanonicalAdjacentGameDatesProjection adjacentDates =
                     gameRepository.findCanonicalAdjacentGameDates(targetDate, QUERYABLE_TEAM_CODES);
             if (hasCanonicalAdjacentDate(adjacentDates)) {
-                return List.of();
+                List<MatchDto> emptyResult = List.of();
+                cacheSuccessfulRange(successCacheKey, emptyResult);
+                return emptyResult;
             }
         }
         List<MatchRangeProjection> displayableMatches;
@@ -1009,9 +1048,17 @@ public class PredictionService {
             throw new IllegalArgumentException("시작일은 종료일보다 이전이어야 합니다.");
         }
 
+        if (ChronoUnit.DAYS.between(startDate, endDate) >= MAX_MATCH_RANGE_DAYS) {
+            throw new IllegalArgumentException("한 번에 최대 31일까지만 조회할 수 있습니다.");
+        }
+
+        if (page < 0 || page > MAX_MATCH_RANGE_PAGE) {
+            throw new IllegalArgumentException("페이지는 0부터 100까지만 요청할 수 있습니다.");
+        }
+
         LocalDate today = LocalDate.now();
         Pageable pageable = PageRequest.of(
-                Math.max(0, page),
+                page,
                 Math.max(1, Math.min(500, pageSize))
         );
         LocalDate effectiveStartDate = includePast ? startDate : (startDate.isBefore(today) ? today : startDate);
@@ -1933,7 +1980,7 @@ public class PredictionService {
         }
 
         List<PredictionStatsGameProjection> loadedGames = gameRepository
-                .findPredictionStatsGameSummaries(gameIds, QUERYABLE_TEAM_CODES);
+                .findPredictionStatsGameSummaries(gameIds, QUERYABLE_TEAM_CODES, KstDates.today(clock));
         return loadedGames.stream()
                 .collect(Collectors.toMap(
                         PredictionStatsGameProjection::getGameId,

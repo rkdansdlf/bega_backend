@@ -1,5 +1,6 @@
 package com.example.stadium.service;
 
+import com.example.auth.repository.UserRepository;
 import com.example.stadium.dto.PlaceDto;
 import com.example.stadium.dto.StadiumDto;
 import com.example.stadium.dto.StadiumDetailDto;
@@ -27,6 +28,7 @@ public class StadiumService {
 
     private final StadiumRepository stadiumRepository;
     private final PlaceRepository placeRepository;
+    private final UserRepository userRepository;
     private final UserStadiumFavoriteRepository favoriteRepository;
 
     @Cacheable(value = STADIUMS, key = "'all'")
@@ -98,6 +100,8 @@ public class StadiumService {
     // 묶이는 지점이 없다.
     @Transactional
     public void addFavorite(Long userId, String stadiumId) {
+        // 사용자 행을 잠가 같은 사용자의 동시 추가 요청을 직렬화한다.
+        userRepository.findByIdForWrite(userId);
         if (!favoriteRepository.existsByUserIdAndStadiumId(userId, stadiumId)) {
             favoriteRepository.save(new UserStadiumFavorite(userId, stadiumId));
         }

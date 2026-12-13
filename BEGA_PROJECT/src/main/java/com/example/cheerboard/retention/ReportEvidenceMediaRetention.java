@@ -241,6 +241,12 @@ public class ReportEvidenceMediaRetention {
         this.updatedAt = now;
     }
 
+    public void markReferenceDetectedAfterDelete(LocalDateTime now) {
+        releaseDeleteClaim(now);
+        markReviewRequired(now);
+        this.lastError = "REFERENCE_DETECTED_AFTER_DELETE";
+    }
+
     public void markDeleted(LocalDateTime now) {
         this.status = ReportEvidenceMediaStatus.DELETED;
         this.deletedAt = now;

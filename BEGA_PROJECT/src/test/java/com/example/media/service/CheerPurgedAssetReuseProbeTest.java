@@ -97,7 +97,9 @@ class CheerPurgedAssetReuseProbeTest {
                 mock(com.example.common.image.ImageUtil.class),
                 mock(com.example.common.image.ImageOptimizationMetricsService.class),
                 mock(com.example.auth.service.PublicVisibilityVerifier.class),
-                mock(MediaObjectKeyGuard.class), individualMediaDeletion, transactionManager, assets, links);
+                mock(MediaObjectKeyGuard.class), individualMediaDeletion, transactionManager, assets, links,
+                mock(com.example.cheerboard.storage.service.CheerPostPurgeReferenceGuard.class),
+                mock(DiaryDirectMediaUploadService.class));
 
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             assertThat(users.findById(ids[1]).orElseThrow().isPendingDeletion()).isFalse();

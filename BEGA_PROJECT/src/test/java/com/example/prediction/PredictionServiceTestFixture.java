@@ -90,7 +90,7 @@ abstract class PredictionServiceTestFixture {
         );
         lenient().when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(anyInt(), anyInt()))
                 .thenReturn(Optional.empty());
-        lenient().when(gameRepository.findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt()))
+        lenient().when(gameRepository.findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt(), any(LocalDate.class)))
                 .thenReturn(Optional.empty());
         lenient().when(gameRepository.findLeagueTypeCodeBySeasonId(anyInt()))
                 .thenReturn(Optional.empty());

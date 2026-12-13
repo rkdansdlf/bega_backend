@@ -295,7 +295,7 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
         assertThat(matches.get(0).getGameId()).isEqualTo("202605050001");
         verify(gameRepository, never()).findByGameDate(targetDate);
         verify(gameRepository, never()).findConfiguredStartDateByTypeFromSeasonYear(anyInt(), anyInt());
-        verify(gameRepository, never()).findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt());
+        verify(gameRepository, never()).findFirstStartDateByTypeFromSeasonYear(anyInt(), anyInt(), any(LocalDate.class));
     }
 
     @Test
@@ -320,6 +320,26 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
                 eq("prediction.matches_by_date"),
                 eq(targetDate),
                 anyList());
+    }
+
+    @Test
+    void getMatchesByDateShouldCacheCanonicalOffDayEmptyResponse() {
+        LocalDate targetDate = LocalDate.of(2026, 4, 27);
+        CanonicalAdjacentGameDatesProjection adjacentDates = mock(CanonicalAdjacentGameDatesProjection.class);
+
+        when(gameRepository.findCanonicalRangeProjectionByGameDate(eq(targetDate), anyList()))
+                .thenReturn(List.of());
+        when(adjacentDates.getPrevDate()).thenReturn(targetDate.minusDays(1));
+        when(gameRepository.findCanonicalAdjacentGameDates(eq(targetDate), anyList()))
+                .thenReturn(adjacentDates);
+
+        List<MatchDto> first = predictionService.getMatchesByDate(targetDate);
+        List<MatchDto> second = predictionService.getMatchesByDate(targetDate);
+
+        assertThat(first).isEmpty();
+        assertThat(second).isEmpty();
+        verify(gameRepository, times(1)).findCanonicalRangeProjectionByGameDate(eq(targetDate), anyList());
+        verify(gameRepository, times(1)).findCanonicalAdjacentGameDates(eq(targetDate), anyList());
     }
 
     @Test
@@ -395,7 +415,7 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
                 org.mockito.ArgumentMatchers.eq(targetDate),
                 org.mockito.ArgumentMatchers.anyList()))
                 .thenReturn(List.of(postseason));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(5, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(5), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 26)));
 
         List<MatchDto> matches = predictionService.getMatchesByDate(targetDate);
@@ -414,9 +434,9 @@ class PredictionServiceMatchQueryTest extends PredictionServiceTestFixture {
                 org.mockito.ArgumentMatchers.eq(targetDate),
                 org.mockito.ArgumentMatchers.anyList()))
                 .thenReturn(List.of(inflated));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(4, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(4), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 18)));
-        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(5, 2025))
+        when(gameRepository.findFirstStartDateByTypeFromSeasonYear(eq(5), eq(2025), any(LocalDate.class)))
                 .thenReturn(Optional.of(LocalDate.of(2025, 10, 26)));
 
         List<MatchDto> matches = predictionService.getMatchesByDate(targetDate);
