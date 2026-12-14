@@ -388,6 +388,23 @@ class EmailServiceTest {
                 .doesNotContain("?token=", "&token=");
     }
 
+    @Test
+    void signupVerificationEmailDoesNotClaimLoginIsBlockedBeforeVerification() {
+        // 인증 강제는 APP_AUTH_EMAIL_VERIFICATION_REQUIRED 로 켜고 끄므로(기본 false), 메일이 "로그인할 수 없다"고
+        // 단정하면 플래그가 꺼진 동안은 사실과 다르다. 그 안내는 메일 본문에 넣지 않는다.
+        EmailService emailService = createEnabledEmailService(objectProvider(null));
+        String protectedToken = tokenCipher().encrypt(EmailJobTokenCipher.Purpose.EMAIL_VERIFICATION, "token");
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+
+        emailService.sendSignupVerificationEmailJob("user@example.test", protectedToken, 1440L);
+
+        verify(mailSender).send(messageCaptor.capture());
+        String text = messageCaptor.getValue().getText();
+        assertThat(text)
+                .doesNotContain("로그인할 수 없")
+                .contains("24시간 동안 한 번만 사용할 수 있습니다.\n\n본인이 가입하지 않았다면");
+    }
+
     private EmailService createEnabledEmailService(ObjectProvider<JobScheduler> provider) {
         EmailService emailService = new EmailService(mailSender, gateway(provider), tokenCipher(), true);
         ReflectionTestUtils.setField(emailService, "frontendUrl", "https://frontend.test");

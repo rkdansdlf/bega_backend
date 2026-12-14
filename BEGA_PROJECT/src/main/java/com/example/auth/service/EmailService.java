@@ -270,8 +270,7 @@ public class EmailService {
                 "안녕하세요,\n\n"
                         + "BEGA 회원가입을 완료하려면 아래 링크를 열어 이메일 주소를 인증해주세요:\n"
                         + verificationLink + "\n\n"
-                        + "이 링크는 " + describeTtl(ttlMinutes) + " 동안 한 번만 사용할 수 있습니다.\n"
-                        + "인증 전에는 로그인할 수 없습니다.\n\n"
+                        + "이 링크는 " + describeTtl(ttlMinutes) + " 동안 한 번만 사용할 수 있습니다.\n\n"
                         + "본인이 가입하지 않았다면 이 이메일을 무시해주세요.\n\n"
                         + "감사합니다.\n"
                         + "BEGA 팀");
