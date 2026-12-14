@@ -38,7 +38,7 @@ public class ReissueService {
             HttpServletRequest request,
             Consumer<ReissuedTokens> tokenDelivery) {
         if (refreshToken == null) {
-            throw rejectBadRequest("REFRESH_TOKEN_MISSING", "Refresh Token이 없습니다.", request, null, null);
+            throw rejectBadRequest("REFRESH_TOKEN_MISSING", "Refresh Token이 없습니다.", request, null);
         }
 
         String tokenType;
@@ -48,22 +48,22 @@ public class ReissueService {
             userId = jwtUtil.getUserId(refreshToken);
         } catch (Exception exception) {
             throw rejectBadRequest(
-                    "INVALID_REFRESH_TOKEN", "유효하지 않은 Refresh Token입니다.", request, null, null);
+                    "INVALID_REFRESH_TOKEN", "유효하지 않은 Refresh Token입니다.", request, null);
         }
         if (!"refresh".equals(tokenType)) {
             throw rejectBadRequest(
-                    "INVALID_REFRESH_TOKEN_TYPE", "유효하지 않은 Refresh Token 타입입니다.", request, null, null);
+                    "INVALID_REFRESH_TOKEN_TYPE", "유효하지 않은 Refresh Token 타입입니다.", request, null);
         }
 
         if (userId == null) {
             throw rejectBadRequest(
-                    "INVALID_REFRESH_TOKEN", "유효하지 않은 Refresh Token입니다.", request, null, null);
+                    "INVALID_REFRESH_TOKEN", "유효하지 않은 Refresh Token입니다.", request, null);
         }
 
         UserEntity user = userRepository.findByIdForWrite(userId).orElse(null);
         Integer tokenVersion = jwtUtil.getTokenVersion(refreshToken);
         if (!isAuthoritativeRefreshUser(user, userId, tokenVersion)) {
-            logReissueReject("INVALID_AUTHOR", request, null, userId);
+            logReissueReject("INVALID_AUTHOR", request, userId);
             throw new InvalidAuthorException("계정 정보가 유효하지 않습니다. 다시 로그인해주세요.");
         }
 
@@ -78,7 +78,7 @@ public class ReissueService {
                 log.warn("Expired refresh token cleanup skipped: {}", exception.getMessage(), exception);
             }
             throw rejectBadRequest(
-                    "REFRESH_TOKEN_EXPIRED", "Refresh Token이 만료되었습니다.", request, null, null);
+                    "REFRESH_TOKEN_EXPIRED", "Refresh Token이 만료되었습니다.", request, null);
         }
 
         String tokenDigest = refreshTokenDigestService.digest(refreshToken);
@@ -92,7 +92,7 @@ public class ReissueService {
                 if (marker.userId() == null || !userId.equals(marker.userId())) {
                     authSecurityMonitoringService.recordRefreshReissueReject(
                             RefreshTokenRevokeFailedException.CODE);
-                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, null, userId);
+                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, userId);
                     throw new RefreshTokenRevokeFailedException();
                 }
 
@@ -109,35 +109,34 @@ public class ReissueService {
                         && !signedSessionId.equals(mappedSessionId)) {
                     authSecurityMonitoringService.recordRefreshReissueReject(
                             RefreshTokenRevokeFailedException.CODE);
-                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, null, userId);
+                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, userId);
                     throw new RefreshTokenRevokeFailedException();
                 }
-                RefreshTokenRevocationService.RevokedRefreshSessions revokedSessions;
                 try {
-                    revokedSessions = refreshTokenRevocationService.revokeSessionAfterReuse(userId, sessionId);
+                    refreshTokenRevocationService.revokeSessionAfterReuse(userId, sessionId);
                 } catch (RefreshTokenRevokeFailedException exception) {
                     authSecurityMonitoringService.recordRefreshReissueReject(RefreshTokenRevokeFailedException.CODE);
-                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, null, userId);
+                    logReissueReject(RefreshTokenRevokeFailedException.CODE, request, userId);
                     throw exception;
                 }
                 authSecurityMonitoringService.recordRefreshReissueReject("REFRESH_TOKEN_REUSE_DETECTED");
-                logReissueReject("REFRESH_TOKEN_REUSE_DETECTED", request, revokedSessions.email(), userId);
+                logReissueReject("REFRESH_TOKEN_REUSE_DETECTED", request, userId);
                 throw new RefreshTokenReuseDetectedException();
             }
             if (marker != null) {
                 authSecurityMonitoringService.recordRefreshReissueReject(
                         RefreshTokenRevokeFailedException.CODE);
-                logReissueReject(RefreshTokenRevokeFailedException.CODE, request, null, userId);
+                logReissueReject(RefreshTokenRevokeFailedException.CODE, request, userId);
                 throw new RefreshTokenRevokeFailedException();
             }
             throw rejectBadRequest(
-                    "REFRESH_TOKEN_NOT_FOUND", "잘못된 Refresh Token입니다.", request, null, userId);
+                    "REFRESH_TOKEN_NOT_FOUND", "잘못된 Refresh Token입니다.", request, userId);
         }
 
         boolean belongsToLockedUser = matchedTokens.stream()
                 .allMatch(token -> user.getEmail().equalsIgnoreCase(token.getEmail()));
         if (!belongsToLockedUser) {
-            logReissueReject("INVALID_AUTHOR", request, null, userId);
+            logReissueReject("INVALID_AUTHOR", request, userId);
             throw new InvalidAuthorException("계정 정보가 유효하지 않습니다. 다시 로그인해주세요.");
         }
 
@@ -177,20 +176,19 @@ public class ReissueService {
             String code,
             String message,
             HttpServletRequest request,
-            String email,
             Long userId) {
-        logReissueReject(code, request, email, userId);
+        logReissueReject(code, request, userId);
         authSecurityMonitoringService.recordRefreshReissueReject(code);
         return new BadRequestBusinessException(code, message);
     }
 
-    private void logReissueReject(String code, HttpServletRequest request, String ignoredEmail, Long userId) {
+    private void logReissueReject(String code, HttpServletRequest request, Long userId) {
         AuthSessionMetadataResolver.SessionMetadata metadata = authSessionService.resolveRequestMetadata(request);
         boolean hasRefreshCookie = authSessionService.extractRefreshToken(request) != null;
         String requestUri = request != null ? request.getRequestURI() : "unknown";
         String origin = request != null ? request.getHeader("Origin") : null;
         log.warn(
-                "security_event=REFRESH_REISSUE_REJECT code={} requestUri={} hasRefreshCookie={} email=[REDACTED] userId={} origin={} deviceType={} browser={} os={} ip={}",
+                "security_event=REFRESH_REISSUE_REJECT code={} requestUri={} hasRefreshCookie={} email=[REDACTED] userId={} origin={} deviceType={} browser={} os={} ip=[REDACTED]",
                 code,
                 requestUri,
                 hasRefreshCookie,
@@ -198,8 +196,7 @@ public class ReissueService {
                 origin,
                 metadata.deviceType(),
                 metadata.browser(),
-                metadata.os(),
-                metadata.ip());
+                metadata.os());
     }
 
     private boolean isAuthoritativeRefreshUser(UserEntity user, Long userId, Integer tokenVersionInToken) {

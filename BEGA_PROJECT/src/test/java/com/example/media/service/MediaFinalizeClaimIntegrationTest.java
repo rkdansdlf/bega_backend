@@ -37,6 +37,7 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -48,14 +49,15 @@ import reactor.core.publisher.Mono;
     "spring.jpa.hibernate.ddl-auto=create-drop",
     "spring.flyway.enabled=false"
 })
-@Import({MediaFinalizeClaimService.class, MediaFinalizeAttemptCleanupService.class, MediaLinkService.class})
+@Import({MediaFinalizeClaimService.class, MediaFinalizeAttemptCleanupService.class, MediaLinkService.class,
+        MediaCleanupReferenceGuard.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class MediaFinalizeClaimIntegrationTest {
 
     @Autowired
     private MediaAssetRepository mediaAssetRepository;
 
-    @Autowired
+    @MockitoSpyBean
     private MediaFinalizeAttemptRepository finalizeAttemptRepository;
 
     @Autowired
@@ -82,9 +84,264 @@ class MediaFinalizeClaimIntegrationTest {
 
     @BeforeEach
     void clearAssets() {
+        when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        when(storageConfig.getDiaryBucket()).thenReturn("synthetic-bucket");
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
         links.deleteAll();
         finalizeAttemptRepository.deleteAll();
         mediaAssetRepository.deleteAll();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"pending", "cleanup", "historical-cleanup"})
+    void profileFeedBackfillCanRetryAfterAnAbandonedDerivative(String state) throws Exception {
+        var primary = mediaAssetRepository.saveAndFlush(MediaAsset.builder().ownerUserId(24L).domain(MediaDomain.PROFILE)
+                .status(MediaAssetStatus.READY).objectKey("media/profile/24/existing.webp")
+                .stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY).declaredContentType("image/webp")
+                .declaredBytes(3L).declaredWidth(20).declaredHeight(20).uploadExpiresAt(LocalDateTime.now()).build());
+        var pending = mediaAssetRepository.saveAndFlush(MediaAsset.builder().ownerUserId(24L).domain(MediaDomain.PROFILE)
+                .status(MediaAssetStatus.PENDING).stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
+                .declaredContentType("image/webp").declaredBytes(3L).declaredWidth(20).declaredHeight(20)
+                .uploadExpiresAt(LocalDateTime.now()).derivedFrom(primary).build());
+        var images = org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class);
+        byte[] source = {1, 2, 3};
+        byte[] feed = {4, 5, 6};
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
+        when(storageStrategy.download("profile-bucket", primary.getObjectKey()))
+                .thenReturn(Mono.just(new com.example.cheerboard.storage.strategy.StoredObject(source, "image/webp")));
+        when(images.processFeedProfileImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_profile_feed")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(feed, "image/webp", "webp"));
+        when(images.getImageDimension(feed)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(5, 5));
+        when(images.getImageDimension(source)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(20, 20));
+        when(storageStrategy.uploadBytes(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("image/webp"),
+                org.mockito.ArgumentMatchers.eq("profile-bucket"), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> Mono.just(inv.getArgument(3)));
+        var service = new MediaMaintenanceService(mediaAssetRepository,
+                org.mockito.Mockito.mock(com.example.auth.repository.UserRepository.class),
+                org.mockito.Mockito.mock(com.example.BegaDiary.Repository.BegaDiaryRepository.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceQuery.class), storageStrategy, storageConfig,
+                org.mockito.Mockito.mock(com.example.profile.storage.service.ProfileImageService.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.ImageService.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceMaintenance.class), mediaLinks,
+                org.mockito.Mockito.mock(MediaObjectKeyGuard.class), org.mockito.Mockito.mock(MediaUploadService.class),
+                finalizeClaimService, attemptCleanupService, org.mockito.Mockito.mock(MediaBackfillReferenceCommitService.class), images);
+
+        if (!"pending".equals(state)) {
+            var abandoned = finalizeClaimService.claim(24L, pending.getId(), "profile-bucket").orElseThrow();
+            LocalDateTime now = LocalDateTime.now();
+            jdbc.update("UPDATE media_assets SET finalize_lease_until = ?, upload_expires_at = ? WHERE id = ?",
+                    now.minusMinutes(1), now.minusDays(2), pending.getId());
+            var expired = mediaAssetRepository.findById(pending.getId()).orElseThrow();
+            var cleanup = finalizeClaimService.claimExpiredForCleanup(expired, now, now.minusDays(1)).orElseThrow();
+            assertNotEquals(abandoned.token(), cleanup.token());
+            jdbc.update("UPDATE media_assets SET finalize_lease_until = ? WHERE id = ?", now.minusMinutes(1), pending.getId());
+            assertTrue(finalizeClaimService.claim(24L, pending.getId(), "profile-bucket").isEmpty());
+            var retry = finalizeClaimService.claimExpiredForCleanup(
+                    mediaAssetRepository.findById(pending.getId()).orElseThrow(), now, now.minusDays(1)).orElseThrow();
+            assertTrue(finalizeClaimService.markExpiredCleanupComplete(retry));
+            assertEquals(pending.getId(), mediaAssetRepository.findByDerivedFrom_Id(primary.getId()).orElseThrow().getId());
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "ensureProfileFeedAsset", primary))
+                    .isInstanceOf(IllegalStateException.class);
+            assertEquals(1, attemptCleanupService.cleanupDueAttempts(now.plusMinutes(1)));
+            assertEquals(1, mediaAssetRepository.updateDeletedFinalizeVerification(
+                    pending.getId(), retry.token(), now.minusMinutes(30), now.minusMinutes(1), now));
+            var tombstone = mediaAssetRepository.findById(pending.getId()).orElseThrow();
+            assertTrue(finalizeClaimService.clearDeletedTombstone(
+                    finalizeClaimService.claimDeletedTombstoneForCleanup(tombstone, now).orElseThrow()));
+            if ("historical-cleanup".equals(state)) {
+                jdbc.update("UPDATE media_assets SET derived_from_asset_id = ? WHERE id = ?", primary.getId(), pending.getId());
+            }
+        }
+        String key = org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "ensureProfileFeedAsset", primary);
+
+        var derivative = mediaAssetRepository.findByDerivedFrom_Id(primary.getId()).orElseThrow();
+        assertEquals("pending".equals(state), pending.getId().equals(derivative.getId()));
+        var attempt = finalizeAttemptRepository.findAll().stream()
+                .filter(row -> row.getMediaAssetId().equals(derivative.getId())).findFirst().orElseThrow();
+        assertEquals(MediaFinalizeAttemptStatus.PUBLISHED, attempt.getStatus());
+        assertEquals(MediaAssetStatus.READY, derivative.getStatus());
+        assertEquals(attempt.getObjectKey(), key);
+        assertEquals("media/profile/24/existing.webp", mediaAssetRepository.findById(primary.getId()).orElseThrow().getObjectKey());
+    }
+
+    @Test
+    void profileBackfillPublishesPrimaryAndFeedTogether() throws Exception {
+        var images = org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class);
+        byte[] source = {1, 2, 3};
+        byte[] primary = {4, 5, 6};
+        byte[] feed = {7, 8, 9};
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
+        when(storageStrategy.download("profile-bucket", "profiles/24/success.png"))
+                .thenReturn(Mono.just(new com.example.cheerboard.storage.strategy.StoredObject(source, "image/png")));
+        when(images.getImageDimension(source)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(20, 20));
+        when(images.getImageDimension(primary)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(10, 10));
+        when(images.getImageDimension(feed)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(5, 5));
+        when(images.processProfileImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_profile")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(primary, "image/webp", "webp"));
+        when(images.processFeedProfileImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_profile_feed")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(feed, "image/webp", "webp"));
+        when(storageStrategy.uploadBytes(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("image/webp"),
+                org.mockito.ArgumentMatchers.eq("profile-bucket"), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> Mono.just(inv.getArgument(3)));
+        var service = new MediaMaintenanceService(mediaAssetRepository,
+                org.mockito.Mockito.mock(com.example.auth.repository.UserRepository.class),
+                org.mockito.Mockito.mock(com.example.BegaDiary.Repository.BegaDiaryRepository.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceQuery.class), storageStrategy, storageConfig,
+                org.mockito.Mockito.mock(com.example.profile.storage.service.ProfileImageService.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.ImageService.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceMaintenance.class), mediaLinks,
+                org.mockito.Mockito.mock(MediaObjectKeyGuard.class), org.mockito.Mockito.mock(MediaUploadService.class),
+                finalizeClaimService, attemptCleanupService, org.mockito.Mockito.mock(MediaBackfillReferenceCommitService.class), images);
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "migrateLegacyProfileAsset", 24L, "profiles/24/success.png");
+
+        var attempt = finalizeAttemptRepository.findAll().getFirst();
+        assertEquals(MediaFinalizeAttemptStatus.PUBLISHED, attempt.getStatus());
+        var primaryAsset = mediaAssetRepository.findById(attempt.getMediaAssetId()).orElseThrow();
+        assertEquals(MediaAssetStatus.READY, primaryAsset.getStatus());
+        assertEquals(attempt.getObjectKey(), primaryAsset.getObjectKey());
+        var feedAsset = mediaAssetRepository.findByDerivedFrom_Id(primaryAsset.getId()).orElseThrow();
+        assertEquals(MediaAssetStatus.READY, feedAsset.getStatus());
+        assertEquals(attempt.getFeedObjectKey(), feedAsset.getObjectKey());
+        assertEquals(MediaAsset.CLEARED_STAGING_OBJECT_KEY, primaryAsset.getStagingObjectKey());
+    }
+
+    @Test
+    void backfillProcessLossLeavesAttemptDiscoverableForExpiredClaimCleanup() throws Exception {
+        var query = org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceQuery.class);
+        var maintenance = org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceMaintenance.class);
+        var images = org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class);
+        var message = new com.example.media.service.port.ChatMediaReference(102L, 24L, "chat/24/crash.png");
+        byte[] source = {1, 2, 3};
+        byte[] output = {4, 5, 6};
+        when(query.loadBatch(0, 100)).thenReturn(new com.example.media.service.port.ChatMediaReferenceBatch(List.of(message), false));
+        when(maintenance.normalizeStoragePath("chat/24/crash.png")).thenReturn("chat/24/crash.png");
+        when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        when(storageStrategy.download("synthetic-bucket", "chat/24/crash.png"))
+                .thenReturn(Mono.just(new com.example.cheerboard.storage.strategy.StoredObject(source, "image/png")));
+        when(images.getImageDimension(source)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(20, 20));
+        when(images.getImageDimension(output)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(10, 10));
+        when(images.process(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_chat")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(output, "image/webp", "webp"));
+        when(storageStrategy.uploadBytes(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new AssertionError("synthetic process loss after write"));
+        var service = new MediaMaintenanceService(mediaAssetRepository,
+                org.mockito.Mockito.mock(com.example.auth.repository.UserRepository.class),
+                org.mockito.Mockito.mock(com.example.BegaDiary.Repository.BegaDiaryRepository.class), query,
+                storageStrategy, storageConfig,
+                org.mockito.Mockito.mock(com.example.profile.storage.service.ProfileImageService.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.ImageService.class), maintenance,
+                mediaLinks, org.mockito.Mockito.mock(MediaObjectKeyGuard.class),
+                org.mockito.Mockito.mock(MediaUploadService.class), finalizeClaimService, attemptCleanupService, org.mockito.Mockito.mock(MediaBackfillReferenceCommitService.class), images);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.backfillExistingData(true, 100, List.of(MediaDomain.CHAT), false))
+                .isInstanceOf(AssertionError.class);
+        var attempt = finalizeAttemptRepository.findAll().getFirst();
+        assertEquals(MediaFinalizeAttemptStatus.ACTIVE, attempt.getStatus());
+        assertTrue(attempt.getObjectKey().contains(attempt.getAttemptId()));
+        jdbc.update("UPDATE media_assets SET finalize_lease_until = ?, upload_expires_at = ? WHERE id = ?",
+                LocalDateTime.now().minusHours(2), LocalDateTime.now().minusDays(2), attempt.getMediaAssetId());
+        MediaAsset expired = mediaAssetRepository.findById(attempt.getMediaAssetId()).orElseThrow();
+        assertTrue(finalizeClaimService.claimExpiredForCleanup(expired, LocalDateTime.now(), LocalDateTime.now().minusDays(1)).isPresent());
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED,
+                finalizeAttemptRepository.findById(attempt.getAttemptId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void profileBackfillPersistsBothKeysBeforeFirstUploadAndRetriesBothAfterFailure() throws Exception {
+        var images = org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class);
+        byte[] source = {1, 2, 3};
+        byte[] primary = {4, 5, 6};
+        byte[] feed = {7, 8, 9};
+        when(storageConfig.getProfileBucket()).thenReturn("profile-bucket");
+        when(storageStrategy.download("profile-bucket", "profiles/24/legacy.png"))
+                .thenReturn(Mono.just(new com.example.cheerboard.storage.strategy.StoredObject(source, "image/png")));
+        when(images.getImageDimension(source)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(20, 20));
+        when(images.getImageDimension(primary)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(10, 10));
+        when(images.getImageDimension(feed)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(5, 5));
+        when(images.processProfileImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_profile")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(primary, "image/webp", "webp"));
+        when(images.processFeedProfileImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_profile_feed")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(feed, "image/webp", "webp"));
+        when(storageStrategy.uploadBytes(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("image/webp"),
+                org.mockito.ArgumentMatchers.eq("profile-bucket"), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> {
+                    var attempt = finalizeAttemptRepository.findAll().getFirst();
+                    assertTrue(attempt.getObjectKey().contains(attempt.getAttemptId()));
+                    assertTrue(attempt.getFeedObjectKey().contains(attempt.getAttemptId()));
+                    if (java.util.Arrays.equals((byte[]) inv.getArgument(0), feed)) {
+                        return Mono.error(new IllegalStateException("synthetic feed failure"));
+                    }
+                    return Mono.just(inv.getArgument(3));
+                });
+        when(storageStrategy.deleteChecked(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(Mono.error(new IllegalStateException("synthetic cleanup failure")));
+        var service = new MediaMaintenanceService(mediaAssetRepository,
+                org.mockito.Mockito.mock(com.example.auth.repository.UserRepository.class),
+                org.mockito.Mockito.mock(com.example.BegaDiary.Repository.BegaDiaryRepository.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceQuery.class), storageStrategy, storageConfig,
+                org.mockito.Mockito.mock(com.example.profile.storage.service.ProfileImageService.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.ImageService.class),
+                org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceMaintenance.class), mediaLinks,
+                org.mockito.Mockito.mock(MediaObjectKeyGuard.class), org.mockito.Mockito.mock(MediaUploadService.class),
+                finalizeClaimService, attemptCleanupService, org.mockito.Mockito.mock(MediaBackfillReferenceCommitService.class), images);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                service, "migrateLegacyProfileAsset", 24L, "profiles/24/legacy.png"))
+                .isInstanceOf(IllegalStateException.class);
+        var attempt = finalizeAttemptRepository.findAll().getFirst();
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED, attempt.getStatus());
+        assertTrue(attempt.getObjectKey().contains(attempt.getAttemptId()));
+        assertTrue(attempt.getFeedObjectKey().contains(attempt.getAttemptId()));
+        assertEquals(MediaAssetStatus.PENDING, mediaAssetRepository.findById(attempt.getMediaAssetId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void backfillFailureRetainsCommittedOutputKeyForRetry() throws Exception {
+        var query = org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceQuery.class);
+        var maintenance = org.mockito.Mockito.mock(com.example.media.service.port.ChatMediaReferenceMaintenance.class);
+        var images = org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class);
+        var message = new com.example.media.service.port.ChatMediaReference(101L, 24L, "chat/24/legacy.png");
+        byte[] source = {1, 2, 3};
+        byte[] output = {4, 5, 6};
+        when(query.loadBatch(0, 100)).thenReturn(new com.example.media.service.port.ChatMediaReferenceBatch(List.of(message), false));
+        when(maintenance.normalizeStoragePath("chat/24/legacy.png")).thenReturn("chat/24/legacy.png");
+        when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        when(storageStrategy.download("synthetic-bucket", "chat/24/legacy.png"))
+                .thenReturn(Mono.just(new com.example.cheerboard.storage.strategy.StoredObject(source, "image/png")));
+        when(images.getImageDimension(source)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(20, 20));
+        when(images.getImageDimension(output)).thenReturn(new com.example.common.image.ImageUtil.ImageDimension(10, 10));
+        when(images.process(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("media_backfill_chat")))
+                .thenReturn(new com.example.common.image.ImageUtil.ProcessedImage(output, "image/webp", "webp"));
+        when(storageStrategy.uploadBytes(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("image/webp"),
+                org.mockito.ArgumentMatchers.eq("synthetic-bucket"), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(inv -> {
+                    var attempt = finalizeAttemptRepository.findAll().getFirst();
+                    assertEquals(inv.getArgument(3), attempt.getObjectKey());
+                    assertEquals(MediaFinalizeAttemptStatus.ACTIVE, attempt.getStatus());
+                    return Mono.error(new IllegalStateException("synthetic upload failure"));
+                });
+        when(storageStrategy.deleteChecked(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(Mono.error(new IllegalStateException("synthetic cleanup failure")));
+        var service = new MediaMaintenanceService(mediaAssetRepository,
+                org.mockito.Mockito.mock(com.example.auth.repository.UserRepository.class),
+                org.mockito.Mockito.mock(com.example.BegaDiary.Repository.BegaDiaryRepository.class), query,
+                storageStrategy, storageConfig,
+                org.mockito.Mockito.mock(com.example.profile.storage.service.ProfileImageService.class),
+                org.mockito.Mockito.mock(com.example.cheerboard.storage.service.ImageService.class), maintenance,
+                mediaLinks, org.mockito.Mockito.mock(MediaObjectKeyGuard.class),
+                org.mockito.Mockito.mock(MediaUploadService.class), finalizeClaimService, attemptCleanupService, org.mockito.Mockito.mock(MediaBackfillReferenceCommitService.class), images);
+
+        var result = service.backfillExistingData(true, 100, List.of(MediaDomain.CHAT), false);
+
+        assertEquals(1, result.domains().getFirst().manualReviewCount());
+        var attempt = finalizeAttemptRepository.findAll().getFirst();
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED, attempt.getStatus());
+        assertTrue(attempt.getObjectKey().startsWith("media/chat/24/"));
+        assertTrue(attempt.getObjectKey().contains(attempt.getAttemptId()));
+        assertEquals(MediaAssetStatus.PENDING, mediaAssetRepository.findById(attempt.getMediaAssetId()).orElseThrow().getStatus());
     }
 
     @Test
@@ -170,13 +427,17 @@ class MediaFinalizeClaimIntegrationTest {
         }
     }
 
-    @Test
-    void expiredClaimCanBeReplacedAndLateWorkerIsFencedOut() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void expiredClaimCanBeReplacedAndLateWorkerIsFencedOut(boolean attemptCleanupRequested) {
         MediaAsset asset = mediaAssetRepository.saveAndFlush(pendingAsset());
         MediaFinalizeClaimService.FinalizeClaim stale = finalizeClaimService
                 .claim(asset.getOwnerUserId(), asset.getId(), "media-profile")
                 .orElseThrow();
         assertTrue(finalizeClaimService.recordObjectKeys(stale, "attempt/stale.webp", null));
+        if (attemptCleanupRequested) {
+            assertTrue(finalizeClaimService.markAttemptCleanupRequired(stale));
+        }
         MediaAsset expiredClaim = mediaAssetRepository.findById(asset.getId()).orElseThrow();
         expiredClaim.setFinalizeLeaseUntil(LocalDateTime.now().minusSeconds(1));
         mediaAssetRepository.saveAndFlush(expiredClaim);
@@ -627,6 +888,183 @@ class MediaFinalizeClaimIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void expiredCleanupClaimIncludesOutputsRecordedAfterCandidateWasRead() {
+        MediaAsset saved = mediaAssetRepository.saveAndFlush(pendingAsset());
+        var finalize = finalizeClaimService.claim(saved.getOwnerUserId(), saved.getId(), "profile-bucket").orElseThrow();
+        MediaAsset snapshot = mediaAssetRepository.findById(saved.getId()).orElseThrow();
+        assertNull(snapshot.getFinalizeObjectKey());
+        assertTrue(finalizeClaimService.recordObjectKeys(
+                finalize, "media/profile/7/latest.webp", "media/profile-feed/7/latest.webp"));
+        LocalDateTime cleanupTime = LocalDateTime.now().plusDays(3);
+
+        var cleanup = finalizeClaimService.claimExpiredForCleanup(snapshot, cleanupTime, cleanupTime.minusDays(1))
+                .orElseThrow();
+
+        assertEquals("media/profile/7/latest.webp", cleanup.asset().getFinalizeObjectKey());
+        assertEquals("media/profile-feed/7/latest.webp", cleanup.asset().getFinalizeFeedObjectKey());
+        assertEquals(cleanup.token(), cleanup.asset().getFinalizeToken());
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED,
+                finalizeAttemptRepository.findById(finalize.token()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void expiredCleanupReservationCanOnlyBeReclaimedByCleanup() {
+        LocalDateTime now = LocalDateTime.now();
+        MediaAsset asset = pendingAsset();
+        asset.setUploadExpiresAt(now.minusDays(2));
+        MediaAsset saved = mediaAssetRepository.saveAndFlush(asset);
+        var firstCleanup = finalizeClaimService.claimExpiredPendingForCleanup(saved, now, now.minusDays(1))
+                .orElseThrow();
+        jdbc.update("UPDATE media_assets SET finalize_lease_until = ? WHERE id = ?", now.minusMinutes(1), saved.getId());
+        MediaAsset expired = mediaAssetRepository.findById(saved.getId()).orElseThrow();
+
+        assertTrue(finalizeClaimService.claim(saved.getOwnerUserId(), saved.getId(), "profile-bucket").isEmpty());
+        assertEquals(firstCleanup.token(), mediaAssetRepository.findById(saved.getId()).orElseThrow().getFinalizeToken());
+        var retry = finalizeClaimService.claimExpiredForCleanup(expired, now, now.minusDays(1)).orElseThrow();
+        assertFalse(finalizeClaimService.markExpiredCleanupComplete(firstCleanup));
+        assertTrue(finalizeClaimService.markExpiredCleanupComplete(retry));
+        assertEquals(MediaAssetStatus.DELETED, mediaAssetRepository.findById(saved.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void assetCleanupDoesNotSkipAttemptsWhenAnotherWorkerShrinksTheFirstPage() {
+        MediaAsset asset = mediaAssetRepository.saveAndFlush(pendingAsset());
+        LocalDateTime now = LocalDateTime.now().minusMinutes(1);
+        String bucket = "profile-bucket";
+        String lastKey = "attempt/page-100.webp";
+        for (int i = 0; i <= 100; i++) {
+            String id = "cleanup-%03d".formatted(i);
+            jdbc.update("""
+                    INSERT INTO media_finalize_attempts
+                    (attempt_id, media_asset_id, media_domain, bucket_name, object_key, state,
+                     next_cleanup_at, cleanup_attempt_count, created_at, updated_at)
+                    VALUES (?, ?, 'PROFILE', ?, ?, 'CLEANUP_REQUIRED', ?, 0, ?, ?)
+                    """, id, asset.getId(), bucket, "attempt/page-%03d.webp".formatted(i), now, now, now);
+        }
+        when(storageStrategy.deleteChecked(org.mockito.ArgumentMatchers.eq(bucket), org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(invocation -> {
+                    if ("attempt/page-000.webp".equals(invocation.getArgument(1))) {
+                        jdbc.update("""
+                                UPDATE media_finalize_attempts
+                                   SET state = 'CLEANUP_PROCESSING', cleanup_lease_until = ?
+                                 WHERE media_asset_id = ? AND attempt_id > 'cleanup-000' AND attempt_id < 'cleanup-100'
+                                """, now.plusHours(1), asset.getId());
+                    }
+                    return Mono.empty();
+                });
+        when(storageStrategy.exists(org.mockito.ArgumentMatchers.eq(bucket), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(Mono.just(false));
+
+        assertFalse(attemptCleanupService.cleanupForAsset(asset.getId()));
+
+        org.mockito.Mockito.verify(storageStrategy).deleteChecked(bucket, lastKey);
+        assertEquals(MediaFinalizeAttemptStatus.CLEANED,
+                finalizeAttemptRepository.findById("cleanup-100").orElseThrow().getStatus());
+    }
+
+    @Test
+    void slowBatchUsesEachAttemptsOwnClaimAndFinishTimes() {
+        MediaAsset asset = mediaAssetRepository.saveAndFlush(pendingAsset());
+        LocalDateTime start = LocalDateTime.now().withNano(0);
+        var clock = new java.util.concurrent.atomic.AtomicReference<>(start);
+        String bucket = "profile-bucket";
+        for (String id : List.of("slow-first", "slow-second")) {
+            jdbc.update("""
+                    INSERT INTO media_finalize_attempts
+                    (attempt_id, media_asset_id, media_domain, bucket_name, object_key, state,
+                     next_cleanup_at, cleanup_attempt_count, created_at, updated_at)
+                    VALUES (?, ?, 'PROFILE', ?, ?, 'CLEANUP_REQUIRED', ?, 0, ?, ?)
+                    """, id, asset.getId(), bucket, "attempt/" + id + ".webp", start.minusSeconds(1), start, start);
+        }
+        when(storageStrategy.deleteChecked(bucket, "attempt/slow-first.webp")).thenAnswer(invocation -> {
+            clock.set(start.plusMinutes(20));
+            return Mono.error(new IllegalStateException("synthetic storage timeout"));
+        });
+        when(storageStrategy.deleteChecked(bucket, "attempt/slow-second.webp")).thenAnswer(invocation -> {
+            var claimed = finalizeAttemptRepository.findById("slow-second").orElseThrow();
+            assertTrue(claimed.getCleanupLeaseUntil().isAfter(clock.get()));
+            clock.set(start.plusMinutes(21));
+            return Mono.empty();
+        });
+        when(storageStrategy.exists(bucket, "attempt/slow-second.webp")).thenReturn(Mono.just(false));
+
+        assertEquals(2, attemptCleanupService.cleanupDueAttempts(clock::get));
+
+        var failed = finalizeAttemptRepository.findById("slow-first").orElseThrow();
+        var cleaned = finalizeAttemptRepository.findById("slow-second").orElseThrow();
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED, failed.getStatus());
+        assertEquals(start.plusMinutes(35), failed.getNextCleanupAt());
+        assertEquals(MediaFinalizeAttemptStatus.CLEANED, cleaned.getStatus());
+        assertEquals(start.plusMinutes(21).plusDays(1), cleaned.getNextCleanupAt());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void expiredCleanupWorkerStopsBeforeFurtherStorageOperations(boolean reclaimed) {
+        MediaAsset asset = mediaAssetRepository.saveAndFlush(pendingAsset());
+        String bucket = "profile-bucket";
+        String primary = "attempt/slow-primary.webp";
+        String feed = "attempt/slow-feed.webp";
+        var finalize = finalizeClaimService.claim(7L, asset.getId(), bucket).orElseThrow();
+        assertTrue(finalizeClaimService.recordObjectKeys(finalize, primary, feed));
+        finalizeClaimService.release(finalize);
+        LocalDateTime start = LocalDateTime.now().plusSeconds(1).withNano(0).plusSeconds(1);
+        var clock = new java.util.concurrent.atomic.AtomicReference<>(start);
+        var replacement = new java.util.concurrent.atomic.AtomicReference<String>();
+        when(storageStrategy.deleteChecked(bucket, primary)).thenAnswer(invocation -> {
+            clock.set(start.plusMinutes(15));
+            if (reclaimed) {
+                replacement.set(finalizeClaimService.claimDueAttemptCleanup(finalize.token(), clock.get())
+                        .orElseThrow().token());
+            }
+            return Mono.empty();
+        });
+        when(storageStrategy.exists(bucket, primary)).thenReturn(Mono.just(false));
+        when(storageStrategy.deleteChecked(bucket, feed)).thenReturn(Mono.empty());
+        when(storageStrategy.exists(bucket, feed)).thenReturn(Mono.just(false));
+
+        assertEquals(1, attemptCleanupService.cleanupDueAttempts(clock::get));
+
+        org.mockito.Mockito.verify(storageStrategy, org.mockito.Mockito.never()).exists(bucket, primary);
+        org.mockito.Mockito.verify(storageStrategy, org.mockito.Mockito.never()).deleteChecked(bucket, feed);
+        var attempt = finalizeAttemptRepository.findById(finalize.token()).orElseThrow();
+        if (reclaimed) {
+            assertEquals(MediaFinalizeAttemptStatus.CLEANUP_PROCESSING, attempt.getStatus());
+            assertEquals(replacement.get(), attempt.getCleanupToken());
+        } else {
+            assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED, attempt.getStatus());
+            assertEquals(start.plusMinutes(30), attempt.getNextCleanupAt());
+        }
+    }
+
+    @Test
+    void dueCleanupDoesNotStarveLaterAttemptsWhenFirstPageClaimsFail() {
+        MediaAsset asset = mediaAssetRepository.saveAndFlush(pendingAsset());
+        LocalDateTime now = LocalDateTime.now();
+        for (int i = 0; i < 101; i++) {
+            String id = i == 100 ? "next-page" : "blocked-%03d".formatted(i);
+            jdbc.update("""
+                    INSERT INTO media_finalize_attempts
+                    (attempt_id, media_asset_id, media_domain, bucket_name, state,
+                     next_cleanup_at, cleanup_attempt_count, created_at, updated_at)
+                    VALUES (?, ?, 'PROFILE', 'profile-bucket', 'CLEANUP_REQUIRED', ?, 0, ?, ?)
+                    """, id, asset.getId(), now.minusSeconds(1), now, now);
+        }
+        org.mockito.Mockito.doThrow(new org.springframework.dao.TransientDataAccessResourceException("synthetic claim error"))
+                .when(finalizeAttemptRepository).claimDueCleanup(
+                        org.mockito.ArgumentMatchers.startsWith("blocked-"), org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        assertEquals(101, attemptCleanupService.cleanupDueAttempts(now));
+
+        assertEquals(MediaFinalizeAttemptStatus.CLEANED,
+                finalizeAttemptRepository.findById("next-page").orElseThrow().getStatus());
+        var blocked = finalizeAttemptRepository.findById("blocked-000").orElseThrow();
+        assertEquals(MediaFinalizeAttemptStatus.CLEANUP_REQUIRED, blocked.getStatus());
+        assertEquals(0, blocked.getCleanupAttemptCount());
     }
 
     private MediaAsset pendingAsset() {

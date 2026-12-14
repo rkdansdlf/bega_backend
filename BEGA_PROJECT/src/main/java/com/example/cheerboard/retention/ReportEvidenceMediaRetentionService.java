@@ -1,11 +1,17 @@
 package com.example.cheerboard.retention;
 
+import com.example.common.validation.OwnerIdentity;
 import com.example.BegaDiary.Repository.SeatViewPhotoRepository;
 import com.example.admin.entity.AuditLog;
 import com.example.admin.repository.AuditLogRepository;
 import com.example.auth.repository.UserRepository;
 import com.example.cheerboard.storage.config.StorageConfig;
 import com.example.cheerboard.storage.repository.PostImageRepository;
+import com.example.media.entity.MediaAsset;
+import com.example.media.entity.MediaAssetLink;
+import com.example.media.entity.MediaDomain;
+import com.example.media.repository.MediaAssetLinkRepository;
+import com.example.media.repository.MediaAssetRepository;
 import com.example.cheerboard.storage.strategy.StorageObjectKey;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
 import java.time.Duration;
@@ -18,6 +24,7 @@ import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -60,10 +67,13 @@ public class ReportEvidenceMediaRetentionService {
     private static final int MAX_BASIS_LENGTH = 512;
     private static final int MAX_AUDIT_DESCRIPTION_LENGTH = 500;
     private static final int MAX_AUDIT_VALUE_LENGTH = 100;
+    private static final int RETENTION_ID_SCAN_PAGE_SIZE = 100;
 
     private final ReportEvidenceMediaRetentionRepository retentionRepository;
     private final ReportEvidenceMediaRetentionEventRepository eventRepository;
     private final PostImageRepository postImageRepository;
+    private final MediaAssetRepository mediaAssetRepository;
+    private final MediaAssetLinkRepository mediaAssetLinkRepository;
     private final SeatViewPhotoRepository seatViewPhotos;
     private final AuditLogRepository auditLogRepository;
     private final UserRepository userRepository;
@@ -126,24 +136,35 @@ public class ReportEvidenceMediaRetentionService {
      * 시작일은 등록 시점에 행에 저장하고, 이후에는 바꾸지 않는다. 한 행의 데이터가 잘못되어도 나머지 행의 등록은 계속한다.
      */
     public int discover(LocalDateTime now) {
+        Long throughId = retentionRepository.findHighestPostImageId();
+        if (throughId == null) return 0;
+        return discoverRowsThroughId(now, throughId, true) + discoverRowsThroughId(now, throughId, false);
+    }
+
+    private int discoverRowsThroughId(LocalDateTime now, long throughId, boolean withBase) {
         int created = 0;
-        for (Object[] row : retentionRepository.findUnregisteredReportedImagesWithBase()) {
-            try {
-                if (registerWithBase(row, now)) {
-                    created++;
+        long afterId = 0L;
+        while (afterId < throughId) {
+            List<Object[]> rows = withBase
+                    ? retentionRepository.findUnregisteredReportedImagesWithBaseAfterId(
+                            afterId, throughId, PageRequest.of(0, RETENTION_ID_SCAN_PAGE_SIZE))
+                    : retentionRepository.findUnregisteredReportedImagesWithoutBaseAfterId(
+                            afterId, throughId, PageRequest.of(0, RETENTION_ID_SCAN_PAGE_SIZE));
+            if (rows.isEmpty()) break;
+            for (Object[] row : rows) {
+                afterId = ((Number) row[0]).longValue();
+                try {
+                    boolean registered = withBase ? registerWithBase(row, now) : registerWithoutBase(row, now);
+                    if (registered) created++;
+                } catch (RuntimeException ex) {
+                    if (withBase) {
+                        log.error("신고 증거 미디어 보관 등록 행 처리 실패: error={}", ex.getClass().getSimpleName());
+                    } else {
+                        log.error("신고 증거 미디어 검토 등록 행 처리 실패: error={}", ex.getClass().getSimpleName());
+                    }
                 }
-            } catch (RuntimeException ex) {
-                log.error("신고 증거 미디어 보관 등록 행 처리 실패: error={}", ex.getClass().getSimpleName());
             }
-        }
-        for (Object[] row : retentionRepository.findUnregisteredReportedImagesWithoutBase()) {
-            try {
-                if (registerWithoutBase(row, now)) {
-                    created++;
-                }
-            } catch (RuntimeException ex) {
-                log.error("신고 증거 미디어 검토 등록 행 처리 실패: error={}", ex.getClass().getSimpleName());
-            }
+            if (rows.size() < RETENTION_ID_SCAN_PAGE_SIZE) break;
         }
         return created;
     }
@@ -159,15 +180,26 @@ public class ReportEvidenceMediaRetentionService {
      */
     public int expireDueRows(LocalDateTime now) {
         int changed = 0;
-        for (Long id : retentionRepository.findIdsByStatus(ReportEvidenceMediaStatus.ACTIVE)) {
-            try {
-                if (Boolean.TRUE.equals(transaction().execute(status -> judgeActive(findRow(id), now)))) {
-                    changed++;
+        Long throughId = retentionRepository.findHighestId();
+        if (throughId == null) return 0;
+        long afterId = 0L;
+        while (afterId < throughId) {
+            List<Long> ids = retentionRepository.findIdsByStatusAfterId(
+                    ReportEvidenceMediaStatus.ACTIVE, afterId, throughId,
+                    PageRequest.of(0, RETENTION_ID_SCAN_PAGE_SIZE));
+            if (ids.isEmpty()) break;
+            for (Long id : ids) {
+                afterId = id;
+                try {
+                    if (Boolean.TRUE.equals(transaction().execute(status -> judgeActive(findRow(id), now)))) {
+                        changed++;
+                    }
+                } catch (RuntimeException ex) {
+                    log.error("신고 증거 미디어 만료 판정 실패: retentionId={}, error={}",
+                            id, ex.getClass().getSimpleName());
                 }
-            } catch (RuntimeException ex) {
-                log.error("신고 증거 미디어 만료 판정 실패: retentionId={}, error={}",
-                        id, ex.getClass().getSimpleName());
             }
+            if (ids.size() < RETENTION_ID_SCAN_PAGE_SIZE) break;
         }
         return changed;
     }
@@ -178,15 +210,26 @@ public class ReportEvidenceMediaRetentionService {
      */
     public int expireUrgentRows(LocalDateTime now) {
         int changed = 0;
-        for (Long id : retentionRepository.findIdsByStatus(ReportEvidenceMediaStatus.URGENT_REVIEW)) {
-            try {
-                if (Boolean.TRUE.equals(transaction().execute(status -> judgeUrgent(findRowForUpdate(id), now)))) {
-                    changed++;
+        Long throughId = retentionRepository.findHighestId();
+        if (throughId == null) return 0;
+        long afterId = 0L;
+        while (afterId < throughId) {
+            List<Long> ids = retentionRepository.findIdsByStatusAfterId(
+                    ReportEvidenceMediaStatus.URGENT_REVIEW, afterId, throughId,
+                    PageRequest.of(0, RETENTION_ID_SCAN_PAGE_SIZE));
+            if (ids.isEmpty()) break;
+            for (Long id : ids) {
+                afterId = id;
+                try {
+                    if (Boolean.TRUE.equals(transaction().execute(status -> judgeUrgent(findRowForUpdate(id), now)))) {
+                        changed++;
+                    }
+                } catch (RuntimeException ex) {
+                    log.error("신고 증거 미디어 긴급 검토 판정 실패: retentionId={}, error={}",
+                            id, ex.getClass().getSimpleName());
                 }
-            } catch (RuntimeException ex) {
-                log.error("신고 증거 미디어 긴급 검토 판정 실패: retentionId={}, error={}",
-                        id, ex.getClass().getSimpleName());
             }
+            if (ids.size() < RETENTION_ID_SCAN_PAGE_SIZE) break;
         }
         return changed;
     }
@@ -204,33 +247,57 @@ public class ReportEvidenceMediaRetentionService {
         requireNoAmbientTransaction();
         if (!autoDeleteEnabled) {
             log.info("신고 증거 자동 삭제가 꺼져 있어 객체를 지우지 않습니다: pending={}",
-                    retentionRepository.findIdsByStatus(ReportEvidenceMediaStatus.DELETE_PENDING).size());
+                    retentionRepository.countByStatus(ReportEvidenceMediaStatus.DELETE_PENDING));
             return 0;
         }
         int limit = Math.max(0, maxDeletesPerRun);
         int claimed = 0;
         int deleted = 0;
-        for (Long id : retentionRepository.findIdsByStatus(ReportEvidenceMediaStatus.DELETE_PENDING)) {
-            if (claimed >= limit) {
+        Long throughId = retentionRepository.findHighestId();
+        if (throughId == null) return 0;
+        if (limit == 0) {
+            if (retentionRepository.countByStatus(ReportEvidenceMediaStatus.DELETE_PENDING) > 0) {
                 log.warn("신고 증거 삭제 상한에 도달해 나머지는 다음 실행으로 넘깁니다: limit={}", limit);
-                break;
             }
-            try {
-                LocalDateTime claimTime = elapsedTime(now, startedNanos);
-                StorageDeletion job = transaction().execute(status -> claimForDelete(id, claimTime));
-                if (job == null) {
-                    continue;
+            return 0;
+        }
+        long afterId = 0L;
+        while (afterId < throughId) {
+            List<Long> ids = retentionRepository.findIdsByStatusAfterId(
+                    ReportEvidenceMediaStatus.DELETE_PENDING, afterId, throughId,
+                    PageRequest.of(0, RETENTION_ID_SCAN_PAGE_SIZE));
+            if (ids.isEmpty()) break;
+            for (Long id : ids) {
+                afterId = id;
+                try {
+                    LocalDateTime claimTime = elapsedTime(now, startedNanos);
+                    StorageDeletion job = transaction().execute(status -> claimForDelete(id, claimTime));
+                    if (job == null) {
+                        continue;
+                    }
+                    claimed++;
+                    if (removeObject(job, now, startedNanos)) {
+                        deleted++;
+                    }
+                } catch (RuntimeException ex) {
+                    log.error("신고 증거 미디어 삭제 처리 실패: retentionId={}, error={}",
+                            id, ex.getClass().getSimpleName());
                 }
-                claimed++;
-                if (removeObject(job, now, startedNanos)) {
-                    deleted++;
+                if (claimed >= limit) {
+                    if (hasMoreIds(ReportEvidenceMediaStatus.DELETE_PENDING, afterId, throughId)) {
+                        log.warn("신고 증거 삭제 상한에 도달해 나머지는 다음 실행으로 넘깁니다: limit={}", limit);
+                    }
+                    return deleted;
                 }
-            } catch (RuntimeException ex) {
-                log.error("신고 증거 미디어 삭제 처리 실패: retentionId={}, error={}",
-                        id, ex.getClass().getSimpleName());
             }
+            if (ids.size() < RETENTION_ID_SCAN_PAGE_SIZE) break;
         }
         return deleted;
+    }
+
+    private boolean hasMoreIds(ReportEvidenceMediaStatus status, long afterId, long throughId) {
+        return afterId < throughId && !retentionRepository.findIdsByStatusAfterId(
+                status, afterId, throughId, PageRequest.of(0, 1)).isEmpty();
     }
 
     /** 서버 시각으로 연장을 승인한다. 승인자는 현재 로그인한 관리자다. */
@@ -413,6 +480,12 @@ public class ReportEvidenceMediaRetentionService {
         if (holdActive(row, now)) {
             return false;
         }
+        if (row.getRetainUntil() == null || row.getHardLimitAt() == null) {
+            // Undated legacy evidence has no safe automatic expiry date, even after a legal hold lapses or its case closes.
+            row.markReviewRequired(now);
+            recordEvent(row, ReportEvidenceMediaRetentionEvent.EventType.REVIEW_REQUIRED, null, SYSTEM_ACTOR, now);
+            return true;
+        }
         // A lapsed hold no longer protects the evidence: the normal rules decide, so a closed case is deleted.
         if (!retentionRepository.hasOpenCase(row.getPostId())) {
             markDeletePending(row, closedReason(row), now);
@@ -494,7 +567,7 @@ public class ReportEvidenceMediaRetentionService {
         var lockedOwner = userRepository.findByIdForWrite(ownerId);
         ReportEvidenceMediaRetention row = findRowForUpdate(retentionId);
         entityManager.refresh(row, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if (!java.util.Objects.equals(ownerId, row.getOwnerUserId())) {
+        if (!OwnerIdentity.isSameOwner(ownerId, row.getOwnerUserId())) {
             throw new IllegalStateException("Retention owner changed during claim");
         }
         if (row.getStatus() != ReportEvidenceMediaStatus.DELETE_PENDING || row.isDeleteClaimed(now)) {
@@ -601,16 +674,37 @@ public class ReportEvidenceMediaRetentionService {
                 || !java.util.Objects.equals(row.getDeleteClaimToken(), job.claimToken())) {
             return false;
         }
-        postImageRepository.findById(job.postImageId()).ifPresent(postImageRepository::delete);
-        if (referenceOf(row) == Reference.LIVE_REFERENCE) {
-            // A reference committed during the storage call cannot be stopped. Make it visible to an operator.
+        if (referenceOf(row) != Reference.NONE) {
+            // The storage call has already finished; preserve the path and a durable review record for recovery.
             log.error("ALERT 삭제한 객체를 다른 사용처가 가리키고 있습니다. 삭제 호출 중에 생긴 참조일 수 있습니다: retentionId={}",
                     row.getId());
+            row.markReferenceDetectedAfterDelete(now);
+            recordEvent(row, ReportEvidenceMediaRetentionEvent.EventType.REVIEW_REQUIRED, row.getDeleteReason(), SYSTEM_ACTOR, now);
+            return false;
         }
+        retirePostMediaAssets(row);
+        postImageRepository.findById(job.postImageId()).ifPresent(postImageRepository::delete);
         row.markDeleted(now);
         recordEvent(row, ReportEvidenceMediaRetentionEvent.EventType.DELETED, row.getDeleteReason(), SYSTEM_ACTOR,
                 now);
         return true;
+    }
+
+    /**
+     * A managed asset linked only to this post was excluded from the reference guard so its evidence image could be
+     * deleted. Retire that asset in the same transaction; otherwise its READY row and link would outlive the object.
+     */
+    private void retirePostMediaAssets(ReportEvidenceMediaRetention row) {
+        Set<String> keys = StorageObjectKey.aliases(storageConfig.getCheerBucket(), row.getStoragePath());
+        for (MediaAsset asset : mediaAssetRepository.findByObjectKeyIn(keys)) {
+            MediaAssetLink link = mediaAssetLinkRepository.findById(asset.getId()).orElse(null);
+            if (link == null || link.getDomain() != MediaDomain.CHEER
+                    || !java.util.Objects.equals(link.getEntityId(), row.getPostId())) {
+                continue;
+            }
+            mediaAssetLinkRepository.deleteByAssetId(asset.getId());
+            asset.markDeleted();
+        }
     }
 
     private void recordDeleteFailure(StorageDeletion job, RuntimeException ex, boolean timedOut, LocalDateTime now) {
@@ -673,7 +767,21 @@ public class ReportEvidenceMediaRetentionService {
      * 다른 보존 기록만 가리키면 RETENTION_ROW다. 객체 키는 저장소가 받아들이는 모든 표기로 확인한다.
      */
     private Reference referenceOf(ReportEvidenceMediaRetention row) {
-        Set<String> keys = StorageObjectKey.aliases(storageConfig.getCheerBucket(), row.getStoragePath());
+        String bucket = storageConfig.getCheerBucket();
+        String path = row.getStoragePath();
+        // Other media writers do not yet serialize with evidence storage deletion.
+        if (bucket == null || bucket.isBlank() || path == null || path.isBlank()
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "diary/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/diary/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "profiles/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/profile/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/profile-feed/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "chat/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/chat/")
+                || StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/seat-view/")) {
+            return Reference.LIVE_REFERENCE;
+        }
+        Set<String> keys = StorageObjectKey.aliases(bucket, path);
         // The same check the media deletion paths use: exact spellings, plus a substring match on the shortest key.
         String shortest = keys.stream().min(Comparator.comparingInt(String::length)).orElseThrow();
         String substring = shortest.replace("!", "!!").replace("%", "!%").replace("_", "!_");

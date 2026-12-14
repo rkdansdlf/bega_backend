@@ -1,5 +1,6 @@
 package com.example.media.service;
 
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -24,6 +25,20 @@ class MediaCleanupSchedulerTest {
 
         verify(mediaUploadService).cleanupExpiredPendingAssets();
         verify(mediaUploadService).cleanupExpiredFinalizeAttempts();
+        verify(mediaUploadService).cleanupReadyStagingObjects();
+        verify(mediaUploadService).cleanupDeletedFinalizeTombstones();
+        verify(mediaUploadService).cleanupUnlinkedReadyAssets();
+    }
+
+    @Test
+    void cleanupKeepsRunningAfterOneStageFails() {
+        var scheduler = new MediaCleanupScheduler(mediaUploadService, true);
+        doThrow(new org.springframework.dao.TransientDataAccessResourceException("synthetic DB outage"))
+                .when(mediaUploadService).cleanupExpiredFinalizeAttempts();
+
+        scheduler.cleanupExpiredAssets();
+
+        verify(mediaUploadService).cleanupExpiredPendingAssets();
         verify(mediaUploadService).cleanupReadyStagingObjects();
         verify(mediaUploadService).cleanupDeletedFinalizeTombstones();
         verify(mediaUploadService).cleanupUnlinkedReadyAssets();

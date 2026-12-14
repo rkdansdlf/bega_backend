@@ -248,4 +248,21 @@ eval "set -- $(
         tr '\n' ' '
     )" '"$@"'
 
-exec "$JAVACMD" "$@"
+# Serialize builds that share this project directory. Concurrent runs delete each other's
+# build outputs (NoSuchFileException during compileTestJava), so only one runs at a time.
+# A lock whose recorded pid is gone is treated as stale and reclaimed.
+GRADLE_RUN_LOCK="$APP_HOME/.gradle/wrapper-run.lock"
+mkdir -p "$APP_HOME/.gradle" 2>/dev/null
+while ! mkdir "$GRADLE_RUN_LOCK" 2>/dev/null; do
+    holder=$(cat "$GRADLE_RUN_LOCK/pid" 2>/dev/null)
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+        rm -rf "$GRADLE_RUN_LOCK"
+        continue
+    fi
+    sleep 2
+done
+echo $$ > "$GRADLE_RUN_LOCK/pid"
+trap 'rm -rf "$GRADLE_RUN_LOCK"' EXIT
+
+"$JAVACMD" "$@"
+exit $?

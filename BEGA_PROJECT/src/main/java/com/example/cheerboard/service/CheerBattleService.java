@@ -8,10 +8,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 @RequiredArgsConstructor
@@ -22,9 +22,7 @@ public class CheerBattleService {
     private final com.example.auth.repository.UserRepository userRepository;
     private final CheerBattleVoteTransactionService voteTransactionService;
 
-    // Game ID -> Team ID -> Vote Count (In-memory cache)
-    private final Map<String, Map<String, AtomicInteger>> gameVotes = new ConcurrentHashMap<>();
-    private final java.util.Set<String> loadedGameStats = ConcurrentHashMap.newKeySet();
+    private final Map<String, GameStatsState> gameStats = new ConcurrentHashMap<>();
 
     public int vote(String gameId, String teamId, Long userId) {
         String normalizedTeamId = TeamCodeNormalizer.normalize(teamId);
@@ -39,14 +37,14 @@ public class CheerBattleService {
     }
 
     private void updateMemoryAfterCommit(String gameId, String teamId, int voteCount) {
-        Runnable updateCache = () -> gameVotes.computeIfAbsent(gameId, ignored -> new ConcurrentHashMap<>())
-                .compute(teamId, (ignored, counter) -> {
-                    if (counter == null) {
-                        return new AtomicInteger(voteCount);
-                    }
-                    counter.accumulateAndGet(voteCount, Math::max);
-                    return counter;
-                });
+        Runnable updateCache = () -> {
+            GameStatsState stats = gameStats.computeIfAbsent(gameId, ignored -> new GameStatsState());
+            synchronized (stats) {
+                stats.generation++;
+                stats.loaded = false;
+                stats.voteCounts.merge(teamId, voteCount, Math::max);
+            }
+        };
 
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             updateCache.run();
@@ -62,31 +60,35 @@ public class CheerBattleService {
     }
 
     public Map<String, Integer> getGameStats(String gameId) {
-        if (loadedGameStats.contains(gameId)) {
-            return snapshotGameStats(gameId);
+        GameStatsState stats = gameStats.computeIfAbsent(gameId, ignored -> new GameStatsState());
+        long generation;
+        synchronized (stats) {
+            if (stats.loaded) {
+                return snapshotGameStats(stats);
+            }
+            generation = stats.generation;
         }
 
         List<CheerVoteEntity> entities = cheerVoteRepository.findByGameId(gameId);
-        entities.forEach(entity -> gameVotes
-                .computeIfAbsent(gameId, ignored -> new ConcurrentHashMap<>())
-                .compute(entity.getTeamId(), (ignored, current) -> {
-                    if (current == null) {
-                        return new AtomicInteger(entity.getVoteCount());
-                    }
-                    current.accumulateAndGet(entity.getVoteCount(), Math::max);
-                    return current;
-                }));
-        loadedGameStats.add(gameId);
-        return snapshotGameStats(gameId);
+        Map<String, Integer> loadedCounts = new HashMap<>();
+        entities.forEach(entity -> loadedCounts.merge(entity.getTeamId(), entity.getVoteCount(), Math::max));
+        synchronized (stats) {
+            loadedCounts.forEach((teamId, count) -> stats.voteCounts.merge(teamId, count, Math::max));
+            if (stats.generation == generation) {
+                stats.loaded = true;
+            }
+            return snapshotGameStats(stats);
+        }
     }
 
-    private Map<String, Integer> snapshotGameStats(String gameId) {
-        Map<String, Integer> result = new java.util.HashMap<>();
-        Map<String, AtomicInteger> cachedStats = gameVotes.get(gameId);
-        if (cachedStats != null) {
-            cachedStats.forEach((teamId, count) -> result.put(teamId, count.get()));
-        }
-        return result;
+    private Map<String, Integer> snapshotGameStats(GameStatsState stats) {
+        return new HashMap<>(stats.voteCounts);
+    }
+
+    private static final class GameStatsState {
+        private final Map<String, Integer> voteCounts = new HashMap<>();
+        private long generation;
+        private boolean loaded;
     }
 
     public String getUserVote(String gameId, Long userId) {
@@ -98,7 +100,6 @@ public class CheerBattleService {
 
     public void clearMemoryCache() {
         // 메모리 상의 투표 집계 초기화
-        gameVotes.clear();
-        loadedGameStats.clear();
+        gameStats.clear();
     }
 }

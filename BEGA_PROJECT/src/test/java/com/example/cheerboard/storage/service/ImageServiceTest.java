@@ -63,6 +63,12 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ImageServiceTest {
 
+    @Mock
+    private CheerPostPurgeReferenceGuard purgeReferenceGuard;
+
+    @Mock
+    private com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService;
+
     @InjectMocks
     private ImageService imageService;
 
@@ -165,6 +171,24 @@ class ImageServiceTest {
     }
 
     @Test
+    @DisplayName("soft-delete된 게시글의 이미지 삭제는 404로 처리한다")
+    void deleteImage_mapsSoftDeletedPostProxyToNotFound() {
+        UserEntity viewer = UserEntity.builder().id(2L).role("ROLE_USER").build();
+        CheerPost deletedPost = org.mockito.Mockito.mock(CheerPost.class);
+        when(deletedPost.getId()).thenReturn(100L);
+        when(deletedPost.getAuthor()).thenThrow(new jakarta.persistence.EntityNotFoundException("deleted"));
+        PostImage image = org.mockito.Mockito.mock(PostImage.class);
+        when(image.getPost()).thenReturn(deletedPost);
+
+        when(currentUser.get()).thenReturn(viewer);
+        when(postImageRepo.findById(10L)).thenReturn(Optional.of(image));
+
+        assertThrows(NotFoundBusinessException.class, () -> imageService.deleteImage(10L));
+        verify(postRepo, never()).findByIdForWrite(100L);
+        verify(postImageRepo, never()).delete(image);
+    }
+
+    @Test
     @DisplayName("기존 경로의 안전한 정리를 결정할 수 없으면 이미지 행과 객체를 보존한다")
     void deleteImage_preservesUnverifiedLegacyImage() {
         UserEntity owner = UserEntity.builder().id(1L).role("ROLE_USER").build();
@@ -250,6 +274,36 @@ class ImageServiceTest {
     }
 
     @Test
+    void wholePostDeletionKeepsEveryObjectWhenOneHasAnotherReference() {
+        CheerPost post = CheerPost.builder().id(100L).build();
+        PostImage first = PostImage.builder().id(10L).post(post).storagePath("posts/100/first.webp").build();
+        PostImage shared = PostImage.builder().id(11L).post(post).storagePath("posts/shared.webp").build();
+        when(postImageRepo.findByPostIdOrderByCreatedAtAsc(100L)).thenReturn(List.of(first, shared));
+        when(purgeReferenceGuard.hasOtherReferences(100L, "posts/100/first.webp")).thenReturn(false);
+        when(purgeReferenceGuard.hasOtherReferences(100L, "posts/shared.webp")).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThat(imageService.deleteImagesByPostId(100L)).isFalse();
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "diary/10/20/shared.webp", "/diary/10/20/shared.webp", "cheer/diary/10/20/shared.webp", "/cheer/diary/10/20/shared.webp",
+            "media/diary/10/shared.webp", "/media/diary/10/shared.webp", "cheer/media/diary/10/shared.webp", "/cheer/media/diary/10/shared.webp",
+            "chat/10/shared.webp", "cheer/chat/10/shared.webp", "media/chat/10/shared.webp", "cheer/media/chat/10/shared.webp",
+            "profiles/10/shared.webp", "cheer/profiles/10/shared.webp", "media/profile/10/shared.webp", "cheer/media/profile/10/shared.webp",
+            "media/profile-feed/10/shared.webp", "cheer/media/profile-feed/10/shared.webp", "media/seat-view/10/shared.webp", "cheer/media/seat-view/10/shared.webp"})
+    void wholePostDeletionDefersSharedObjectsBeforeAnotherReferenceIsCreated(String path) {
+        CheerPost post = CheerPost.builder().id(100L).build();
+        PostImage image = PostImage.builder().id(10L).post(post).storagePath(path).build();
+        when(postImageRepo.findByPostIdOrderByCreatedAtAsc(100L)).thenReturn(List.of(image));
+        when(config.getCheerBucket()).thenReturn("cheer");
+        org.assertj.core.api.Assertions.assertThat(imageService.deleteImagesByPostId(100L)).isFalse();
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+        verify(postImageRepo, never()).delete(image);
+    }
+
+    @Test
     @DisplayName("게시글 이미지 삭제 실패는 미완료로 보고하고 재시도 경로를 보존한다")
     void deleteImagesByPostId_reportsCheckedStorageFailure() {
         CheerPost post = CheerPost.builder().id(100L).build();
@@ -281,6 +335,68 @@ class ImageServiceTest {
         lenient().when(storageStrategy.delete("synthetic-bucket", "media/diary/10/shared.webp")).thenReturn(Mono.empty());
         imageService.deleteDiaryImages(List.of("media/diary/10/shared.webp"), 10L, 100L).block();
         verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryDeleteDoesNotDeleteLegacyImageBeforeReferenceSafeCleanupExists() {
+        when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
+        lenient().when(storageStrategy.delete("synthetic-bucket", "diary/10/100/shared.webp")).thenReturn(Mono.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
+                .deleteDiaryImages(List.of("diary/10/100/shared.webp"), 10L, 100L).block())
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryDeleteHoldsLegacyPathWhenBucketConfigurationIsUnavailable() {
+        when(config.getDiaryBucket()).thenReturn(null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
+                .deleteDiaryImages(List.of("diary/10/100/shared.webp"), 10L, 100L).block())
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryDeleteHoldsUnverifiedUrlInsteadOfLosingItsOnlyReference() {
+        lenient().when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
+                .deleteDiaryImages(List.of("https://example.invalid/diary/10/100/shared.webp"), 10L, 100L).block())
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryDeleteHoldsLegacyPathWhoseOwnershipCannotBeVerified() {
+        when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
+                .deleteDiaryImages(List.of("diary/999/100/shared.webp"), 10L, 100L).block())
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryDeleteHoldsNonblankPathThatNormalizesToEmpty() {
+        when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
+                .deleteDiaryImages(List.of("/"), 10L, 100L).block())
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        verify(storageStrategy, never()).delete(anyString(), anyString());
+    }
+
+    @Test
+    void diaryObjectComparisonAcceptsOnlyUnambiguousAliasesOfSamePhysicalKey() {
+        when(config.getDiaryBucket()).thenReturn("bucket");
+        org.assertj.core.api.Assertions.assertThat(imageService.sameDiaryStorageObject(
+                "/bucket/diary/10/100/a.webp", "diary/10/100/a.webp")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(imageService.sameDiaryStorageObject(
+                "diary/10/100/a.webp", "diary/10/100/b.webp")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(imageService.sameDiaryStorageObject(
+                "//diary/10/100/a.webp", "diary/10/100/a.webp")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(imageService.sameDiaryStorageObject(
+                "https://example.invalid/diary/10/100/a.webp", "diary/10/100/a.webp")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(imageService.sameDiaryStorageObject(
+                "diary/10/100/a%2f.webp", "diary/10/100/a.webp")).isFalse();
     }
 
     @Test
@@ -666,19 +782,15 @@ class ImageServiceTest {
                 "webp");
 
         when(config.getMaxImagesPerDiary()).thenReturn(5);
-        when(config.getDiaryBucket()).thenReturn("diary-bucket");
         when(imageUtil.process(file, "diary")).thenReturn(processed);
-        when(storageStrategy.uploadBytes(
-                eq(processed.getBytes()),
-                eq("image/webp"),
-                eq("diary-bucket"),
-                anyString())).thenReturn(Mono.just("diary/10/100/demo.webp"));
+        when(diaryDirectMediaUploadService.upload(10L, processed)).thenReturn("media/diary/10/demo.webp");
 
         List<String> result = imageService.uploadDiaryImages(10L, 100L, List.of(file)).block();
 
-        org.assertj.core.api.Assertions.assertThat(result).containsExactly("diary/10/100/demo.webp");
+        org.assertj.core.api.Assertions.assertThat(result).containsExactly("media/diary/10/demo.webp");
         org.assertj.core.api.Assertions.assertThat(executor.executeCount()).isEqualTo(1);
     }
+
 
     @Test
     @DisplayName("게시글 이미지 URL 일괄 조회는 common pool 대신 전용 이미지 executor를 사용한다")
@@ -741,18 +853,13 @@ class ImageServiceTest {
                 "webp");
 
         when(config.getMaxImagesPerDiary()).thenReturn(5);
-        when(config.getDiaryBucket()).thenReturn("diary-bucket");
         when(imageUtil.process(file, "diary")).thenReturn(processed);
-        when(storageStrategy.uploadBytes(
-                eq(processed.getBytes()),
-                eq("image/webp"),
-                eq("diary-bucket"),
-                anyString())).thenReturn(Mono.just("diary/10/100/demo.webp"));
+        when(diaryDirectMediaUploadService.upload(10L, processed)).thenReturn("media/diary/10/demo.webp");
 
         try {
             List<String> result = imageService.uploadDiaryImages(10L, 100L, List.of(file)).block();
 
-            org.assertj.core.api.Assertions.assertThat(result).containsExactly("diary/10/100/demo.webp");
+            org.assertj.core.api.Assertions.assertThat(result).containsExactly("media/diary/10/demo.webp");
             org.assertj.core.api.Assertions.assertThat(meterRegistry.get("image_upload_executor_active")
                     .tag("executor", "image_upload")
                     .gauge()

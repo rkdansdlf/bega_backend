@@ -14,6 +14,10 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<UserEntity, Long> {
 
+    @Query(value = "SELECT COUNT(*) FROM users WHERE profile_image_url LIKE '%' || :substring || '%' ESCAPE '!' "
+            + "OR profile_feed_image_url LIKE '%' || :substring || '%' ESCAPE '!'", nativeQuery = true)
+    long countPossibleProfileImageReferences(@Param("substring") String substring);
+
     boolean existsByIdAndPendingDeletionTrue(Long id);
 
     boolean existsByIdAndPendingDeletionTrueAndDeletionScheduledForIsNotNull(Long id);
@@ -33,6 +37,10 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
   Boolean existsByEmail(String email);
 
   Optional<UserEntity> findByEmail(String email);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT u FROM UserEntity u WHERE u.email = :email")
+  Optional<UserEntity> findByEmailForWrite(@Param("email") String email);
 
   default boolean existsFinalizedTombstoneById(Long userId) {
     if (userId == null) {
@@ -90,6 +98,15 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT u FROM UserEntity u WHERE u.id = :userId")
   Optional<UserEntity> findByIdForWrite(@org.springframework.data.repository.query.Param("userId") Long userId);
+
+  @Modifying
+  @Query("UPDATE UserEntity u SET u.pendingDeletion = false, u.deletionRequestedAt = null, "
+      + "u.deletionScheduledFor = null, u.enabled = true, u.tokenVersion = coalesce(u.tokenVersion, 0) + 1 "
+      + "WHERE u.id = :userId AND u.pendingDeletion = true AND u.deletionScheduledFor IS NOT NULL "
+      + "AND u.deletionScheduledFor > :now")
+  int restoreAccountIfPending(
+      @Param("userId") Long userId,
+      @Param("now") java.time.LocalDateTime now);
 
   @Modifying
   @Query("UPDATE UserEntity u SET u.cheerPoints = u.cheerPoints - 1 WHERE u.id = :userId AND u.cheerPoints >= 1")

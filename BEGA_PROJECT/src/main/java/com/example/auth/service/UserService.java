@@ -1,9 +1,15 @@
 package com.example.auth.service;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -50,6 +56,7 @@ import com.example.common.exception.InvalidCredentialsException;
 
 import com.example.profile.storage.service.ProfileImageService;
 import com.example.media.service.MediaLinkService;
+import com.example.media.entity.MediaDomain;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
@@ -57,6 +64,7 @@ import org.springframework.security.access.AccessDeniedException;
 @Service
 public class UserService {
 
+    private static final int USER_HANDLE_LOOKUP_BATCH_SIZE = 900;
     private static final Logger log = LoggerFactory.getLogger(UserService.class);
     static final ZoneId DAILY_BONUS_ZONE = ZoneId.of("Asia/Seoul");
     private static final int DAILY_LOGIN_BONUS_POINTS = 5;
@@ -501,7 +509,7 @@ public class UserService {
      */
     @Transactional
     public UserEntity updateProfile(@NonNull Long id, @NonNull UserProfileDto updateDto) {
-        UserEntity user = findUserById(id);
+        UserEntity user = findUserByIdForUpdate(id);
 
         updateUserName(user, updateDto.getName());
         updateProfileImage(user, updateDto.getProfileImageUrl());
@@ -523,7 +531,13 @@ public class UserService {
         String currentPath = profileImageService.normalizeProfileStoragePath(user.getProfileImageUrl());
         String requestedPath = profileImageService.normalizeProfileStoragePath(imageUrl);
         if (Objects.equals(currentPath, requestedPath)) {
-            user.setProfileImageUrl(requestedPath);
+            if (MediaDomain.PROFILE.isManagedPath(requestedPath)) {
+                MediaLinkService.ProfileLinkResult linkResult = mediaLinkService.syncProfileLinks(user.getId(), requestedPath);
+                user.setProfileImageUrl(linkResult.profileObjectKey());
+                user.setProfileFeedImageUrl(linkResult.profileFeedObjectKey());
+            } else {
+                user.setProfileImageUrl(requestedPath);
+            }
             return;
         }
         String resolvedCurrentUrl = profileImageService.getProfileImageUrlForUser(user.getId(), user.getProfileImageUrl());
@@ -587,6 +601,7 @@ public class UserService {
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setTokenVersion(Optional.ofNullable(user.getTokenVersion()).orElse(0) + 1);
         userRepository.save(user);
+        evictMissingLoginEmail(normalizeEmail(user.getEmail()));
         refreshRepository.deleteByEmail(user.getEmail());
         accountSecurityService.recordPasswordChanged(userId);
 
@@ -662,6 +677,42 @@ public class UserService {
     public UserEntity findUserById(@NonNull Long id) {
         return userRepository.findById(id)
                 .orElseThrow(() -> new UserNotFoundException(id));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Long, String> findUserHandlesByIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<Long> distinctIds = new LinkedHashSet<>();
+        for (Long userId : userIds) {
+            if (userId != null) {
+                distinctIds.add(userId);
+            }
+        }
+        if (distinctIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<Long> orderedIds = new ArrayList<>(distinctIds);
+        Map<Long, String> handlesById = new HashMap<>();
+        for (int offset = 0; offset < orderedIds.size(); offset += USER_HANDLE_LOOKUP_BATCH_SIZE) {
+            List<Long> batch = orderedIds.subList(
+                    offset,
+                    Math.min(offset + USER_HANDLE_LOOKUP_BATCH_SIZE, orderedIds.size()));
+            for (UserEntity user : userRepository.findAllById(batch)) {
+                handlesById.put(user.getId(), user.getHandle());
+            }
+        }
+
+        for (Long userId : distinctIds) {
+            if (!handlesById.containsKey(userId)) {
+                throw new UserNotFoundException(userId);
+            }
+        }
+
+        return Collections.unmodifiableMap(handlesById);
     }
 
     @Transactional

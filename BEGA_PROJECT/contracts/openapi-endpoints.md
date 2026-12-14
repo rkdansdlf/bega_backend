@@ -1639,7 +1639,7 @@ Schema: `object`
 #### Parameters
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
-| `limit` | query | no | `integer (int32)` | — | — |
+| `limit` | query | no | `integer (int32) [minimum=1, maximum=100]` | 1–100; 기본값 9; 범위 밖은 400 | — |
 | `section` | query | no | `string` | — | — |
 | `stadium` | query | yes | `string` | — | — |
 
@@ -2087,7 +2087,7 @@ Schema: [GameRelaySnapshotDto](openapi-schemas.md#gamerelaysnapshotdto)
 #### Parameters
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
-| `date` | query | no | `string (date)` | — | — |
+| `date` | query | no | `string (date)` | 1982-01-01부터 2030-12-31까지의 날짜 | — |
 
 ### Response `200`
 OK
@@ -2104,9 +2104,9 @@ Schema: [HomeBootstrapResponseDto](openapi-schemas.md#homebootstrapresponsedto)
 #### Parameters
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
-| `date` | query | no | `string (date)` | — | — |
+| `date` | query | no | `string (date)` | 1982-01-01부터 2030-12-31까지의 날짜 | — |
 | `scope` | query | no | `string` | — | — |
-| `seasonYear` | query | no | `integer (int32)` | — | — |
+| `seasonYear` | query | no | `integer (int32)` | 1982년부터 2030년까지의 시즌 연도 | — |
 
 ### Response `200`
 OK
@@ -2123,8 +2123,8 @@ Schema: [HomeScopedNavigationDto](openapi-schemas.md#homescopednavigationdto)
 #### Parameters
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
-| `date` | query | no | `string (date)` | — | — |
-| `seasonYear` | query | no | `integer (int32)` | — | — |
+| `date` | query | no | `string (date)` | 1982-01-01부터 2030-12-31까지의 날짜 | — |
+| `seasonYear` | query | no | `integer (int32)` | 1982년부터 2030년까지의 시즌 연도 | — |
 
 ### Response `200`
 OK
@@ -2917,11 +2917,33 @@ Schema: [MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)
 - Security: Not specified in OpenAPI
 - Deprecated: no
 
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `page` | query | no | `integer (int32) [minimum=0]` | Zero-based page index; must be 0 or greater | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
+
+#### Parameter example: `page`
+```json
+0
+```
+
+#### Parameter example: `size`
+```json
+30
+```
+
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>
+Schema: [MateApplicationPageResponse](openapi-schemas.md#mateapplicationpageresponse)
+
+### Response `400`
+page 또는 size가 허용 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/applications/party/{partyId}`
 - Operation ID: `getApplicationsByPartyId`
@@ -2933,12 +2955,30 @@ Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationrespon
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `partyId` | path | yes | `integer (int64)` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0]` | Zero-based page index; must be 0 or greater | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
+
+#### Parameter example: `page`
+```json
+0
+```
+
+#### Parameter example: `size`
+```json
+30
+```
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>
+Schema: [MateApplicationPageResponse](openapi-schemas.md#mateapplicationpageresponse)
+
+### Response `400`
+page 또는 size가 허용 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/applications/party/{partyId}/approved`
 - Operation ID: `getApprovedApplications`
@@ -2950,12 +2990,30 @@ Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationrespon
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `partyId` | path | yes | `integer (int64)` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0]` | Zero-based page index; must be 0 or greater | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
+
+#### Parameter example: `page`
+```json
+0
+```
+
+#### Parameter example: `size`
+```json
+30
+```
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>
+Schema: [MateApplicationPageResponse](openapi-schemas.md#mateapplicationpageresponse)
+
+### Response `400`
+page 또는 size가 허용 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/applications/party/{partyId}/mine`
 - Operation ID: `getMyApplicationByPartyId`
@@ -2984,12 +3042,30 @@ Schema: [MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `partyId` | path | yes | `integer (int64)` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0]` | Zero-based page index; must be 0 or greater | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
+
+#### Parameter example: `page`
+```json
+0
+```
+
+#### Parameter example: `size`
+```json
+30
+```
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>
+Schema: [MateApplicationPageResponse](openapi-schemas.md#mateapplicationpageresponse)
+
+### Response `400`
+page 또는 size가 허용 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/applications/party/{partyId}/rejected`
 - Operation ID: `getRejectedApplications`
@@ -3001,12 +3077,30 @@ Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationrespon
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `partyId` | path | yes | `integer (int64)` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0]` | Zero-based page index; must be 0 or greater | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
+
+#### Parameter example: `page`
+```json
+0
+```
+
+#### Parameter example: `size`
+```json
+30
+```
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)>
+Schema: [MateApplicationPageResponse](openapi-schemas.md#mateapplicationpageresponse)
+
+### Response `400`
+page 또는 size가 허용 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### DELETE `/api/applications/{applicationId}`
 - Operation ID: `cancelApplication`
@@ -3101,6 +3195,7 @@ Media type: `*/*`
 Schema: [MateReviewResponse](openapi-schemas.md#matereviewresponse)
 
 ### GET `/api/reviews/host/{handle}`
+List host reviews
 - Operation ID: `getReviewsByHost`
 - Tags: `party-review-controller`
 - Security: Not specified in OpenAPI
@@ -3110,12 +3205,26 @@ Schema: [MateReviewResponse](openapi-schemas.md#matereviewresponse)
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `handle` | path | yes | `string` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | Zero-based page index from 0 to 100 | — |
+| `size` | query | no | `integer (int32) [minimum=1, maximum=100]` | Page size from 1 to 100; defaults to 30 | — |
 
 ### Response `200`
-OK
+Paged host reviews
 
 Media type: `*/*`
-Schema: array<[MateReviewResponse](openapi-schemas.md#matereviewresponse)>
+Schema: [PagedModelMateReviewResponse](openapi-schemas.md#pagedmodelmatereviewresponse)
+
+### Response `400`
+page must be 0 to 100 and size must be 1 to 100
+
+Media type: `*/*`
+Schema: [PagedModelMateReviewResponse](openapi-schemas.md#pagedmodelmatereviewresponse)
+
+### Response `429`
+Public request rate limit exceeded
+
+Media type: `*/*`
+Schema: [PagedModelMateReviewResponse](openapi-schemas.md#pagedmodelmatereviewresponse)
 
 ### GET `/api/reviews/party/{partyId}`
 - Operation ID: `getReviewsByParty`
@@ -4232,6 +4341,8 @@ Media type: `*/*`
 Schema: [MatchDayNavigationResponseDto](openapi-schemas.md#matchdaynavigationresponsedto)
 
 ### GET `/api/matches/range`
+경기 범위 조회
+시작일과 종료일을 포함해 최대 31일, page 0~100 범위로 조회합니다. IP당 분당 60회 제한이 적용됩니다.
 - Operation ID: `getMatchesByRange`
 - Tags: `경기 예측`
 - Security: Not specified in OpenAPI
@@ -4248,10 +4359,22 @@ Schema: [MatchDayNavigationResponseDto](openapi-schemas.md#matchdaynavigationres
 | `withMeta` | query | no | `boolean` | — | — |
 
 ### Response `200`
-OK
+경기 목록 또는 페이지 메타데이터
+
+Media type: `application/json`
+Schema: `{<br>  "oneOf" : [ {<br>    "items" : {<br>      "$ref" : "#/components/schemas/MatchDto"<br>    },<br>    "type" : "array"<br>  }, {<br>    "$ref" : "#/components/schemas/MatchRangePageResponseDto"<br>  } ]<br>}`
+
+### Response `400`
+날짜 범위가 잘못되었거나 page가 0~100 범위를 벗어났습니다.
 
 Media type: `*/*`
-Schema: `{<br>  "oneOf" : [ {<br>    "items" : {<br>      "$ref" : "#/components/schemas/MatchDto"<br>    },<br>    "type" : "array"<br>  }, {<br>    "$ref" : "#/components/schemas/MatchRangePageResponseDto"<br>  } ]<br>}`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP당 분당 60회 요청 제한을 초과했습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/matches/{gameId}`
 - Operation ID: `getMatchDetail`
@@ -4737,6 +4860,18 @@ Schema: [PostDetailRes](openapi-schemas.md#postdetailres)
 Media type: `*/*`
 Schema: [PostDetailRes](openapi-schemas.md#postdetailres)
 
+### Response `400`
+내용이 비어 있거나 길이 제한을 초과함
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `413`
+요청 본문이 64KiB를 초과함
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
 ### GET `/api/cheer/posts/changes`
 - Operation ID: `checkChanges`
 - Tags: `응원 게시판`
@@ -4867,11 +5002,23 @@ Required: **yes**
 Media type: `application/json`
 Schema: [UpdatePostReq](openapi-schemas.md#updatepostreq)
 
-### Response `200`
-OK
+### Response `400`
+내용이 비어 있거나 길이 제한을 초과함
 
 Media type: `*/*`
-Schema: [PostDetailRes](openapi-schemas.md#postdetailres)
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `413`
+요청 본문이 64KiB를 초과함
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+게시글 수정 요청 한도 초과
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### DELETE `/api/cheer/posts/{id}`
 - Operation ID: `delete`
@@ -5324,7 +5471,7 @@ Schema: [ApiResponseMapStringObject](openapi-schemas.md#apiresponsemapstringobje
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `date` | query | no | `string (date)` | — | — |
-| `page` | query | no | `integer (int32)` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | 0부터 시작하는 페이지 번호 (최대 100) | — |
 | `searchQuery` | query | no | `string` | — | — |
 | `size` | query | no | `integer (int32)` | — | — |
 | `sortBy` | query | no | `string` | — | — |
@@ -5338,6 +5485,30 @@ OK
 
 Media type: `*/*`
 Schema: [PagedModelMatePartyPublicResponse](openapi-schemas.md#pagedmodelmatepartypublicresponse)
+
+### Response `400`
+page는 0부터 100 사이여야 합니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP별 분당 60회 한도를 초과했습니다.
+
+#### Headers
+| Name | Schema | Description |
+| --- | --- | --- |
+| `Retry-After` | `string` | 재시도 대기 시간(초) |
+
+#### Header metadata: `Retry-After`
+```json
+{
+  "style" : "simple"
+}
+```
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### POST `/api/parties`
 - Operation ID: `createParty`
@@ -5398,12 +5569,38 @@ Schema: [PagedModelMatePartyHistoryResponse](openapi-schemas.md#pagedmodelmatepa
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `handle` | path | yes | `string` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | 0부터 시작하는 페이지 번호 (최대 100) | — |
+| `size` | query | no | `integer (int32) [minimum=0, maximum=100]` | 페이지 크기 (기본 30, 최대 100) | — |
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicresponse)>
+Schema: [PagedModelMatePartyPublicResponse](openapi-schemas.md#pagedmodelmatepartypublicresponse)
+
+### Response `400`
+page는 0부터 100 사이여야 합니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP별 분당 60회 한도를 초과했습니다.
+
+#### Headers
+| Name | Schema | Description |
+| --- | --- | --- |
+| `Retry-After` | `string` | 재시도 대기 시간(초) |
+
+#### Header metadata: `Retry-After`
+```json
+{
+  "style" : "simple"
+}
+```
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/parties/search`
 - Operation ID: `searchParties`
@@ -5414,13 +5611,39 @@ Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicrespon
 #### Parameters
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | 0부터 시작하는 페이지 번호 (최대 100) | — |
 | `query` | query | yes | `string` | — | — |
+| `size` | query | no | `integer (int32) [minimum=0, maximum=100]` | 페이지 크기 (기본 30, 최대 100) | — |
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicresponse)>
+Schema: [PagedModelMatePartyPublicResponse](openapi-schemas.md#pagedmodelmatepartypublicresponse)
+
+### Response `400`
+검색어가 비어 있거나 page가 0~100 범위를 벗어났습니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP별 분당 60회 한도를 초과했습니다.
+
+#### Headers
+| Name | Schema | Description |
+| --- | --- | --- |
+| `Retry-After` | `string` | 재시도 대기 시간(초) |
+
+#### Header metadata: `Retry-After`
+```json
+{
+  "style" : "simple"
+}
+```
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/parties/status/{status}`
 - Operation ID: `getPartiesByStatus`
@@ -5432,12 +5655,38 @@ Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicrespon
 | Name | In | Required | Schema | Description | Example |
 | --- | --- | --- | --- | --- | --- |
 | `status` | path | yes | `string` | — | — |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | 0부터 시작하는 페이지 번호 (최대 100) | — |
+| `size` | query | no | `integer (int32) [minimum=0, maximum=100]` | 페이지 크기 (기본 30, 최대 100) | — |
 
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicresponse)>
+Schema: [PagedModelMatePartyPublicResponse](openapi-schemas.md#pagedmodelmatepartypublicresponse)
+
+### Response `400`
+page는 0부터 100 사이여야 합니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP별 분당 60회 한도를 초과했습니다.
+
+#### Headers
+| Name | Schema | Description |
+| --- | --- | --- |
+| `Retry-After` | `string` | 재시도 대기 시간(초) |
+
+#### Header metadata: `Retry-After`
+```json
+{
+  "style" : "simple"
+}
+```
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/parties/upcoming`
 - Operation ID: `getUpcomingParties`
@@ -5445,11 +5694,41 @@ Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicrespon
 - Security: Not specified in OpenAPI
 - Deprecated: no
 
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `page` | query | no | `integer (int32) [minimum=0, maximum=100]` | 0부터 시작하는 페이지 번호 (최대 100) | — |
+| `size` | query | no | `integer (int32) [minimum=0, maximum=100]` | 페이지 크기 (기본 30, 최대 100) | — |
+
 ### Response `200`
 OK
 
 Media type: `*/*`
-Schema: array<[MatePartyPublicResponse](openapi-schemas.md#matepartypublicresponse)>
+Schema: [PagedModelMatePartyPublicResponse](openapi-schemas.md#pagedmodelmatepartypublicresponse)
+
+### Response `400`
+page는 0부터 100 사이여야 합니다.
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
+
+### Response `429`
+IP별 분당 60회 한도를 초과했습니다.
+
+#### Headers
+| Name | Schema | Description |
+| --- | --- | --- |
+| `Retry-After` | `string` | 재시도 대기 시간(초) |
+
+#### Header metadata: `Retry-After`
+```json
+{
+  "style" : "simple"
+}
+```
+
+Media type: `*/*`
+Schema: [ApiResponse](openapi-schemas.md#apiresponse)
 
 ### GET `/api/parties/{id}`
 - Operation ID: `getPartyById`

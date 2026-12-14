@@ -1,5 +1,8 @@
 package com.example.auth.controller;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.auth.entity.RefreshToken;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.repository.RefreshRepository;
@@ -22,6 +25,7 @@ import com.example.common.exception.RefreshTokenRevokeFailedException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.ResponseEntity;
@@ -133,12 +137,36 @@ class ReissueControllerTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Origin", "http://evil.test");
         MockHttpServletResponse response = new MockHttpServletResponse();
+        when(authSessionService.resolveRequestMetadata(request)).thenReturn(
+                new AuthSessionMetadataResolver.SessionMetadata(
+                        "desktop",
+                        "Desktop",
+                        "Chrome",
+                        "macOS",
+                        "203.0.113.42",
+                        java.time.LocalDateTime.now()));
+        Logger logger = (Logger) LoggerFactory.getLogger(ReissueController.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
 
-        assertThatThrownBy(() -> controller.reissue(request, response))
-                .isInstanceOfSatisfying(ForbiddenBusinessException.class, ex -> {
-                    assertThat(ex.getStatus().value()).isEqualTo(403);
-                    assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN");
-                });
+        try {
+            assertThatThrownBy(() -> controller.reissue(request, response))
+                    .isInstanceOfSatisfying(ForbiddenBusinessException.class, ex -> {
+                        assertThat(ex.getStatus().value()).isEqualTo(403);
+                        assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN");
+                    });
+
+            assertThat(appender.list)
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .singleElement()
+                    .asString()
+                    .contains("security_event=REFRESH_REISSUE_REJECT", "email=[REDACTED]", "ip=[REDACTED]")
+                    .doesNotContain("203.0.113.42");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
 
         verify(authSecurityMonitoringService).recordInvalidOrigin();
         verify(jwtUtil, never()).getTokenType(anyString());

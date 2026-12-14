@@ -7,6 +7,8 @@ import com.example.media.entity.MediaDomain;
 import com.example.media.repository.MediaAssetLinkRepository;
 import com.example.media.repository.MediaAssetRepository;
 import com.example.cheerboard.storage.repository.PostImageRepository;
+import com.example.cheerboard.storage.config.StorageConfig;
+import com.example.cheerboard.storage.strategy.StorageObjectKey;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.util.Collection;
@@ -29,6 +31,7 @@ public class CheerMediaPurgeReservation {
     private final MediaAssetLinkRepository links;
     private final PostImageRepository images;
     private final EntityManager entityManager;
+    private final StorageConfig storageConfig;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Long> ownerIds(Long postId) {
@@ -61,6 +64,13 @@ public class CheerMediaPurgeReservation {
     private Collection<MediaAsset> lockAndValidate(Long postId, Collection<String> imagePaths, boolean finishing) {
         List<String> paths = imagePaths.stream().filter(Objects::nonNull).map(String::strip).toList();
         if (paths.stream().anyMatch(String::isBlank)) throw invalidAsset();
+        // Aliased managed keys cannot be matched safely to their canonical asset/link by string equality.
+        String bucket = storageConfig.getCheerBucket();
+        if (paths.stream().anyMatch(path -> bucket == null || bucket.isBlank()
+                ? path.contains("/media/")
+                : !path.startsWith("media/") && StorageObjectKey.isWithinResolvedPrefix(bucket, path, "media/"))) {
+            throw invalidAsset();
+        }
         if (paths.stream().anyMatch(path -> path.startsWith("media/") && !MediaDomain.CHEER.isManagedPath(path))) {
             throw invalidAsset();
         }

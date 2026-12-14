@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.example.cheerboard.storage.config.StorageConfig;
+import com.example.media.entity.MediaAsset;
 import com.example.media.entity.MediaAssetStatus;
 import com.example.media.entity.MediaDomain;
 import com.example.media.exception.MediaQuotaExceededException;
@@ -31,11 +32,16 @@ class MediaQuotaServiceTest {
     @Mock
     private StorageConfig storageConfig;
 
+    @Mock
+    private com.example.auth.repository.UserRepository userRepository;
+
     @Test
     @DisplayName("일일 업로드 바이트 한도를 넘으면 quota 예외를 던진다")
     void assertWithinQuota_throwsWhenDailyBytesExceeded() {
         when(storageConfig.getMediaDailyUploadBytesLimit()).thenReturn(100L);
-        when(mediaAssetRepository.sumDailyUsageBytes(eq(9L), any(), eq(MediaAssetStatus.DELETED))).thenReturn(90L);
+        when(mediaAssetRepository.sumDailyUsageBytes(eq(9L), any(), eq(MediaAssetStatus.DELETED),
+                eq(MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)))
+                .thenReturn(90L);
 
         MediaQuotaExceededException exception = assertThrows(
                 MediaQuotaExceededException.class,
@@ -49,12 +55,15 @@ class MediaQuotaServiceTest {
     void assertWithinQuota_throwsWhenDailyCountExceeded() {
         when(storageConfig.getMediaDailyUploadBytesLimit()).thenReturn(1_000L);
         when(storageConfig.getMediaCheerDailyCountLimit()).thenReturn(2);
-        when(mediaAssetRepository.sumDailyUsageBytes(eq(7L), any(), eq(MediaAssetStatus.DELETED))).thenReturn(100L);
-        when(mediaAssetRepository.countByOwnerUserIdAndDomainAndCreatedAtGreaterThanEqualAndStatusNot(
+        when(mediaAssetRepository.sumDailyUsageBytes(eq(7L), any(), eq(MediaAssetStatus.DELETED),
+                eq(MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)))
+                .thenReturn(100L);
+        when(mediaAssetRepository.countDailyUsageAssets(
                         eq(7L),
                         eq(MediaDomain.CHEER),
                         any(),
-                        eq(MediaAssetStatus.DELETED)))
+                        eq(MediaAssetStatus.DELETED),
+                        eq(MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)))
                 .thenReturn(2L);
 
         MediaQuotaExceededException exception = assertThrows(
@@ -69,12 +78,15 @@ class MediaQuotaServiceTest {
     void assertWithinQuota_passesWhenUsageIsWithinLimit() {
         when(storageConfig.getMediaDailyUploadBytesLimit()).thenReturn(1_000L);
         when(storageConfig.getMediaChatDailyCountLimit()).thenReturn(5);
-        when(mediaAssetRepository.sumDailyUsageBytes(eq(5L), any(), eq(MediaAssetStatus.DELETED))).thenReturn(400L);
-        when(mediaAssetRepository.countByOwnerUserIdAndDomainAndCreatedAtGreaterThanEqualAndStatusNot(
+        when(mediaAssetRepository.sumDailyUsageBytes(eq(5L), any(), eq(MediaAssetStatus.DELETED),
+                eq(MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)))
+                .thenReturn(400L);
+        when(mediaAssetRepository.countDailyUsageAssets(
                         eq(5L),
                         eq(MediaDomain.CHAT),
                         any(),
-                        eq(MediaAssetStatus.DELETED)))
+                        eq(MediaAssetStatus.DELETED),
+                        eq(MediaAsset.LEGACY_PROFILE_CLEANUP_CONTENT_TYPE)))
                 .thenReturn(3L);
 
         assertDoesNotThrow(() -> mediaQuotaService.assertWithinQuota(5L, MediaDomain.CHAT, 200L));

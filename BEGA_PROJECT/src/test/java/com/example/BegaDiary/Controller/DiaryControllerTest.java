@@ -66,6 +66,25 @@ class DiaryControllerTest {
     }
 
     @Test
+    void publicSeatViewsRejectsInvalidLimitsBeforeService() throws Exception {
+        for (String limit : List.of("0", "101", "1000000")) {
+            mockMvc.perform(get("/api/diary/seat-views").param("stadium", "잠실").param("limit", limit))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(diaryService);
+    }
+
+    @Test
+    void publicSeatViewsKeepsDefaultAndAllowsUpperBoundary() throws Exception {
+        when(diaryService.getSeatViewPhotos("잠실", null, 9)).thenReturn(List.of());
+        when(diaryService.getSeatViewPhotos("잠실", null, 100)).thenReturn(List.of());
+        mockMvc.perform(get("/api/diary/seat-views").param("stadium", "잠실"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/diary/seat-views").param("stadium", "잠실").param("limit", "100"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("인증 없이 다이어리 저장을 호출하면 표준 401 응답을 반환한다")
     void saveDiary_requiresAuthentication() throws Exception {
         mockMvc.perform(post("/api/diary/save")

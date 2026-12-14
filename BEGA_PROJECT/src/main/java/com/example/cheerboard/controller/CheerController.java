@@ -138,7 +138,11 @@ public class CheerController {
             @ApiResponse(responseCode = "200", description = "기존 활성 연결 게시글 반환",
                     content = @Content(schema = @Schema(implementation = PostDetailRes.class))),
             @ApiResponse(responseCode = "201", description = "새 게시글 생성",
-                    content = @Content(schema = @Schema(implementation = PostDetailRes.class)))
+                    content = @Content(schema = @Schema(implementation = PostDetailRes.class))),
+            @ApiResponse(responseCode = "400", description = "내용이 비어 있거나 길이 제한을 초과함",
+                    content = @Content(schema = @Schema(implementation = com.example.common.dto.ApiResponse.class))),
+            @ApiResponse(responseCode = "413", description = "요청 본문이 64KiB를 초과함",
+                    content = @Content(schema = @Schema(implementation = com.example.common.dto.ApiResponse.class)))
     })
     public ResponseEntity<PostDetailRes> create(@Valid @RequestBody CreatePostReq req) {
         CheerPostCreationResult result = svc.createPost(req);
@@ -157,6 +161,15 @@ public class CheerController {
 
     @PutMapping("/posts/{id}")
     @PreAuthorize("isAuthenticated()")
+    @RateLimit(limit = 5, window = 60, key = "cheer:post_update", failClosed = true)
+    @ApiResponses({
+            @ApiResponse(responseCode = "400", description = "내용이 비어 있거나 길이 제한을 초과함",
+                    content = @Content(schema = @Schema(implementation = com.example.common.dto.ApiResponse.class))),
+            @ApiResponse(responseCode = "429", description = "게시글 수정 요청 한도 초과",
+                    content = @Content(schema = @Schema(implementation = com.example.common.dto.ApiResponse.class))),
+            @ApiResponse(responseCode = "413", description = "요청 본문이 64KiB를 초과함",
+                    content = @Content(schema = @Schema(implementation = com.example.common.dto.ApiResponse.class)))
+    })
     public PostDetailRes update(@PathVariable Long id, @Valid @RequestBody UpdatePostReq req) {
         return svc.updatePost(id, req);
     }
@@ -227,7 +240,7 @@ public class CheerController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ReportCaseRes> reportPost(
             @PathVariable Long id,
-            @RequestBody ReportRequest req) {
+            @Valid @RequestBody ReportRequest req) {
         return ResponseEntity.ok(svc.reportPost(id, req));
     }
 

@@ -178,6 +178,22 @@ class SeatViewServiceTest {
     }
 
     @Test
+    void createCandidatesLocksManagedDiaryAssetBeforeSavingCandidate() {
+        BegaDiary diary = buildDiary(1L, 10L, "잠실", "1루", "A", "10");
+        String key = "media/diary/10/synthetic.webp";
+        when(diaryRepository.findByIdAndUserId(1L, 10L)).thenReturn(Optional.of(diary));
+        when(seatViewPhotoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(imageService.getDiaryImageSignedUrls(anyList(), eq(10L), eq(1L), eq(300)))
+                .thenReturn(Mono.just(List.of()));
+
+        seatViewService.createCandidates(1L, 10L, List.of(imageFile()), List.of(key), List.of(SourceType.TICKET_SCAN));
+
+        var order = org.mockito.Mockito.inOrder(mediaLinkService, seatViewPhotoRepository);
+        order.verify(mediaLinkService).lockDiaryAssetsForSeatView(10L, List.of(key));
+        order.verify(seatViewPhotoRepository).save(any(SeatViewPhoto.class));
+    }
+
+    @Test
     void createCandidatesFromStoragePaths_treatsNonOwnedDiaryAsNotFoundBeforeDownload() {
         when(diaryRepository.findByIdAndUserId(1L, 999L)).thenReturn(Optional.empty());
 
@@ -389,6 +405,27 @@ class SeatViewServiceTest {
     }
 
     // --- helpers ---
+
+    @Test
+    void publicGalleryRejectsOutOfRangeLimitsBeforeRepositoryAccess() {
+        for (int limit : List.of(Integer.MIN_VALUE, 0, 101, 1_000_000)) {
+            assertThatThrownBy(() -> seatViewService.getPublicSeatViews("잠실", "1루", limit))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        verifyNoInteractions(seatViewPhotoRepository, imageService);
+    }
+
+    @Test
+    void publicGalleryAllowsUpperBoundary() {
+        when(seatViewPhotoRepository.findApprovedPublicSeatViews(
+                eq("잠실"), eq("1루"), eq(ModerationStatus.APPROVED), eq(ClassificationLabel.SEAT_VIEW), any()))
+                .thenReturn(List.of());
+        assertThat(seatViewService.getPublicSeatViews("잠실", "1루", 100)).isEmpty();
+        var page = org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(seatViewPhotoRepository).findApprovedPublicSeatViews(
+                eq("잠실"), eq("1루"), eq(ModerationStatus.APPROVED), eq(ClassificationLabel.SEAT_VIEW), page.capture());
+        assertThat(page.getValue().getPageSize()).isEqualTo(100);
+    }
 
     @Test
     void publicGalleryDoesNotFallbackToUnconsentedLegacyDiaryPhotos() {

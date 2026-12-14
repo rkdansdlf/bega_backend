@@ -2,6 +2,7 @@ package com.example.auth.service;
 
 import com.example.auth.entity.RefreshToken;
 import com.example.auth.repository.RefreshRepository;
+import com.example.auth.repository.UserRepository;
 import com.example.auth.util.JWTUtil;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,6 +11,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +24,7 @@ public class AuthSessionService {
     private final AuthSessionMetadataResolver authSessionMetadataResolver;
     private final RefreshTokenReuseDetector refreshTokenReuseDetector;
     private final RefreshTokenDigestService refreshTokenDigestService;
+    private final UserRepository userRepository;
 
     public AuthSessionService(
             RefreshRepository refreshRepository,
@@ -28,11 +32,29 @@ public class AuthSessionService {
             AuthSessionMetadataResolver authSessionMetadataResolver,
             RefreshTokenReuseDetector refreshTokenReuseDetector,
             RefreshTokenDigestService refreshTokenDigestService) {
+        this(
+                refreshRepository,
+                jwtUtil,
+                authSessionMetadataResolver,
+                refreshTokenReuseDetector,
+                refreshTokenDigestService,
+                null);
+    }
+
+    @Autowired
+    public AuthSessionService(
+            RefreshRepository refreshRepository,
+            JWTUtil jwtUtil,
+            AuthSessionMetadataResolver authSessionMetadataResolver,
+            RefreshTokenReuseDetector refreshTokenReuseDetector,
+            RefreshTokenDigestService refreshTokenDigestService,
+            UserRepository userRepository) {
         this.refreshRepository = refreshRepository;
         this.jwtUtil = jwtUtil;
         this.authSessionMetadataResolver = authSessionMetadataResolver;
         this.refreshTokenReuseDetector = refreshTokenReuseDetector;
         this.refreshTokenDigestService = refreshTokenDigestService;
+        this.userRepository = userRepository;
     }
 
     public record PreparedRefreshSession(
@@ -71,6 +93,13 @@ public class AuthSessionService {
             Long userId,
             Integer tokenVersion,
             HttpServletRequest request) {
+        if (userRepository != null) {
+            if (userId != null) {
+                userRepository.findByIdForWrite(userId);
+            } else if (email != null && !email.isBlank()) {
+                userRepository.findByEmailForWrite(email);
+            }
+        }
         PreparedRefreshSession prepared = prepareRefreshSession(email, request);
         String refreshToken = jwtUtil.createRefreshToken(email, role, userId, tokenVersion, prepared.sessionId());
         persistRefreshToken(email, prepared.sessionId(), refreshToken, prepared.matchedToken(), prepared.metadata());
@@ -175,7 +204,125 @@ public class AuthSessionService {
         if (email == null || email.isBlank()) {
             return List.of();
         }
-        return refreshRepository.findAllByEmailOrderByIdDesc(email);
+        return findActiveRefreshTokensByEmail(email);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RefreshToken> findActiveRefreshTokensByEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return List.of();
+        }
+        return refreshRepository.findActiveByEmailOrderByIdDesc(email, LocalDateTime.now());
+    }
+
+    @Transactional(readOnly = true)
+    public RefreshToken findActiveRefreshTokenBySessionIdentifier(String email, String sessionIdentifier) {
+        if (email == null || email.isBlank() || sessionIdentifier == null || sessionIdentifier.isBlank()) {
+            return null;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        RefreshToken matchingSession = firstToken(refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                email,
+                sessionIdentifier,
+                now,
+                PageRequest.of(0, 1)));
+
+        RefreshToken matchingLegacyToken;
+        try {
+            long legacyTokenId = Long.parseLong(sessionIdentifier);
+            matchingLegacyToken = refreshRepository.findById(legacyTokenId)
+                    .filter(token -> token.getEmail() != null && email.equalsIgnoreCase(token.getEmail()))
+                    .filter(token -> token.getSessionId() == null || token.getSessionId().isBlank())
+                    .filter(token -> !isRefreshTokenExpired(token))
+                    .orElse(null);
+        } catch (NumberFormatException exception) {
+            return matchingSession;
+        }
+
+        if (matchingSession == null) {
+            return matchingLegacyToken;
+        }
+        if (matchingLegacyToken == null) {
+            return matchingSession;
+        }
+        return matchingSession.getId() >= matchingLegacyToken.getId() ? matchingSession : matchingLegacyToken;
+    }
+
+    @Transactional(readOnly = true)
+    public RefreshToken resolveCurrentActiveSessionToken(String email, HttpServletRequest request) {
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+
+        String currentRefreshToken = extractRefreshToken(request);
+        if (currentRefreshToken != null && !currentRefreshToken.isBlank()) {
+            LocalDateTime now = LocalDateTime.now();
+            String requestedSessionId = safelyExtractSessionId(currentRefreshToken);
+            if (requestedSessionId != null) {
+                RefreshToken sessionIdMatchedToken = firstToken(
+                        refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                                email,
+                                requestedSessionId,
+                                now,
+                                PageRequest.of(0, 1)));
+                if (sessionIdMatchedToken != null) {
+                    return sessionIdMatchedToken;
+                }
+            }
+
+            RefreshToken digestMatchedToken = refreshRepository.findByTokenDigest(
+                    refreshTokenDigestService.digest(currentRefreshToken));
+            if (digestMatchedToken != null
+                    && digestMatchedToken.getEmail() != null
+                    && email.equalsIgnoreCase(digestMatchedToken.getEmail())
+                    && !isRefreshTokenExpired(digestMatchedToken)) {
+                return digestMatchedToken;
+            }
+        }
+
+        AuthSessionMetadataResolver.SessionMetadata metadata = authSessionMetadataResolver.resolve(request);
+        return firstToken(refreshRepository.findTopActiveByEmailAndSessionContextOrderByIdDesc(
+                email,
+                metadata.deviceType(),
+                metadata.deviceLabel(),
+                metadata.browser(),
+                metadata.os(),
+                metadata.ip(),
+                metadata.now(),
+                PageRequest.of(0, 1)));
+    }
+
+    @Transactional
+    public int deleteRefreshSession(String email, RefreshToken refreshToken) {
+        if (email == null || email.isBlank() || refreshToken == null) {
+            return 0;
+        }
+
+        String sessionId = normalizeSessionId(refreshToken.getSessionId());
+        if (sessionId != null) {
+            return refreshRepository.deleteByEmailAndSessionId(email, sessionId);
+        }
+
+        refreshRepository.delete(refreshToken);
+        return 1;
+    }
+
+    @Transactional
+    public int deleteOtherActiveRefreshSessions(String email, RefreshToken currentSessionToken) {
+        if (email == null || email.isBlank() || currentSessionToken == null) {
+            return 0;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String currentSessionId = normalizeSessionId(currentSessionToken.getSessionId());
+        if (currentSessionId != null) {
+            return refreshRepository.deleteActiveByEmailAndSessionIdNot(email, currentSessionId, now);
+        }
+        if (currentSessionToken.getId() == null) {
+            return 0;
+        }
+        return refreshRepository.deleteActiveByEmailAndIdNot(email, currentSessionToken.getId(), now);
     }
 
     private RefreshToken findCurrentRefreshToken(String email, String currentRefreshToken) {

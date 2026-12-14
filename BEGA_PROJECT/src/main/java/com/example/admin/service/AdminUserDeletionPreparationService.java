@@ -36,6 +36,8 @@ public class AdminUserDeletionPreparationService {
 
         LocalDateTime now = LocalDateTime.now();
         boolean changed = false;
+        // Only the transition into pending deletion starts a new cycle; a retry of the same call must not move it.
+        boolean startsCycle = !user.isPendingDeletion();
         if (user.isEnabled()) {
             user.setEnabled(false);
             user.setTokenVersion(Objects.requireNonNullElse(user.getTokenVersion(), 0) + 1);
@@ -47,6 +49,17 @@ public class AdminUserDeletionPreparationService {
         }
         if (user.getDeletionRequestedAt() != null) {
             user.setDeletionRequestedAt(null);
+            changed = true;
+        }
+        // An admin deletion starts a new deletion cycle. Evidence reported before it keeps the older base.
+        if (startsCycle) {
+            user.setDeletionCycleStartedAt(now);
+            changed = true;
+        }
+        // The first deletion date is the retention base for reported media. Recording it here, once, gives
+        // admin-deleted accounts the same default window as self-requested deletions.
+        if (user.getFirstDeletionRequestedAt() == null) {
+            user.setFirstDeletionRequestedAt(now);
             changed = true;
         }
         if (user.getDeletionScheduledFor() == null || user.getDeletionScheduledFor().isAfter(now)) {

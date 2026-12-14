@@ -14,8 +14,21 @@ import org.springframework.data.repository.query.Param;
 
 public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<ReportEvidenceMediaRetention, Long> {
 
-    @Query("SELECT r.id FROM ReportEvidenceMediaRetention r WHERE r.status = :status ORDER BY r.id")
-    List<Long> findIdsByStatus(@Param("status") ReportEvidenceMediaStatus status);
+    @Query("SELECT MAX(r.id) FROM ReportEvidenceMediaRetention r")
+    Long findHighestId();
+
+    @Query("SELECT r.id FROM ReportEvidenceMediaRetention r "
+            + "WHERE r.status = :status AND r.id > :afterId AND r.id <= :throughId ORDER BY r.id")
+    List<Long> findIdsByStatusAfterId(@Param("status") ReportEvidenceMediaStatus status,
+                                      @Param("afterId") Long afterId,
+                                      @Param("throughId") Long throughId,
+                                      Pageable pageable);
+
+    long countByStatus(ReportEvidenceMediaStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM ReportEvidenceMediaRetention r WHERE r.storagePath IN :paths ORDER BY r.id")
+    List<ReportEvidenceMediaRetention> findByStoragePathInForUpdate(@Param("paths") Collection<String> paths);
 
     /** True when a row for this storage path exists that is not closed out by owner restoration. Kept for the committed registration path. */
     boolean existsByStoragePathAndStatusNot(String storagePath, ReportEvidenceMediaStatus status);
@@ -23,10 +36,20 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
     /** The live row of a reported post image, if any. A row closed as RESOLVED_RESTORED does not count. */
     Optional<ReportEvidenceMediaRetention> findFirstByPostImageIdAndStatusNot(Long postImageId, ReportEvidenceMediaStatus status);
 
-    boolean existsByOwnerUserIdAndDeleteStartedAtIsNotNull(Long ownerUserId);
+    boolean existsByOwnerUserIdAndDeleteStartedAtIsNotNullAndStatusNotIn(
+            Long ownerUserId, Collection<ReportEvidenceMediaStatus> statuses);
+
+    /** A completed/restored row keeps its audit fence but no longer blocks owner operations. */
+    default boolean existsUnresolvedDeletionStartedByOwner(Long ownerUserId) {
+        return existsByOwnerUserIdAndDeleteStartedAtIsNotNullAndStatusNotIn(
+                ownerUserId, List.of(ReportEvidenceMediaStatus.DELETED, ReportEvidenceMediaStatus.RESOLVED_RESTORED));
+    }
 
     /** Counts rows in a status that have not changed since the cutoff. Using the last change, not the creation time. */
     long countByStatusAndUpdatedAtBefore(ReportEvidenceMediaStatus status, LocalDateTime cutoff);
+
+    @Query(value = "SELECT MAX(id) FROM post_images", nativeQuery = true)
+    Long findHighestPostImageId();
 
     /**
      * Reported post images with no live retention row, whose author is pending deletion with a first deletion
@@ -47,9 +70,12 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
                        AND NOT EXISTS (SELECT 1 FROM report_evidence_media_retention x
                                         WHERE x.post_image_id = pi.id
                                           AND x.status <> 'RESOLVED_RESTORED')
+                       AND pi.id > :afterId AND pi.id <= :throughId
                      ORDER BY pi.id
                     """, nativeQuery = true)
-    List<Object[]> findUnregisteredReportedImagesWithBase();
+    List<Object[]> findUnregisteredReportedImagesWithBaseAfterId(@Param("afterId") Long afterId,
+                                                                  @Param("throughId") Long throughId,
+                                                                  Pageable pageable);
 
     /**
      * Reported post images of an author who is pending deletion but has no first deletion request. These cannot be
@@ -68,9 +94,12 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
                        AND NOT EXISTS (SELECT 1 FROM report_evidence_media_retention x
                                         WHERE x.post_image_id = pi.id
                                           AND x.status <> 'RESOLVED_RESTORED')
+                       AND pi.id > :afterId AND pi.id <= :throughId
                      ORDER BY pi.id
                     """, nativeQuery = true)
-    List<Object[]> findUnregisteredReportedImagesWithoutBase();
+    List<Object[]> findUnregisteredReportedImagesWithoutBaseAfterId(@Param("afterId") Long afterId,
+                                                                    @Param("throughId") Long throughId,
+                                                                    Pageable pageable);
 
     /**
      * Owner deletion state: GRACE while the 7-day recovery window is open, FINALIZED after finalization
@@ -88,21 +117,34 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
     List<String> findOwnerDeletionState(@Param("ownerId") Long ownerId);
 
     /**
-     * Other holders of the same storage object, counted over every spelling of its key ({@code keys}): other post
-     * images, media assets on those keys that are not linked to this post, and legacy holds for other images.
+     * Other holders of the same storage object, counted over every spelling of its key ({@code keys}): unregistered
+     * post images, media assets not linked to this post or to a sibling image with live retention, and legacy holds.
+     * A sibling image with its own live retention row is handled by the retention-row deferral check instead.
      * The image's own asset and its own legacy hold are not counted.
      */
     @Query(value = """
                     SELECT (SELECT COUNT(*) FROM post_images pi
                              WHERE (pi.storage_path IN (:keys) OR pi.storage_path LIKE '%' || :substring || '%' ESCAPE '!')
-                               AND pi.id <> :postImageId)
+                               AND pi.id <> :postImageId
+                               AND NOT EXISTS (SELECT 1 FROM report_evidence_media_retention r
+                                                WHERE r.post_image_id = pi.id
+                                                  AND r.status IN ('ACTIVE','URGENT_REVIEW','REVIEW_REQUIRED','DELETE_PENDING')))
                          + (SELECT COUNT(*) FROM media_assets a
                              WHERE (a.object_key IN (:keys) OR a.object_key LIKE '%' || :substring || '%' ESCAPE '!')
                                AND a.status <> 'DELETED'
                                AND NOT EXISTS (SELECT 1 FROM media_asset_links l
                                                 WHERE l.asset_id = a.id
                                                   AND l.domain = 'CHEER'
-                                                  AND l.entity_id = :postId))
+                                                  AND l.entity_id = :postId)
+                               AND NOT EXISTS (SELECT 1
+                                                FROM media_asset_links l
+                                                JOIN post_images pi ON pi.post_id = l.entity_id
+                                                JOIN report_evidence_media_retention r ON r.post_image_id = pi.id
+                                               WHERE l.asset_id = a.id
+                                                 AND l.domain = 'CHEER'
+                                                 AND (pi.storage_path IN (:keys)
+                                                      OR pi.storage_path LIKE '%' || :substring || '%' ESCAPE '!')
+                                                 AND r.status IN ('ACTIVE','URGENT_REVIEW','REVIEW_REQUIRED','DELETE_PENDING')))
                          + (SELECT COUNT(*) FROM legacy_post_image_holds h
                              WHERE (h.storage_path IN (:keys) OR h.storage_path LIKE '%' || :substring || '%' ESCAPE '!')
                                AND h.post_image_id <> :postImageId)
@@ -113,12 +155,12 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
     @Query(value = """
                     SELECT (SELECT COUNT(*) FROM post_images pi
                              WHERE (pi.storage_path IN (:keys) OR pi.storage_path LIKE '%' || :substring || '%' ESCAPE '!')
-                               AND pi.post_id <> :postId)
+                               AND (:includeAllPosts = 1 OR pi.post_id <> :postId))
                          + (SELECT COUNT(*) FROM media_assets a
                              WHERE (a.object_key IN (:keys) OR a.object_key LIKE '%' || :substring || '%' ESCAPE '!')
-                               AND a.status <> 'DELETED'
+                               AND a.status <> 'DELETED' AND (:excludedAssetId = 0 OR a.id <> :excludedAssetId)
                                AND NOT EXISTS (SELECT 1 FROM media_asset_links l
-                                                WHERE l.asset_id = a.id AND l.domain = 'CHEER'
+                                                WHERE :includeAllPosts = 0 AND l.asset_id = a.id AND l.domain = 'CHEER'
                                                   AND l.entity_id = :postId))
                          + (SELECT COUNT(*) FROM legacy_post_image_holds h
                              WHERE h.storage_path IN (:keys) OR h.storage_path LIKE '%' || :substring || '%' ESCAPE '!')
@@ -127,7 +169,16 @@ public interface ReportEvidenceMediaRetentionRepository extends JpaRepository<Re
                                AND x.status NOT IN ('DELETED','RESOLVED_RESTORED'))
                     """, nativeQuery = true)
     Long countReferencesProtectingPostPurge(@Param("keys") Collection<String> keys, @Param("postId") Long postId,
-                                            @Param("substring") String substring);
+                                            @Param("substring") String substring, @Param("includeAllPosts") int includeAllPosts,
+                                            @Param("excludedAssetId") long excludedAssetId);
+
+    default Long countReferencesProtectingPostPurge(Collection<String> keys, Long postId, String substring) {
+        return countReferencesProtectingPostPurge(keys, postId, substring, 0, 0L);
+    }
+
+    default Long countReferencesProtectingMediaCleanup(Collection<String> keys, String substring, long excludedAssetId) {
+        return countReferencesProtectingPostPurge(keys, 0L, substring, 1, excludedAssetId);
+    }
 
     /**
      * Other retention rows that still protect the same object over any spelling of its key. A row in DELETE_PENDING is

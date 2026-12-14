@@ -53,6 +53,23 @@ class RefreshTokenRevocationServiceTest {
     }
 
     @Test
+    void revokeSessionAfterReuseDeletesRowsDirectlyWithoutLoadingSessionEntities() {
+        UserEntity user = UserEntity.builder()
+                .id(42L)
+                .email("user@test.com")
+                .build();
+        when(userRepository.findByIdForWrite(42L)).thenReturn(Optional.of(user));
+
+        RefreshTokenRevocationService.RevokedRefreshSessions result =
+                service.revokeSessionAfterReuse(42L, "session-42");
+
+        assertThat(result.userId()).isEqualTo(42L);
+        assertThat(result.email()).isEqualTo("user@test.com");
+        verify(refreshRepository).deleteByEmailAndSessionId("user@test.com", "session-42");
+        verify(refreshRepository, never()).findAllByEmailAndSessionId("user@test.com", "session-42");
+    }
+
+    @Test
     void revokeAllSessionsForUser_incrementsTokenVersionAndDeletesRefreshTokens() {
         UserEntity user = UserEntity.builder()
                 .id(42L)

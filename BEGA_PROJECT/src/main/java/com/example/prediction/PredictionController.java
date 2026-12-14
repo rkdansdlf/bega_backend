@@ -4,6 +4,8 @@ import com.example.common.dto.ApiResponse;
 import com.example.common.exception.AuthenticationRequiredException;
 import com.example.common.exception.BadRequestBusinessException;
 import com.example.common.exception.UnauthorizedBusinessException;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,8 @@ public class PredictionController {
     private final PredictionBootstrapService predictionBootstrapService;
     private static final Pattern PREDICTION_GAME_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
     private static final int MAX_MY_VOTE_BATCH_SIZE = 250;
+    private static final int MAX_MATCH_RANGE_DAYS = 31;
+    private static final int MAX_MATCH_RANGE_PAGE = 100;
 
     public PredictionController(PredictionService predictionService, PredictionRepository predictionRepository) {
         this(predictionService, predictionRepository, null);
@@ -86,6 +91,30 @@ public class PredictionController {
 
     // 특정 기간의 경기 조회 (과거 일주일치 등)
     @PreAuthorize("permitAll()")
+    @Operation(
+            summary = "경기 범위 조회",
+            description = "시작일과 종료일을 포함해 최대 31일, page 0~100 범위로 조회합니다. IP당 분당 60회 제한이 적용됩니다.")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200",
+                    description = "경기 목록 또는 페이지 메타데이터",
+                    content = @io.swagger.v3.oas.annotations.media.Content(
+                            mediaType = "application/json",
+                            schema = @io.swagger.v3.oas.annotations.media.Schema(
+                                    oneOf = {MatchDto[].class, MatchRangePageResponseDto.class}))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "400",
+                    description = "날짜 범위가 잘못되었거나 page가 0~100 범위를 벗어났습니다.",
+                    content = @io.swagger.v3.oas.annotations.media.Content(
+                            mediaType = "*/*",
+                            schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = ApiResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "429",
+                    description = "IP당 분당 60회 요청 제한을 초과했습니다.",
+                    content = @io.swagger.v3.oas.annotations.media.Content(
+                            mediaType = "*/*",
+                            schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = ApiResponse.class)))
+    })
     @GetMapping("/matches/range")
     public ResponseEntity<?> getMatchesByRange(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
@@ -94,7 +123,18 @@ public class PredictionController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "100") int size,
             @RequestParam(defaultValue = "false") boolean withMeta) {
-        int normalizedPage = Math.max(0, page);
+        if (endDate.isBefore(startDate)
+                || ChronoUnit.DAYS.between(startDate, endDate) >= MAX_MATCH_RANGE_DAYS) {
+            throw new BadRequestBusinessException(
+                    "INVALID_MATCH_RANGE",
+                    "조회 기간은 시작일과 종료일을 포함해 최대 31일이어야 합니다.");
+        }
+        if (page < 0 || page > MAX_MATCH_RANGE_PAGE) {
+            throw new BadRequestBusinessException(
+                    "INVALID_MATCH_PAGE",
+                    "페이지는 0부터 100까지 요청할 수 있습니다.");
+        }
+
         int normalizedSize = Math.max(1, Math.min(500, size));
 
         if (withMeta) {
@@ -102,13 +142,13 @@ public class PredictionController {
                     startDate,
                     endDate,
                     includePast,
-                    normalizedPage,
+                    page,
                     normalizedSize
             );
             return ResponseEntity.ok(response);
         }
 
-        List<MatchDto> matches = predictionService.getMatchesByDateRange(startDate, endDate, includePast, normalizedPage, normalizedSize);
+        List<MatchDto> matches = predictionService.getMatchesByDateRange(startDate, endDate, includePast, page, normalizedSize);
         return ResponseEntity.ok(matches);
     }
 

@@ -38,15 +38,17 @@ public class BlockService {
         UserEntity me = currentUser.get();
 
         // 자기 자신 차단 방지
-        if (Objects.requireNonNull(me.getId()).equals(targetUserId)) {
+        Long myId = Objects.requireNonNull(me.getId());
+        if (myId.equals(targetUserId)) {
             throw new IllegalArgumentException("자기 자신을 차단할 수 없습니다.");
         }
 
-        // 대상 유저 존재 확인
-        UserEntity target = userRepo.findById(Objects.requireNonNull(targetUserId))
-                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
+        // 두 사용자 행을 고정 ID 순으로 잠가 동시 팔로우/차단 경합과 데드락을 방지한다.
+        UserPair lockedUsers = lockUserPair(myId, Objects.requireNonNull(targetUserId));
+        UserEntity lockedMe = lockedUsers.me();
+        UserEntity target = lockedUsers.target();
 
-        UserBlock.Id blockId = new UserBlock.Id(Objects.requireNonNull(me.getId()), targetUserId);
+        UserBlock.Id blockId = new UserBlock.Id(myId, targetUserId);
 
         boolean blocked;
 
@@ -58,13 +60,13 @@ public class BlockService {
             // 차단
             UserBlock block = new UserBlock();
             block.setId(blockId);
-            block.setBlocker(me);
+            block.setBlocker(lockedMe);
             block.setBlocked(target);
             blockRepo.save(block);
             blocked = true;
 
             // 양방향 팔로우 관계 삭제
-            followService.removeBidirectionalFollow(Objects.requireNonNull(me.getId()), targetUserId);
+            followService.removeBidirectionalFollow(myId, targetUserId);
         }
 
         long blockedCount = blockRepo.countByBlockerId(Objects.requireNonNull(me.getId()));
@@ -79,6 +81,21 @@ public class BlockService {
     public BlockToggleResponse toggleBlockByHandle(String handle) {
         UserEntity target = findUserByHandleOrThrow(handle);
         return toggleBlock(target.getId());
+    }
+
+    private record UserPair(UserEntity me, UserEntity target) {
+    }
+
+    private UserPair lockUserPair(Long myId, Long targetUserId) {
+        Long firstId = Math.min(myId, targetUserId);
+        Long secondId = Math.max(myId, targetUserId);
+        Optional<UserEntity> first = userRepo.findByIdForWrite(firstId);
+        Optional<UserEntity> second = userRepo.findByIdForWrite(secondId);
+        UserEntity lockedMe = (myId.equals(firstId) ? first : second)
+                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
+        UserEntity target = (targetUserId.equals(firstId) ? first : second)
+                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
+        return new UserPair(lockedMe, target);
     }
 
     /**

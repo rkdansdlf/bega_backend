@@ -1,5 +1,6 @@
 package com.example.media.service;
 
+import com.example.auth.repository.UserRepository;
 import com.example.common.validation.OwnerIdentity;
 import com.example.media.entity.MediaAsset;
 import com.example.media.entity.MediaAssetStatus;
@@ -8,15 +9,14 @@ import com.example.media.entity.MediaFinalizeAttempt;
 import com.example.media.entity.MediaFinalizeAttemptStatus;
 import com.example.media.repository.MediaAssetRepository;
 import com.example.media.repository.MediaFinalizeAttemptRepository;
-import com.example.BegaDiary.Repository.SeatViewPhotoRepository;
 import com.example.cheerboard.storage.config.StorageConfig;
-import com.example.cheerboard.storage.strategy.StorageObjectKey;
 import com.example.common.exception.BadRequestBusinessException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +34,8 @@ public class MediaFinalizeClaimService {
 
     private final MediaAssetRepository mediaAssetRepository;
     private final MediaFinalizeAttemptRepository finalizeAttemptRepository;
-    private final SeatViewPhotoRepository seatViewPhotos;
+    private final MediaCleanupReferenceGuard cleanupReferences;
+    private final UserRepository users;
     private final StorageConfig storageConfig;
     private final EntityManager entityManager;
 
@@ -166,7 +167,7 @@ public class MediaFinalizeClaimService {
             return Optional.empty();
         }
         finalizeAttemptRepository.markActiveAttemptsForCleanup(asset.getId(), now);
-        return Optional.of(new FinalizeCleanupClaim(asset, cleanupToken));
+        return Optional.of(readCleanupClaim(asset.getId(), cleanupToken));
     }
 
     @Transactional
@@ -189,7 +190,7 @@ public class MediaFinalizeClaimService {
             return Optional.empty();
         }
         finalizeAttemptRepository.markActiveAttemptsForCleanup(asset.getId(), now);
-        return Optional.of(new FinalizeCleanupClaim(asset, cleanupToken));
+        return Optional.of(readCleanupClaim(asset.getId(), cleanupToken));
     }
 
     @Transactional
@@ -217,7 +218,15 @@ public class MediaFinalizeClaimService {
                 != 1) {
             return Optional.empty();
         }
-        return Optional.of(new FinalizeCleanupClaim(asset, cleanupToken));
+        return Optional.of(readCleanupClaim(asset.getId(), cleanupToken));
+    }
+
+    private FinalizeCleanupClaim readCleanupClaim(Long assetId, String token) {
+        // The claim update clears the persistence context and holds the updated row until commit.
+        return mediaAssetRepository.findById(assetId)
+                .filter(asset -> token.equals(asset.getFinalizeToken()))
+                .map(asset -> new FinalizeCleanupClaim(asset, token))
+                .orElseThrow(() -> new IllegalStateException("Could not read the claimed media cleanup row."));
     }
 
     @Transactional
@@ -250,8 +259,8 @@ public class MediaFinalizeClaimService {
             return Optional.empty();
         }
         entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
-        if (!java.util.Objects.equals(locked.getOwnerUserId(), ownerUserId)) return Optional.empty();
-        if (hasDiarySeatViewReference(locked)) {
+        if (!OwnerIdentity.isSameOwner(locked.getOwnerUserId(), ownerUserId)) return Optional.empty();
+        if (hasReferencedOutputs(locked)) {
             throw new BadRequestBusinessException("MEDIA_ASSET_LINKED", "이미 사용 중인 이미지는 삭제할 수 없습니다.");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -276,12 +285,18 @@ public class MediaFinalizeClaimService {
     public Optional<FinalizeCleanupClaim> claimUnlinkedMediaForCleanup(
             Long assetId, Long ownerId, MediaDomain domain, LocalDateTime cutoff) {
         if (domain == null) throw new IllegalArgumentException("A media domain is required.");
+        if (domain == MediaDomain.PROFILE && ownerId != null) {
+            users.findByIdForWrite(ownerId).ifPresent(owner ->
+                    entityManager.refresh(owner, LockModeType.PESSIMISTIC_WRITE));
+        }
         MediaAsset locked = mediaAssetRepository.findByIdForUpdate(assetId).orElse(null);
         // this is a scan->lock TOCTOU guard on an immutable owner field (not an authorization check), so both-null must match so ownerless READY orphans can be claimed.
         if (locked == null) return Optional.empty();
         entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
+        // This is an internal snapshot comparison, not an authentication check: an anonymized orphan can have no owner.
         if (!java.util.Objects.equals(locked.getOwnerUserId(), ownerId)) return Optional.empty();
-        if (hasDiarySeatViewReference(locked)) return Optional.empty();
+        if (locked.getDomain() != domain || locked.getStatus() != MediaAssetStatus.READY
+                || hasReferencedOutputs(locked)) return Optional.empty();
         LocalDateTime now = LocalDateTime.now();
         String token = UUID.randomUUID().toString();
         if (mediaAssetRepository.claimUnlinkedMediaForCleanup(
@@ -294,14 +309,11 @@ public class MediaFinalizeClaimService {
                 .map(claimed -> new FinalizeCleanupClaim(claimed, token));
     }
 
-    private boolean hasDiarySeatViewReference(MediaAsset asset) {
-        if (asset.getDomain() != MediaDomain.DIARY || asset.getObjectKey() == null) return false;
-        String bucket = storageConfig.getDiaryBucket();
-        if (bucket == null || bucket.isBlank()) throw new IllegalStateException("Diary storage bucket is required for cleanup");
-        var aliases = StorageObjectKey.aliases(bucket, asset.getObjectKey());
-        String shortest = aliases.stream().min(java.util.Comparator.comparingInt(String::length)).orElseThrow();
-        return seatViewPhotos.existsByTrimmedStoragePathIn(aliases)
-                || seatViewPhotos.existsPossiblyReferencingStoragePath(shortest);
+    private boolean hasReferencedOutputs(MediaAsset asset) {
+        String bucket = asset.getDomain().resolveBucket(storageConfig);
+        return cleanupReferences.hasReferenceOtherThanAsset(bucket, asset.getObjectKey(), asset.getId())
+                || cleanupReferences.hasReferenceOtherThanAsset(bucket, asset.getFinalizeObjectKey(), asset.getId())
+                || cleanupReferences.hasReferenceOtherThanAsset(bucket, asset.getFinalizeFeedObjectKey(), asset.getId());
     }
 
     @Transactional
@@ -336,14 +348,17 @@ public class MediaFinalizeClaimService {
     }
 
     @Transactional(readOnly = true)
-    public List<String> findDueAttemptCleanupIds(LocalDateTime now) {
-        return finalizeAttemptRepository.findDueCleanupAttemptIds(now, PageRequest.of(0, CLEANUP_BATCH_SIZE));
+    public List<String> findDueAttemptCleanupIds(LocalDateTime now, Set<String> attemptedIds) {
+        PageRequest page = PageRequest.of(0, CLEANUP_BATCH_SIZE);
+        return attemptedIds.isEmpty()
+                ? finalizeAttemptRepository.findDueCleanupAttemptIds(now, page)
+                : finalizeAttemptRepository.findDueCleanupAttemptIdsExcluding(now, attemptedIds, page);
     }
 
     @Transactional(readOnly = true)
-    public List<String> findAttemptCleanupIdsForAsset(Long assetId, LocalDateTime now, int page) {
+    public List<String> findAttemptCleanupIdsForAsset(Long assetId, LocalDateTime now, String afterId) {
         return finalizeAttemptRepository.findCleanupAttemptIdsForAsset(
-                assetId, now, PageRequest.of(Math.max(0, page), CLEANUP_BATCH_SIZE));
+                assetId, now, afterId, PageRequest.of(0, CLEANUP_BATCH_SIZE));
     }
 
     @Transactional

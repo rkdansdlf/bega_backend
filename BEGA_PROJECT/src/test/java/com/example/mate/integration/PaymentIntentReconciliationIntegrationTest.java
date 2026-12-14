@@ -642,7 +642,7 @@ class PaymentIntentReconciliationIntegrationTest {
     }
 
     private TossPaymentDTO.CancelResponse verifiedCancellation(String paymentKey, int amount) {
-        TossPaymentDTO.CancelResponse response = new TossPaymentDTO.CancelResponse(paymentKey, "DONE", amount);
+        TossPaymentDTO.CancelResponse response = new TossPaymentDTO.CancelResponse(paymentKey, "CANCELED", amount);
         response.setCancels(List.of(new TossPaymentDTO.CancelDetail(
                 amount, "DONE", Instant.now().toString(), "synthetic-reconciliation-cancel")));
         return response;

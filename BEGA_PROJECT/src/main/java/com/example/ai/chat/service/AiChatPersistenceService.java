@@ -19,6 +19,7 @@ import com.example.common.exception.NotFoundBusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ public class AiChatPersistenceService {
 
     private static final int SESSION_TITLE_LIMIT = 60;
     private static final int SESSION_PREVIEW_LIMIT = 220;
+    private static final int FAVORITE_LOOKUP_BATCH_SIZE = 900;
 
     private final AiChatSessionRepository sessionRepository;
     private final AiChatMessageRepository messageRepository;
@@ -63,14 +65,16 @@ public class AiChatPersistenceService {
         Long userId = requireUserId(currentUserId);
         AiChatSession session = getOwnedSession(userId, sessionId);
         List<AiChatMessage> messages = messageRepository.findBySession_IdOrderByCreatedAtAsc(session.getId());
-        Set<Long> favoriteMessageIds = messages.isEmpty()
-                ? Set.of()
-                : favoriteRepository.findByUserIdAndMessage_IdIn(
-                                userId,
-                                messages.stream().map(AiChatMessage::getId).toList())
-                        .stream()
-                        .map(favorite -> favorite.getMessage().getId())
-                        .collect(Collectors.toSet());
+        Set<Long> favoriteMessageIds = new HashSet<>();
+        for (int start = 0; start < messages.size(); start += FAVORITE_LOOKUP_BATCH_SIZE) {
+            int end = Math.min(start + FAVORITE_LOOKUP_BATCH_SIZE, messages.size());
+            List<Long> messageIds = messages.subList(start, end).stream()
+                    .map(AiChatMessage::getId)
+                    .toList();
+            favoriteRepository.findByUserIdAndMessage_IdIn(userId, messageIds).stream()
+                    .map(favorite -> favorite.getMessage().getId())
+                    .forEach(favoriteMessageIds::add);
+        }
         return messages.stream()
                 .map(message -> toStoredChatMessage(message, favoriteMessageIds.contains(message.getId())))
                 .toList();
@@ -82,7 +86,7 @@ public class AiChatPersistenceService {
             Long sessionId,
             CreateUserChatMessageRequest request) {
         Long userId = requireUserId(currentUserId);
-        AiChatSession session = getOwnedSession(userId, sessionId);
+        AiChatSession session = getOwnedSessionForUpdate(userId, sessionId);
         String content = normalizeContent(request.content());
         boolean firstUserMessage = session.getMessageCount() == null || session.getMessageCount() == 0;
         if (firstUserMessage) {
@@ -106,7 +110,7 @@ public class AiChatPersistenceService {
             Long sessionId,
             CreateAssistantChatMessageRequest request) {
         Long userId = requireUserId(currentUserId);
-        AiChatSession session = getOwnedSession(userId, sessionId);
+        AiChatSession session = getOwnedSessionForUpdate(userId, sessionId);
         String content = normalizeContent(request.content());
         AiChatMessageStatus status = AiChatMessageStatus.fromRequest(request.status());
 
@@ -139,7 +143,7 @@ public class AiChatPersistenceService {
     @Transactional
     public void deleteSession(Long currentUserId, Long sessionId) {
         Long userId = requireUserId(currentUserId);
-        AiChatSession session = getOwnedSession(userId, sessionId);
+        AiChatSession session = getOwnedSessionForUpdate(userId, sessionId);
         sessionRepository.delete(session);
     }
 
@@ -245,6 +249,11 @@ public class AiChatPersistenceService {
 
     private AiChatSession getOwnedSession(Long userId, Long sessionId) {
         return sessionRepository.findByIdAndUserId(sessionId, userId)
+                .orElseThrow(() -> new NotFoundBusinessException("AI_CHAT_SESSION_NOT_FOUND", "세션을 찾을 수 없습니다."));
+    }
+
+    private AiChatSession getOwnedSessionForUpdate(Long userId, Long sessionId) {
+        return sessionRepository.findByIdAndUserIdForUpdate(sessionId, userId)
                 .orElseThrow(() -> new NotFoundBusinessException("AI_CHAT_SESSION_NOT_FOUND", "세션을 찾을 수 없습니다."));
     }
 

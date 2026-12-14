@@ -28,6 +28,11 @@ public @interface RateLimit {
     String key() default "";
 
     /**
+     * 인증 여부와 관계없이 클라이언트 IP를 식별자로 사용합니다.
+     */
+    boolean ipOnly() default false;
+
+    /**
      * 레이트리밋 저장소 장애 시 요청을 차단할지 여부
      */
     boolean failClosed() default false;

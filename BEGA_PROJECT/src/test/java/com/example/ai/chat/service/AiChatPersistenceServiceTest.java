@@ -16,6 +16,8 @@ import com.example.common.exception.ForbiddenBusinessException;
 import com.example.common.exception.NotFoundBusinessException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,7 +68,7 @@ class AiChatPersistenceServiceTest {
                 .updatedAt(Instant.now())
                 .lastMessageAt(Instant.now())
                 .build();
-        when(sessionRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdAndUserIdForUpdate(10L, 1L)).thenReturn(Optional.of(session));
         when(messageRepository.save(any(AiChatMessage.class))).thenAnswer(invocation -> {
             AiChatMessage message = invocation.getArgument(0);
             message.setId(100L);
@@ -94,7 +96,7 @@ class AiChatPersistenceServiceTest {
                 .updatedAt(Instant.now())
                 .lastMessageAt(Instant.now())
                 .build();
-        when(sessionRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdAndUserIdForUpdate(10L, 1L)).thenReturn(Optional.of(session));
         when(messageRepository.save(any(AiChatMessage.class))).thenAnswer(invocation -> {
             AiChatMessage message = invocation.getArgument(0);
             message.setId(101L);
@@ -188,6 +190,54 @@ class AiChatPersistenceServiceTest {
     }
 
     @Test
+    void listMessages_chunksFavoriteLookupBelowOracleInLimit() {
+        AiChatSession session = AiChatSession.builder()
+                .id(10L)
+                .userId(1L)
+                .title("세션")
+                .messageCount(1001)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .lastMessageAt(Instant.now())
+                .build();
+        List<AiChatMessage> messages = new ArrayList<>();
+        for (long id = 1; id <= 1001; id++) {
+            messages.add(AiChatMessage.builder()
+                    .id(id)
+                    .session(session)
+                    .role(AiChatMessageRole.USER)
+                    .status(AiChatMessageStatus.COMPLETED)
+                    .content("message-" + id)
+                    .build());
+        }
+        AiChatFavorite lastMessageFavorite = AiChatFavorite.builder()
+                .id(2001L)
+                .userId(1L)
+                .message(messages.get(1000))
+                .createdAt(Instant.now())
+                .build();
+        List<Integer> batchSizes = new ArrayList<>();
+
+        when(sessionRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(session));
+        when(messageRepository.findBySession_IdOrderByCreatedAtAsc(10L)).thenReturn(messages);
+        when(favoriteRepository.findByUserIdAndMessage_IdIn(any(), any())).thenAnswer(invocation -> {
+            Long userId = invocation.getArgument(0);
+            Collection<Long> messageIds = invocation.getArgument(1);
+            assertThat(userId).isEqualTo(1L);
+            batchSizes.add(messageIds.size());
+            assertThat(messageIds.size()).isLessThanOrEqualTo(1000);
+            return messageIds.contains(1001L) ? List.of(lastMessageFavorite) : List.of();
+        });
+
+        List<StoredChatMessage> result = service.listMessages(1L, 10L);
+
+        assertThat(result).hasSize(1001);
+        assertThat(result.get(0).favorite()).isFalse();
+        assertThat(result.get(1000).favorite()).isTrue();
+        assertThat(batchSizes).containsExactly(900, 101);
+    }
+
+    @Test
     void addAssistantMessage_persistsPlannerMetadata() {
         AiChatSession session = AiChatSession.builder()
                 .id(10L)
@@ -198,7 +248,7 @@ class AiChatPersistenceServiceTest {
                 .updatedAt(Instant.now())
                 .lastMessageAt(Instant.now())
                 .build();
-        when(sessionRepository.findByIdAndUserId(10L, 1L)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdAndUserIdForUpdate(10L, 1L)).thenReturn(Optional.of(session));
         when(messageRepository.save(any(AiChatMessage.class))).thenAnswer(invocation -> {
             AiChatMessage message = invocation.getArgument(0);
             message.setId(500L);

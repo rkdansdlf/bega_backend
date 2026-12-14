@@ -411,6 +411,13 @@ class SecuritySurfaceHardeningIntegrationTest {
     @Test
     @DisplayName("handle-based host party route should remain public")
     void handleBasedHostPartyRoute_remainsPublic() throws Exception {
+        org.mockito.Mockito.when(rateLimitService.isAllowed(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
+
         mockMvc.perform(get("/api/parties/profile/missing"))
                 .andExpect(status().isNotFound());
     }

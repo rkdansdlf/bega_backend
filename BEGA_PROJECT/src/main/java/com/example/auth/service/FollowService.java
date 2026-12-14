@@ -46,20 +46,28 @@ public class FollowService {
         UserEntity me = currentUser.get();
 
         // 자기 자신 팔로우 방지
-        if (me.getId().equals(targetUserId)) {
+        Long myId = Objects.requireNonNull(me.getId());
+        if (myId.equals(targetUserId)) {
             throw new IllegalArgumentException("자기 자신을 팔로우할 수 없습니다.");
         }
 
+        // 두 사용자 행을 고정 ID 순으로 잠가 동시 차단/팔로우 경합과 데드락을 방지한다.
+        Long targetId = Objects.requireNonNull(targetUserId);
+        Long firstId = Math.min(myId, targetId);
+        Long secondId = Math.max(myId, targetId);
+        var first = userRepo.findByIdForWrite(firstId);
+        var second = userRepo.findByIdForWrite(secondId);
+        UserEntity lockedMe = (myId.equals(firstId) ? first : second)
+                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
+        UserEntity target = (targetId.equals(firstId) ? first : second)
+                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
+
         // [NEW] 차단 관계 확인
-        if (blockRepo.existsBidirectionalBlock(me.getId(), targetUserId)) {
+        if (blockRepo.existsBidirectionalBlock(myId, targetId)) {
             throw new IllegalStateException("차단 관계가 있어 팔로우할 수 없습니다.");
         }
 
-        // 대상 유저 존재 확인
-        UserEntity target = userRepo.findById(Objects.requireNonNull(targetUserId))
-                .orElseThrow(() -> new NoSuchElementException("사용자를 찾을 수 없습니다."));
-
-        UserFollow.Id followId = new UserFollow.Id(me.getId(), targetUserId);
+        UserFollow.Id followId = new UserFollow.Id(myId, targetId);
 
         boolean following;
         boolean notifyNewPosts = false;
@@ -72,7 +80,7 @@ public class FollowService {
             // 팔로우
             UserFollow follow = new UserFollow();
             follow.setId(followId);
-            follow.setFollower(me);
+            follow.setFollower(lockedMe);
             follow.setFollowing(target);
             follow.setNotifyNewPosts(false); // 기본값: 알림 끔
             followRepo.save(follow);
@@ -83,8 +91,8 @@ public class FollowService {
                     targetUserId,
                     Notification.NotificationType.NEW_FOLLOWER,
                     "새 팔로워",
-                    me.getName() + "님이 회원님을 팔로우하기 시작했습니다.",
-                    me.getId());
+                    lockedMe.getName() + "님이 회원님을 팔로우하기 시작했습니다.",
+                    lockedMe.getId());
         }
 
         long followerCount = followRepo.countByFollowingId(targetUserId);
@@ -212,7 +220,9 @@ public class FollowService {
     public Page<UserFollowSummaryDto> getFollowers(Long userId, Pageable pageable) {
         UserEntity me = currentUser.getOrNull();
         UserEntity target = resolveAccessibleTargetById(userId, me);
-        Page<UserEntity> followers = followRepo.findFollowersByFollowingId(target.getId(), pageable);
+        Page<UserEntity> followers = me != null
+                ? followRepo.findFollowersByFollowingIdExcludingBlocked(target.getId(), me.getId(), pageable)
+                : followRepo.findFollowersByFollowingId(target.getId(), pageable);
 
         List<Long> followerIds = followers.getContent().stream()
                 .map(UserEntity::getId).toList();
@@ -243,7 +253,9 @@ public class FollowService {
     public Page<UserFollowSummaryDto> getFollowing(Long userId, Pageable pageable) {
         UserEntity me = currentUser.getOrNull();
         UserEntity target = resolveAccessibleTargetById(userId, me);
-        Page<UserEntity> following = followRepo.findFollowingByFollowerId(target.getId(), pageable);
+        Page<UserEntity> following = me != null
+                ? followRepo.findFollowingByFollowerIdExcludingBlocked(target.getId(), me.getId(), pageable)
+                : followRepo.findFollowingByFollowerId(target.getId(), pageable);
 
         List<Long> followingIds = following.getContent().stream()
                 .map(UserEntity::getId).toList();

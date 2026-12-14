@@ -3,6 +3,8 @@ package com.example.mate.repository;
 // Force IDE re-index
 
 import com.example.mate.entity.PartyReview;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -39,6 +41,8 @@ public interface PartyReviewRepository extends JpaRepository<PartyReview, Long> 
      * 특정 사용자가 받은 모든 리뷰 조회
      */
     List<PartyReview> findByRevieweeId(Long revieweeId);
+
+    Page<PartyReview> findByRevieweeId(Long revieweeId, Pageable pageable);
 
     List<PartyReview> findByReviewerIdOrRevieweeId(Long reviewerId, Long revieweeId);
 

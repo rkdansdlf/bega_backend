@@ -37,6 +37,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Import({CheerMediaPurgeReservation.class, MediaLinkService.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class CheerPurgeClaimIntegrationTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.example.cheerboard.storage.config.StorageConfig storageConfig;
     @Autowired CheerPostRepo posts;
     @Autowired UserRepository users;
     @Autowired TeamRepository teams;
@@ -94,6 +96,20 @@ class CheerPurgeClaimIntegrationTest {
         });
         assertThat(posts.findDuePurgeIds(now, 1, PageRequest.of(0, 50))).doesNotContain(id);
         assertThat(posts.findDuePurgeIds(now.plusMinutes(11), 1, PageRequest.of(0, 50))).contains(id);
+    }
+
+    @Test
+    void deferredStartedPurgeDoesNotDisplaceNewlyDeletedPosts() {
+        Long deferredId = newDeletedPost();
+        Long newId = newDeletedPost();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            assertThat(posts.claimPurge(deferredId, "held-diary-object", now, now.plusMinutes(15))).isEqualTo(1);
+            assertThat(posts.releasePurgeForRetry(deferredId, "held-diary-object", now.plusMinutes(10))).isEqualTo(1);
+        });
+        assertThat(posts.findDuePurgeIds(now, 1, PageRequest.of(0, 100))).doesNotContain(deferredId);
+        assertThat(posts.findDuePurgeIds(now, 0, PageRequest.of(0, 100))).contains(newId);
+        assertThat(posts.findDuePurgeIds(now.plusMinutes(11), 1, PageRequest.of(0, 100))).contains(deferredId);
     }
 
     @Test

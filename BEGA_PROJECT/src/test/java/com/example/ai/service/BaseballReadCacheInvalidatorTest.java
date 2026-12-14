@@ -9,6 +9,7 @@ import static com.example.common.config.CacheConfig.TEAM_RANKINGS;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.example.kbo.service.LeagueStageResolver;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.Cache;
@@ -32,5 +33,17 @@ class BaseballReadCacheInvalidatorTest {
         invalidator.invalidateAll();
 
         caches.forEach((name, cache) -> verify(cache).clear());
+    }
+
+    @Test
+    void invalidateAllAlsoClearsLeagueStageResolverCache() {
+        CacheManager cacheManager = org.mockito.Mockito.mock(CacheManager.class);
+        LeagueStageResolver leagueStageResolver = org.mockito.Mockito.mock(LeagueStageResolver.class);
+        BaseballReadCacheInvalidator invalidator =
+                new BaseballReadCacheInvalidator(cacheManager, leagueStageResolver);
+
+        invalidator.invalidateAll();
+
+        verify(leagueStageResolver).clearCache();
     }
 }

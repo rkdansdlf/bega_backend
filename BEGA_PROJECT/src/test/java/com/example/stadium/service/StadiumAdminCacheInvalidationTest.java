@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
 
+import com.example.auth.repository.UserRepository;
 import com.example.stadium.dto.StadiumDetailDto;
 import com.example.stadium.entity.Place;
 import com.example.stadium.entity.Stadium;
@@ -166,11 +167,17 @@ class StadiumAdminCacheInvalidationTest {
         }
 
         @Bean
+        UserRepository userRepository() {
+            return mock(UserRepository.class);
+        }
+
+        @Bean
         StadiumService stadiumService(
                 StadiumRepository stadiumRepository,
                 PlaceRepository placeRepository,
+                UserRepository userRepository,
                 UserStadiumFavoriteRepository favoriteRepository) {
-            return new StadiumService(stadiumRepository, placeRepository, favoriteRepository);
+            return new StadiumService(stadiumRepository, placeRepository, userRepository, favoriteRepository);
         }
 
         @Bean

@@ -155,7 +155,8 @@ public class CoachAutoBriefMonitoringService {
             }
 
             JsonNode root = objectMapper.readTree(response.body());
-            JsonNode summary = root.path("summary");
+            long refreshEpochSeconds = validateHealthSnapshot(window, root);
+            JsonNode summary = root.get("summary");
             updateSummary(window, summary);
             updateBreakdown(
                     "coach_auto_brief_health_cache_state",
@@ -172,10 +173,13 @@ public class CoachAutoBriefMonitoringService {
             setGauge(
                     "coach_auto_brief_health_last_refresh_timestamp_seconds",
                     Tags.of("window", window),
-                    extractRefreshEpochSeconds(root));
+                    refreshEpochSeconds);
             outcome = "success";
         } catch (Exception exception) {
-            log.warn("Coach auto brief monitoring poll failed window={} error={}", window, exception.toString());
+            log.warn(
+                    "Coach auto brief monitoring poll failed window={} error_type={}",
+                    window,
+                    exception.getClass().getSimpleName());
         } finally {
             meterRegistry.counter(
                             "coach_auto_brief_health_poll_total",
@@ -198,6 +202,50 @@ public class CoachAutoBriefMonitoringService {
                     Tags.of("window", window, "metric", metric),
                     summary.path(metric).asLong(0L));
         }
+    }
+
+    private long validateHealthSnapshot(String expectedWindow, JsonNode root) {
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("AI health response must be an object");
+        }
+        if (!expectedWindow.equals(root.path("window").asText(""))) {
+            throw new IllegalArgumentException("AI health response window does not match request");
+        }
+
+        JsonNode summary = root.get("summary");
+        if (summary == null || !summary.isObject()) {
+            throw new IllegalArgumentException("AI health response summary must be an object");
+        }
+        for (String metric : SUMMARY_METRICS) {
+            if (!isNonNegativeInteger(summary.get(metric))) {
+                throw new IllegalArgumentException("AI health response summary is incomplete");
+            }
+        }
+        validateBreakdown(summary, "cache_state_breakdown");
+        validateBreakdown(summary, "data_quality_breakdown");
+        return extractRefreshEpochSeconds(root);
+    }
+
+    private void validateBreakdown(JsonNode summary, String fieldName) {
+        JsonNode breakdown = summary.get(fieldName);
+        if (breakdown == null) {
+            return;
+        }
+        if (!breakdown.isObject()) {
+            throw new IllegalArgumentException("AI health response breakdown must be an object");
+        }
+        for (var entry : breakdown.properties()) {
+            if (!isNonNegativeInteger(entry.getValue())) {
+                throw new IllegalArgumentException("AI health response breakdown is invalid");
+            }
+        }
+    }
+
+    private boolean isNonNegativeInteger(JsonNode value) {
+        return value != null
+                && value.isIntegralNumber()
+                && value.canConvertToLong()
+                && value.longValue() >= 0L;
     }
 
     private void updateBreakdown(
@@ -259,13 +307,13 @@ public class CoachAutoBriefMonitoringService {
     private long extractRefreshEpochSeconds(JsonNode root) {
         String rawGeneratedAt = root.path("generated_at_utc").asText("");
         if (!StringUtils.hasText(rawGeneratedAt)) {
-            return System.currentTimeMillis() / 1000L;
+            throw new IllegalArgumentException("AI health response timestamp is missing");
         }
 
         try {
             return OffsetDateTime.parse(rawGeneratedAt).toEpochSecond();
-        } catch (DateTimeParseException ignored) {
-            return System.currentTimeMillis() / 1000L;
+        } catch (DateTimeParseException exception) {
+            throw new IllegalArgumentException("AI health response timestamp is invalid", exception);
         }
     }
 

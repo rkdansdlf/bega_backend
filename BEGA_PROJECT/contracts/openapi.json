@@ -3,8 +3,13 @@
     "schemas" : {
       "AccountDeletionRecoveryInfoDto" : {
         "properties" : {
+          "alreadyRecovered" : {
+            "description" : "15분 이내 복구 완료 영수증이 있으면 true",
+            "type" : "boolean"
+          },
           "scheduledFor" : {
-            "type" : "string"
+            "description" : "계정 삭제 예약 시각. 이미 복구된 경우 null",
+            "type" : [ "string", "null" ]
           }
         },
         "type" : "object"
@@ -2992,6 +2997,8 @@
       "CreatePostReq" : {
         "properties" : {
           "content" : {
+            "description" : "최대 5,000 Unicode code point 및 UTF-8 20KB",
+            "maxLength" : 5000,
             "minLength" : 1,
             "type" : "string"
           },
@@ -5010,7 +5017,8 @@
             "type" : "integer"
           }
         },
-        "required" : [ "content", "page", "size", "totalElements", "totalPages", "hasNext", "hasPrevious" ]
+        "required" : [ "content", "hasNext", "hasPrevious", "page", "size", "totalElements", "totalPages" ],
+        "type" : "object"
       },
       "MateApplicationCancelRequest" : {
         "properties" : {
@@ -5089,6 +5097,42 @@
           }
         },
         "required" : [ "partyId" ],
+        "type" : "object"
+      },
+      "MateApplicationPageResponse" : {
+        "properties" : {
+          "content" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MateApplicationResponse"
+            },
+            "type" : "array"
+          },
+          "last" : {
+            "type" : "boolean"
+          },
+          "number" : {
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          },
+          "size" : {
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          },
+          "totalElements" : {
+            "format" : "int64",
+            "minimum" : 0,
+            "type" : "integer"
+          },
+          "totalPages" : {
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        },
+        "required" : [ "content", "last", "number", "size", "totalElements", "totalPages" ],
         "type" : "object"
       },
       "MateApplicationResponse" : {
@@ -7052,6 +7096,20 @@
         },
         "type" : "object"
       },
+      "PagedModelMateReviewResponse" : {
+        "properties" : {
+          "content" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MateReviewResponse"
+            },
+            "type" : "array"
+          },
+          "page" : {
+            "$ref" : "#/components/schemas/PageMetadata"
+          }
+        },
+        "type" : "object"
+      },
       "PagedModelPostSummaryRes" : {
         "properties" : {
           "content" : {
@@ -8343,6 +8401,8 @@
             "type" : "string"
           },
           "evidenceUrl" : {
+            "maxLength" : 1024,
+            "minLength" : 0,
             "type" : "string"
           },
           "hasRightEvidence" : {
@@ -8410,6 +8470,10 @@
           },
           "deleteReason" : {
             "enum" : [ "CASE_CLOSED", "HOLD_LAPSED", "URGENT_GRACE_EXPIRED", "OVER_CAP_NO_GRACE", "OPERATOR_RELEASED" ],
+            "type" : "string"
+          },
+          "deleteStartedAt" : {
+            "format" : "date-time",
             "type" : "string"
           },
           "extensionUntil" : {
@@ -9266,6 +9330,8 @@
       "UpdatePostReq" : {
         "properties" : {
           "content" : {
+            "description" : "최대 5,000 Unicode code point 및 UTF-8 20KB",
+            "maxLength" : 5000,
             "minLength" : 1,
             "type" : "string"
           },
@@ -12086,19 +12152,52 @@
     "/api/applications/my" : {
       "get" : {
         "operationId" : "getMyApplications",
+        "parameters" : [ {
+          "description" : "Zero-based page index; must be 0 or greater",
+          "example" : 0,
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "example" : 30,
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateApplicationResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/MateApplicationPageResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page 또는 size가 허용 범위를 벗어났습니다."
           }
         },
         "tags" : [ "party-application-controller" ]
@@ -12115,20 +12214,52 @@
             "format" : "int64",
             "type" : "integer"
           }
+        }, {
+          "description" : "Zero-based page index; must be 0 or greater",
+          "example" : 0,
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "example" : 30,
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateApplicationResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/MateApplicationPageResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page 또는 size가 허용 범위를 벗어났습니다."
           }
         },
         "tags" : [ "party-application-controller" ]
@@ -12145,20 +12276,52 @@
             "format" : "int64",
             "type" : "integer"
           }
+        }, {
+          "description" : "Zero-based page index; must be 0 or greater",
+          "example" : 0,
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "example" : 30,
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateApplicationResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/MateApplicationPageResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page 또는 size가 허용 범위를 벗어났습니다."
           }
         },
         "tags" : [ "party-application-controller" ]
@@ -12202,20 +12365,52 @@
             "format" : "int64",
             "type" : "integer"
           }
+        }, {
+          "description" : "Zero-based page index; must be 0 or greater",
+          "example" : 0,
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "example" : 30,
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateApplicationResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/MateApplicationPageResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page 또는 size가 허용 범위를 벗어났습니다."
           }
         },
         "tags" : [ "party-application-controller" ]
@@ -12232,20 +12427,52 @@
             "format" : "int64",
             "type" : "integer"
           }
+        }, {
+          "description" : "Zero-based page index; must be 0 or greater",
+          "example" : 0,
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "example" : 30,
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateApplicationResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/MateApplicationPageResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page 또는 size가 허용 범위를 벗어났습니다."
           }
         },
         "tags" : [ "party-application-controller" ]
@@ -13740,6 +13967,26 @@
               }
             },
             "description" : "새 게시글 생성"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "내용이 비어 있거나 길이 제한을 초과함"
+          },
+          "413" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "요청 본문이 64KiB를 초과함"
           }
         },
         "tags" : [ "응원 게시판" ]
@@ -13990,15 +14237,35 @@
           "required" : true
         },
         "responses" : {
-          "200" : {
+          "400" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/PostDetailRes"
+                  "$ref" : "#/components/schemas/ApiResponse"
                 }
               }
             },
-            "description" : "OK"
+            "description" : "내용이 비어 있거나 길이 제한을 초과함"
+          },
+          "413" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "요청 본문이 64KiB를 초과함"
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "게시글 수정 요청 한도 초과"
           }
         },
         "tags" : [ "응원 게시판" ]
@@ -14547,12 +14814,15 @@
             "type" : "string"
           }
         }, {
+          "description" : "1–100; 기본값 9; 범위 밖은 400",
           "in" : "query",
           "name" : "limit",
           "required" : false,
           "schema" : {
             "default" : 9,
             "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
             "type" : "integer"
           }
         } ],
@@ -15224,6 +15494,7 @@
       "get" : {
         "operationId" : "getBootstrap",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15251,6 +15522,7 @@
       "get" : {
         "operationId" : "getNavigation",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15267,6 +15539,7 @@
             "type" : "string"
           }
         }, {
+          "description" : "1982년부터 2030년까지의 시즌 연도",
           "in" : "query",
           "name" : "seasonYear",
           "required" : false,
@@ -15294,6 +15567,7 @@
       "get" : {
         "operationId" : "getWidgets",
         "parameters" : [ {
+          "description" : "1982-01-01부터 2030-12-31까지의 날짜",
           "in" : "query",
           "name" : "date",
           "required" : false,
@@ -15302,6 +15576,7 @@
             "type" : "string"
           }
         }, {
+          "description" : "1982년부터 2030년까지의 시즌 연도",
           "in" : "query",
           "name" : "seasonYear",
           "required" : false,
@@ -16221,6 +16496,7 @@
     },
     "/api/matches/range" : {
       "get" : {
+        "description" : "시작일과 종료일을 포함해 최대 31일, page 0~100 범위로 조회합니다. IP당 분당 60회 제한이 적용됩니다.",
         "operationId" : "getMatchesByRange",
         "parameters" : [ {
           "in" : "query",
@@ -16276,7 +16552,7 @@
         "responses" : {
           "200" : {
             "content" : {
-              "*/*" : {
+              "application/json" : {
                 "schema" : {
                   "oneOf" : [ {
                     "items" : {
@@ -16289,9 +16565,30 @@
                 }
               }
             },
-            "description" : "OK"
+            "description" : "경기 목록 또는 페이지 메타데이터"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "날짜 범위가 잘못되었거나 page가 0~100 범위를 벗어났습니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP당 분당 60회 요청 제한을 초과했습니다."
           }
         },
+        "summary" : "경기 범위 조회",
         "tags" : [ "경기 예측" ]
       }
     },
@@ -16694,12 +16991,15 @@
             "type" : "string"
           }
         }, {
+          "description" : "0부터 시작하는 페이지 번호 (최대 100)",
           "in" : "query",
           "name" : "page",
           "required" : false,
           "schema" : {
             "default" : 0,
             "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
             "type" : "integer"
           }
         }, {
@@ -16738,6 +17038,36 @@
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page는 0부터 100 사이여야 합니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP별 분당 60회 한도를 초과했습니다.",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "재시도 대기 시간(초)",
+                "schema" : {
+                  "example" : "60",
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           }
         },
         "tags" : [ "파티 매칭" ]
@@ -16845,20 +17175,71 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "description" : "0부터 시작하는 페이지 번호 (최대 100)",
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "페이지 크기 (기본 30, 최대 100)",
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MatePartyPublicResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/PagedModelMatePartyPublicResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page는 0부터 100 사이여야 합니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP별 분당 60회 한도를 초과했습니다.",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "재시도 대기 시간(초)",
+                "schema" : {
+                  "example" : "60",
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           }
         },
         "tags" : [ "파티 매칭" ]
@@ -16874,20 +17255,71 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "description" : "0부터 시작하는 페이지 번호 (최대 100)",
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "페이지 크기 (기본 30, 최대 100)",
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MatePartyPublicResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/PagedModelMatePartyPublicResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "검색어가 비어 있거나 page가 0~100 범위를 벗어났습니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP별 분당 60회 한도를 초과했습니다.",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "재시도 대기 시간(초)",
+                "schema" : {
+                  "example" : "60",
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           }
         },
         "tags" : [ "파티 매칭" ]
@@ -16954,20 +17386,71 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "description" : "0부터 시작하는 페이지 번호 (최대 100)",
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "페이지 크기 (기본 30, 최대 100)",
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MatePartyPublicResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/PagedModelMatePartyPublicResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page는 0부터 100 사이여야 합니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP별 분당 60회 한도를 초과했습니다.",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "재시도 대기 시간(초)",
+                "schema" : {
+                  "example" : "60",
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           }
         },
         "tags" : [ "파티 매칭" ]
@@ -16976,19 +17459,71 @@
     "/api/parties/upcoming" : {
       "get" : {
         "operationId" : "getUpcomingParties",
+        "parameters" : [ {
+          "description" : "0부터 시작하는 페이지 번호 (최대 100)",
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "페이지 크기 (기본 30, 최대 100)",
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MatePartyPublicResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/PagedModelMatePartyPublicResponse"
                 }
               }
             },
             "description" : "OK"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "page는 0부터 100 사이여야 합니다."
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponse"
+                }
+              }
+            },
+            "description" : "IP별 분당 60회 한도를 초과했습니다.",
+            "headers" : {
+              "Retry-After" : {
+                "description" : "재시도 대기 시간(초)",
+                "schema" : {
+                  "example" : "60",
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           }
         },
         "tags" : [ "파티 매칭" ]
@@ -17727,22 +18262,64 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "description" : "Zero-based page index from 0 to 100",
+          "in" : "query",
+          "name" : "page",
+          "required" : false,
+          "schema" : {
+            "default" : 0,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 0,
+            "type" : "integer"
+          }
+        }, {
+          "description" : "Page size from 1 to 100; defaults to 30",
+          "in" : "query",
+          "name" : "size",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer"
+          }
         } ],
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/MateReviewResponse"
-                  },
-                  "type" : "array"
+                  "$ref" : "#/components/schemas/PagedModelMateReviewResponse"
                 }
               }
             },
-            "description" : "OK"
+            "description" : "Paged host reviews"
+          },
+          "400" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PagedModelMateReviewResponse"
+                }
+              }
+            },
+            "description" : "page must be 0 to 100 and size must be 1 to 100"
+          },
+          "429" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PagedModelMateReviewResponse"
+                }
+              }
+            },
+            "description" : "Public request rate limit exceeded"
           }
         },
+        "summary" : "List host reviews",
         "tags" : [ "party-review-controller" ]
       }
     },

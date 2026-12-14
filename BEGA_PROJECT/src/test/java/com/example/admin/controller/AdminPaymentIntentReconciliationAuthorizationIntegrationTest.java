@@ -2,6 +2,8 @@ package com.example.admin.controller;
 
 import com.example.admin.dto.PaymentIntentReconciliationPageDto;
 import com.example.admin.service.PaymentIntentReconciliationAdminService;
+import com.example.admin.service.PaymentIntentReconciliationAdminService.ProviderVerificationOutcome;
+import com.example.admin.service.PaymentIntentReconciliationAdminService.ProviderVerificationResult;
 import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.repo.CheerReportRepo;
 import com.example.mate.service.TossPaymentService;
@@ -14,14 +16,20 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -96,6 +104,21 @@ class AdminPaymentIntentReconciliationAuthorizationIntegrationTest {
 
         verify(reconciliationAdminService, never()).verifyProvider(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void administratorCanVerifyProviderPayment() throws Exception {
+        given(reconciliationAdminService.verifyProvider(410L, 915L))
+                .willReturn(new ProviderVerificationResult(410L, ProviderVerificationOutcome.VERIFIED));
+
+        mockMvc.perform(post("/api/admin/payment-intents/reconciliation/410/verify-provider")
+                        .with(authentication(UsernamePasswordAuthenticationToken.authenticated(
+                                915L, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paymentIntentId").value(410))
+                .andExpect(jsonPath("$.data.outcome").value("VERIFIED"));
+
+        verify(reconciliationAdminService).verifyProvider(410L, 915L);
     }
 
     @Test

@@ -32,6 +32,16 @@ public class PhysicalMediaRegistry {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public List<PhysicalMediaObject> lockOrRegisterAll(Collection<StorageObjectIdentity> identities) {
+        return lockAll(identities, true);
+    }
+
+    /** Lock existing tombstones and active rows without creating new rows during a removal retry. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<PhysicalMediaObject> lockExistingAll(Collection<StorageObjectIdentity> identities) {
+        return lockAll(identities, false);
+    }
+
+    private List<PhysicalMediaObject> lockAll(Collection<StorageObjectIdentity> identities, boolean registerMissing) {
         Objects.requireNonNull(identities, "identities");
         var ordered = new TreeMap<String, StorageObjectIdentity>();
         for (var identity : identities) {
@@ -50,11 +60,12 @@ public class PhysicalMediaRegistry {
         for (var identity : ordered.values()) {
             var object = objectLocks.lockIfRegistered(identity);
             if (object.isEmpty()) {
+                if (!registerMissing) throw new IllegalStateException("Physical media object is not registered");
                 jdbc.update("""
                         INSERT INTO physical_media_objects
-                            (object_hash, physical_bucket, object_key, state, audit_generation, reference_revision,
+                            (object_hash, physical_bucket, object_key, state, purge_fence_state, audit_generation, reference_revision,
                              claim_generation, deletion_requested, first_absence_generation, attempt_count, created_at, updated_at)
-                        VALUES (?, ?, ?, 'HOLD_UNVERIFIED', 0, 0, 0, ?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        VALUES (?, ?, ?, 'HOLD_UNVERIFIED', 'UNKNOWN', 0, 0, 0, ?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                         """, identity.digest(), identity.bucket(), identity.key(), false);
                 object = java.util.Optional.of(objectLocks.lockExisting(identity));
             }

@@ -23,6 +23,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 import java.security.Principal;
 import java.time.LocalDate;
@@ -177,14 +179,15 @@ class PartyApplicationVerificationTest {
                                         .applicantId(userId)
                                         .build();
 
-                        given(applicationRepository.findByApplicantId(userId)).willReturn(java.util.List.of(app));
+                        given(applicationRepository.findByApplicantId(eq(userId), any()))
+                                        .willReturn(new PageImpl<>(java.util.List.of(app), PageRequest.of(0, 30), 1));
 
                         // when
                         var result = service.getMyApplications(testPrincipal);
 
                         // then
-                        assertThat(result).hasSize(1);
-                        assertThat(result.get(0).getApplicantHandle()).isEqualTo("@test-user");
+                        assertThat(result.getContent()).hasSize(1);
+                        assertThat(result.getContent().get(0).getApplicantHandle()).isEqualTo("@test-user");
                 }
 
                 @Test
@@ -411,14 +414,15 @@ class PartyApplicationVerificationTest {
                                                         .name("Applicant")
                                                         .build());
                         given(partyRepository.findByIdAndHostId(1L, 100L)).willReturn(Optional.of(testParty));
-                        given(applicationRepository.findByPartyId(1L)).willReturn(java.util.List.of(application));
+                        given(applicationRepository.findByPartyId(eq(1L), any()))
+                                        .willReturn(new PageImpl<>(java.util.List.of(application), PageRequest.of(0, 30), 1));
 
                         // when
                         var result = service.getApplicationsByPartyId(1L, hostPrincipal);
 
                         // then
-                        assertThat(result).hasSize(1);
-                        assertThat(result.get(0).getPartyId()).isEqualTo(1L);
+                        assertThat(result.getContent()).hasSize(1);
+                        assertThat(result.getContent().get(0).getPartyId()).isEqualTo(1L);
                 }
 
                 @Test

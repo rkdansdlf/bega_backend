@@ -7,8 +7,10 @@ import com.example.auth.dto.KaKaoResponse;
 import com.example.auth.dto.NaverResponse;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.repository.UserRepository;
+import com.example.auth.service.OAuthNewAccountService;
 import com.example.auth.util.AccountStatusUtil;
 import com.example.auth.util.LogMaskingUtil;
+import com.example.common.exception.BadRequestBusinessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
@@ -57,6 +59,7 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
                                                                                              // cookie
     private final com.example.auth.service.AuthSecurityMonitoringService securityMonitoringService;
     private final com.example.auth.service.OAuthEmailChallengeService oauthEmailChallengeService;
+    private final OAuthNewAccountService oauthNewAccountService;
 
     @Autowired
     public CustomOAuth2UserService(UserRepository userRepository,
@@ -65,7 +68,8 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
             com.example.bega.auth.service.OAuth2LinkStateService oAuth2LinkStateService,
             CookieAuthorizationRequestRepository cookieAuthorizationRequestRepository,
             com.example.auth.service.AuthSecurityMonitoringService securityMonitoringService,
-            com.example.auth.service.OAuthEmailChallengeService oauthEmailChallengeService) {
+            com.example.auth.service.OAuthEmailChallengeService oauthEmailChallengeService,
+            OAuthNewAccountService oauthNewAccountService) {
         this.userRepository = userRepository;
         this.userProviderRepository = userProviderRepository;
         this.request = request;
@@ -73,6 +77,18 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
         this.cookieAuthorizationRequestRepository = cookieAuthorizationRequestRepository;
         this.securityMonitoringService = securityMonitoringService;
         this.oauthEmailChallengeService = oauthEmailChallengeService;
+        this.oauthNewAccountService = oauthNewAccountService;
+    }
+
+    public CustomOAuth2UserService(UserRepository userRepository,
+            com.example.auth.repository.UserProviderRepository userProviderRepository,
+            jakarta.servlet.http.HttpServletRequest request,
+            com.example.bega.auth.service.OAuth2LinkStateService oAuth2LinkStateService,
+            CookieAuthorizationRequestRepository cookieAuthorizationRequestRepository,
+            com.example.auth.service.AuthSecurityMonitoringService securityMonitoringService,
+            com.example.auth.service.OAuthEmailChallengeService oauthEmailChallengeService) {
+        this(userRepository, userProviderRepository, request, oAuth2LinkStateService,
+                cookieAuthorizationRequestRepository, securityMonitoringService, oauthEmailChallengeService, null);
     }
 
     public CustomOAuth2UserService(UserRepository userRepository,
@@ -220,37 +236,23 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
 
     private UserEntity saveNewUser(String email, String name, String provider, String providerId,
             String profileImageUrl) {
-        // UserEntity 생성
-        UserEntity userEntity = UserEntity.builder()
-                .email(email)
-                .name(name != null && !name.isEmpty() ? name : "소셜 사용자")
-                .password(null) // OAuth2 users don't have passwords
-                .profileImageUrl(profileImageUrl)
-                .role("ROLE_USER")
-                // 기존 provider 필드는 하위 호환성을 위해 유지하거나 비워둠 (여기서는 메인 provider로 설정)
-                .provider(provider)
-                .providerId(providerId)
-                .favoriteTeam(null)
-                .uniqueId(java.util.UUID.randomUUID()) // Initialize uniqueId
-                .handle(generateRandomHandle()) // Initialize handle
-                // 신규 소셜 계정은 제공자 검증 이메일일 때만 여기로 온다(미검증이면 OAuthEmailChallenge 경로).
-                .emailVerified(true)
-                .emailVerifiedAt(java.time.LocalDateTime.now())
-                .build();
-
-        UserEntity savedUser = userRepository.save(java.util.Objects.requireNonNull(userEntity));
-
-        // UserProvider 생성
-        linkAccount(java.util.Objects.requireNonNull(savedUser), provider, providerId, email);
-
-        return savedUser;
-    }
-
-    private String generateRandomHandle() {
-        // Handle max length 15.
-        // Format: u_{random_12_chars}
-        String randomHex = java.util.UUID.randomUUID().toString().replace("-", "");
-        return "u_" + randomHex.substring(0, 12);
+        if (oauthNewAccountService == null) {
+            throw new OAuth2AuthenticationException("oauth2_account_creation_unavailable");
+        }
+        try {
+            return oauthNewAccountService.create(email, name, provider, providerId, profileImageUrl);
+        } catch (BadRequestBusinessException exception) {
+            if ("MANUAL_LINK_REQUIRED".equals(exception.getCode())) {
+                throw new OAuth2AuthenticationException(MANUAL_LINK_REQUIRED);
+            }
+            if ("OAUTH_ACCOUNT_ALREADY_EXISTS".equals(exception.getCode())
+                    || "OAUTH_ACCOUNT_CONFLICT".equals(exception.getCode())) {
+                securityMonitoringService.recordOAuth2LinkConflict();
+                log.warn("Concurrent OAuth account creation conflict: provider={}", provider);
+                throw new OAuth2AuthenticationException(OAUTH2_LINK_CONFLICT);
+            }
+            throw exception;
+        }
     }
 
     private void linkAccount(UserEntity user, String provider, String providerId, String email) {

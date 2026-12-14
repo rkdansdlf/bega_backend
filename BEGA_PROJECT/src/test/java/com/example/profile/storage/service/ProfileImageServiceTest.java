@@ -23,6 +23,7 @@ import com.example.common.exception.BadRequestBusinessException;
 import com.example.common.exception.InternalServerBusinessException;
 import com.example.common.exception.NotFoundBusinessException;
 import com.example.media.service.MediaObjectKeyGuard;
+import com.example.media.service.MediaBackfillReferenceCommitService;
 import com.example.profile.storage.validator.ProfileImageValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -70,6 +71,9 @@ class ProfileImageServiceTest {
 
     @Mock
     private MediaObjectKeyGuard mediaObjectKeyGuard;
+
+    @Mock
+    private MediaBackfillReferenceCommitService profileReferenceCommitService;
 
     @InjectMocks
     private ProfileImageService profileImageService;
@@ -244,9 +248,9 @@ class ProfileImageServiceTest {
         when(config.getProfileBucket()).thenReturn(profileBucket);
         when(userRepository.existsById(userId)).thenReturn(true);
         when(userRepository.findProfileImageUrlById(userId))
-                .thenReturn(java.util.Optional.of("https://cdn.example.com/profiles/7/old.webp?token=abc"));
+                .thenReturn(java.util.Optional.of("profiles/7/old.webp"));
         when(userRepository.findProfileFeedImageUrlById(userId))
-                .thenReturn(java.util.Optional.of("https://cdn.example.com/profiles/7/feed/old.webp?token=def"));
+                .thenReturn(java.util.Optional.of("profiles/7/feed/old.webp"));
         when(mediaObjectKeyGuard.canReadProfileKey("profiles/7/old.webp", userId, true)).thenReturn(true);
         when(mediaObjectKeyGuard.canReadProfileKey("profiles/7/feed/old.webp", userId, true)).thenReturn(true);
         when(imageUtil.processProfileImage(multipartFile)).thenReturn(processedImage);
@@ -257,12 +261,6 @@ class ProfileImageServiceTest {
                 .thenAnswer(invocation -> Mono.just(invocation.getArgument(3, String.class)));
         when(storageStrategy.getUrl(eq(profileBucket), any(String.class), eq(518400)))
                 .thenReturn(Mono.just("https://cdn.example.com/profiles/7/new.webp"));
-        when(storageStrategy.delete(eq(profileBucket), eq("profiles/7/old.webp")))
-                .thenReturn(Mono.empty());
-        when(storageStrategy.delete(eq(profileBucket), eq("profiles/7/feed/old.webp")))
-                .thenReturn(Mono.empty());
-        when(userRepository.updateProfileImageUrlsById(eq(userId), any(String.class), any(String.class))).thenReturn(1);
-
         // When
         com.example.profile.storage.dto.ProfileImageDto dto = profileImageService.uploadProfileImage(userId, multipartFile);
 
@@ -277,10 +275,16 @@ class ProfileImageServiceTest {
         verify(userRepository).findProfileImageUrlById(userId);
         verify(userRepository).findProfileFeedImageUrlById(userId);
         verify(imageUtil).processFeedProfileImage(multipartFile);
-        verify(userRepository).updateProfileImageUrlsById(
+        verify(profileReferenceCommitService).commitProfile(
                 eq(userId),
+                eq("profiles/7/old.webp"),
+                eq("profiles/7/feed/old.webp"),
                 argThat(path -> path != null && path.startsWith("profiles/7/") && !path.contains("/feed-v3/")),
-                argThat(path -> path != null && path.startsWith("profiles/7/feed-v3/")));
+                argThat(path -> path != null && path.startsWith("profiles/7/feed-v3/")),
+                eq(false),
+                eq(java.util.List.of("profiles/7/old.webp", "profiles/7/feed/old.webp")));
+        verify(userRepository, never()).updateProfileImageUrlsById(any(), any(), any());
+        verify(storageStrategy, never()).delete(any(), any());
         verify(userRepository, never()).updateProfileImageUrlById(eq(userId), any(String.class));
         verify(userRepository, never()).findById(anyLong());
     }
@@ -296,6 +300,52 @@ class ProfileImageServiceTest {
                 () -> profileImageService.updateUserProfileUrl(99L, "profiles/99/new.webp"));
         assertThat(ex.getMessage()).isEqualTo("사용자를 찾을 수 없습니다.");
         assertThat(ex.getCode()).isEqualTo("USER_NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("외부 URL 경로가 내부 profiles 키처럼 보여도 삭제 예약하지 않는다")
+    void collectLegacyProfileCleanupKeys_ignoresExternalUrlWithOwnedPath() {
+        when(config.getS3Endpoint()).thenReturn("https://storage.internal");
+
+        var keys = profileImageService.collectLegacyProfileCleanupKeys(
+                7L,
+                "https://social.example/profiles/7/avatar.webp",
+                null,
+                "profiles/7/new.webp",
+                null);
+
+        assertThat(keys).isEmpty();
+    }
+
+    @Test
+    @DisplayName("설정된 스토리지 origin의 signed URL은 legacy 정리 대상으로 변환한다")
+    void collectLegacyProfileCleanupKeys_acceptsTrustedStorageUrl() {
+        when(config.getS3Endpoint()).thenReturn("https://storage.internal");
+        when(mediaObjectKeyGuard.canReadProfileKey("profiles/7/avatar.webp", 7L, true)).thenReturn(true);
+
+        var keys = profileImageService.collectLegacyProfileCleanupKeys(
+                7L,
+                "https://storage.internal/profile-images/profiles/7/avatar.webp?signature=synthetic",
+                null,
+                "profiles/7/new.webp",
+                null);
+
+        assertThat(keys).containsExactly("profiles/7/avatar.webp");
+    }
+
+    @Test
+    @DisplayName("스토리지 URL query 안의 profiles 경로는 삭제 키로 해석하지 않는다")
+    void collectLegacyProfileCleanupKeys_ignoresProfilePathInQuery() {
+        when(config.getS3Endpoint()).thenReturn("https://storage.internal");
+
+        var keys = profileImageService.collectLegacyProfileCleanupKeys(
+                7L,
+                "https://storage.internal/redirect?next=/profiles/7/avatar.webp",
+                null,
+                "profiles/7/new.webp",
+                null);
+
+        assertThat(keys).isEmpty();
     }
 
     @Test

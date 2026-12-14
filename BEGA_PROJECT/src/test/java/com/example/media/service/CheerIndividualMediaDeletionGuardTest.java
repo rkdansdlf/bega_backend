@@ -25,14 +25,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @DataJpaTest(properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop"})
-@Import(CheerIndividualMediaDeletion.class)
+@Import({CheerIndividualMediaDeletion.class, MediaCleanupReferenceGuard.class})
 class CheerIndividualMediaDeletionGuardTest {
     @Autowired MediaAssetRepository assets;
     @Autowired CheerPostRepo posts;
     @Autowired UserRepository users;
     @Autowired TeamRepository teams;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.example.kbo.repository.GameRepository games;
+    @Autowired com.example.BegaDiary.Repository.BegaDiaryRepository diaries;
     @Autowired CheerIndividualMediaDeletion individualMediaDeletion;
+    @Autowired MediaCleanupReferenceGuard cleanupReferences;
     @MockitoBean com.example.cheerboard.storage.config.StorageConfig storageConfig;
 
     @Test
@@ -109,6 +112,158 @@ class CheerIndividualMediaDeletionGuardTest {
         assertThatThrownBy(() -> individualMediaDeletion.reserve(candidate, 0L, 0L, "media/cheer/other.webp"))
                 .isInstanceOf(ConflictBusinessException.class);
         assertAssetStillReady(fixture.key());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"synthetic-bucket/", "\tsynthetic-bucket/"})
+    void reserveRejectsOtherPostImageUsingBucketPrefixedAlias(String aliasPrefix) {
+        Fixture fixture = fixture(user("aliasa", null, false), user("aliaso", null, false));
+        MediaAsset asset = assets.findByObjectKey(fixture.key()).orElseThrow();
+        org.mockito.Mockito.when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        jdbc.update("INSERT INTO media_asset_links (asset_id, domain, entity_id, role, linked_at) VALUES (?, ?, ?, ?, ?)",
+                asset.getId(), "CHEER", fixture.postOfAuthor(), "CHEER_IMAGE", LocalDateTime.now());
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfOwner(), aliasPrefix + fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        Long imageId = jdbc.queryForObject("SELECT id FROM post_images WHERE storage_path = ?", Long.class, fixture.key());
+        var candidate = new CheerIndividualMediaDeletion.Candidate(asset.getId(), asset.getOwnerUserId(), fixture.key());
+
+        assertThatThrownBy(() -> individualMediaDeletion.reserve(candidate, fixture.postOfAuthor(), imageId, fixture.key()))
+                .isInstanceOf(ConflictBusinessException.class);
+        assertAssetStillReady(fixture.key());
+    }
+
+    @Test
+    void reserveRejectsManagedImageStillUsedInChat() {
+        Fixture fixture = fixture(user("chata", null, false), user("chato", null, false));
+        MediaAsset asset = assets.findByObjectKey(fixture.key()).orElseThrow();
+        org.mockito.Mockito.when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        jdbc.update("INSERT INTO media_asset_links (asset_id, domain, entity_id, role, linked_at) VALUES (?, ?, ?, ?, ?)",
+                asset.getId(), "CHEER", fixture.postOfAuthor(), "CHEER_IMAGE", LocalDateTime.now());
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        jdbc.update("INSERT INTO chat_messages (party_id, sender_id, sender_name, message, image_url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                999L, fixture.owner().getId(), "Synthetic", "synthetic", "synthetic-bucket/" + fixture.key(), java.time.Instant.now());
+        Long imageId = jdbc.queryForObject("SELECT id FROM post_images WHERE storage_path = ?", Long.class, fixture.key());
+        var candidate = new CheerIndividualMediaDeletion.Candidate(asset.getId(), asset.getOwnerUserId(), fixture.key());
+
+        assertThatThrownBy(() -> individualMediaDeletion.reserve(candidate, fixture.postOfAuthor(), imageId, fixture.key()))
+                .isInstanceOf(ConflictBusinessException.class);
+        assertAssetStillReady(fixture.key());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"profile_image_url", "profile_feed_image_url"})
+    void reserveRejectsManagedImageStillUsedAsProfile(String column) {
+        Fixture fixture = fixture(user("profa", null, false), user("profo", null, false));
+        MediaAsset asset = assets.findByObjectKey(fixture.key()).orElseThrow();
+        org.mockito.Mockito.when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        jdbc.update("INSERT INTO media_asset_links (asset_id, domain, entity_id, role, linked_at) VALUES (?, ?, ?, ?, ?)",
+                asset.getId(), "CHEER", fixture.postOfAuthor(), "CHEER_IMAGE", LocalDateTime.now());
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        jdbc.update("UPDATE users SET " + column + " = ? WHERE id = ?", "synthetic-bucket/" + fixture.key(), fixture.reporter().getId());
+        Long imageId = jdbc.queryForObject("SELECT id FROM post_images WHERE storage_path = ?", Long.class, fixture.key());
+        var candidate = new CheerIndividualMediaDeletion.Candidate(asset.getId(), asset.getOwnerUserId(), fixture.key());
+
+        assertThatThrownBy(() -> individualMediaDeletion.reserve(candidate, fixture.postOfAuthor(), imageId, fixture.key()))
+                .isInstanceOf(ConflictBusinessException.class);
+        assertAssetStillReady(fixture.key());
+    }
+
+    @Test
+    void reserveRejectsManagedImageStillUsedInDiary() {
+        Fixture fixture = fixture(user("diarya", null, false), user("diaryo", null, false));
+        MediaAsset asset = assets.findByObjectKey(fixture.key()).orElseThrow();
+        org.mockito.Mockito.when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        jdbc.update("INSERT INTO media_asset_links (asset_id, domain, entity_id, role, linked_at) VALUES (?, ?, ?, ?, ?)",
+                asset.getId(), "CHEER", fixture.postOfAuthor(), "CHEER_IMAGE", LocalDateTime.now());
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        var date = java.time.LocalDate.of(2026, 1, 1);
+        var game = games.saveAndFlush(com.example.kbo.entity.GameEntity.builder().gameId("diary-share-probe").gameDate(date).build());
+        diaries.saveAndFlush(com.example.BegaDiary.Entity.BegaDiary.builder().user(fixture.reporter()).game(game).diaryDate(date)
+                .team("synthetic").stadium("synthetic").mood(com.example.BegaDiary.Entity.BegaDiary.DiaryEmoji.HAPPY)
+                .type(com.example.BegaDiary.Entity.BegaDiary.DiaryType.ATTENDED)
+                .photoUrls(new java.util.ArrayList<>(java.util.List.of("synthetic-bucket/" + fixture.key()))).build());
+        Long imageId = jdbc.queryForObject("SELECT id FROM post_images WHERE storage_path = ?", Long.class, fixture.key());
+        var candidate = new CheerIndividualMediaDeletion.Candidate(asset.getId(), asset.getOwnerUserId(), fixture.key());
+
+        assertThatThrownBy(() -> individualMediaDeletion.reserve(candidate, fixture.postOfAuthor(), imageId, fixture.key()))
+                .isInstanceOf(ConflictBusinessException.class);
+        assertAssetStillReady(fixture.key());
+    }
+
+    @Test
+    void tombstoneCleanupMustNotDeleteAnObjectStillUsedByPost() {
+        Fixture fixture = fixture(user("tomba", null, false), user("tombo", null, false));
+        MediaAsset asset = assets.findByObjectKey(fixture.key()).orElseThrow();
+        asset.setStatus(MediaAssetStatus.DELETED);
+        asset.setFinalizeToken("synthetic-token");
+        asset.setFinalizeLeaseUntil(LocalDateTime.now().minusMinutes(1));
+        asset.setStagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY);
+        assets.saveAndFlush(asset);
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), fixture.key(), "image/webp", 10L, java.time.Instant.now(), false);
+        var claims = org.mockito.Mockito.mock(MediaFinalizeClaimService.class);
+        var attempts = org.mockito.Mockito.mock(MediaFinalizeAttemptCleanupService.class);
+        var storage = org.mockito.Mockito.mock(com.example.cheerboard.storage.strategy.StorageStrategy.class);
+        org.mockito.Mockito.when(storageConfig.getCheerBucket()).thenReturn("synthetic-bucket");
+        org.mockito.Mockito.when(storageConfig.getMediaCleanupBatchSize()).thenReturn(10);
+        org.mockito.Mockito.when(claims.claimDeletedTombstoneForCleanup(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Optional.of(new MediaFinalizeClaimService.FinalizeCleanupClaim(asset, "synthetic-token")));
+        org.mockito.Mockito.when(storage.deleteChecked("synthetic-bucket", fixture.key())).thenReturn(reactor.core.publisher.Mono.empty());
+        org.mockito.Mockito.when(storage.exists("synthetic-bucket", fixture.key())).thenReturn(reactor.core.publisher.Mono.just(false));
+        var service = new MediaUploadService(assets, claims, attempts,
+                org.mockito.Mockito.mock(com.example.media.repository.MediaAssetLinkRepository.class), storage, storageConfig,
+                org.mockito.Mockito.mock(MediaUploadValidationService.class), org.mockito.Mockito.mock(MediaQuotaService.class),
+                org.mockito.Mockito.mock(MediaRateLimitService.class), org.mockito.Mockito.mock(com.example.common.image.ImageUtil.class),
+                org.mockito.Mockito.mock(com.example.common.image.ImageOptimizationMetricsService.class), cleanupReferences);
+
+        service.cleanupDeletedFinalizeTombstones();
+
+        org.mockito.Mockito.verify(storage, org.mockito.Mockito.never()).deleteChecked("synthetic-bucket", fixture.key());
+        org.mockito.Mockito.verify(claims).updateDeletedTombstoneVerification(
+                new MediaFinalizeClaimService.FinalizeCleanupClaim(asset, "synthetic-token"), null);
+        org.mockito.Mockito.verify(claims, org.mockito.Mockito.never())
+                .clearDeletedTombstone(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void finalizeAttemptCleanupKeepsAnObjectStillUsedByPost() {
+        Fixture fixture = fixture(user("trya", null, false), user("tryo", null, false));
+        String attemptId = "synthetic-attempt";
+        String bucket = "synthetic-bucket";
+        String path = fixture.key() + ".attempt";
+        var attempt = org.mockito.Mockito.mock(com.example.media.entity.MediaFinalizeAttempt.class);
+        org.mockito.Mockito.when(attempt.getAttemptId()).thenReturn(attemptId);
+        org.mockito.Mockito.when(attempt.getBucketName()).thenReturn(bucket);
+        org.mockito.Mockito.when(attempt.getObjectKey()).thenReturn(path);
+        jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, created_at, is_thumbnail) VALUES (?, ?, ?, ?, ?, ?)",
+                fixture.postOfAuthor(), bucket + "/" + path, "image/webp", 10L,
+                java.time.Instant.now(), false);
+        var claims = org.mockito.Mockito.mock(MediaFinalizeClaimService.class);
+        var storage = org.mockito.Mockito.mock(com.example.cheerboard.storage.strategy.StorageStrategy.class);
+        var cleanup = new MediaFinalizeAttemptCleanupService(claims, storage, cleanupReferences);
+        var claim = new MediaFinalizeClaimService.FinalizeAttemptCleanupClaim(attempt, "synthetic-cleanup");
+        LocalDateTime now = LocalDateTime.now();
+        org.mockito.Mockito.when(attempt.getCleanupLeaseUntil()).thenReturn(now.plusMinutes(15));
+        org.mockito.Mockito.when(claims.findDueAttemptCleanupIds(now, java.util.Set.of()))
+                .thenReturn(java.util.List.of(attemptId));
+        org.mockito.Mockito.when(claims.findDueAttemptCleanupIds(now, java.util.Set.of(attemptId)))
+                .thenReturn(java.util.List.of());
+        org.mockito.Mockito.when(claims.claimDueAttemptCleanup(attemptId, now))
+                .thenReturn(java.util.Optional.of(claim));
+        org.mockito.Mockito.when(storage.deleteChecked(bucket, path))
+                .thenReturn(reactor.core.publisher.Mono.empty());
+        org.mockito.Mockito.when(storage.exists(bucket, path))
+                .thenReturn(reactor.core.publisher.Mono.just(false));
+
+        assertThat(cleanup.cleanupDueAttempts(now)).isEqualTo(1);
+
+        org.mockito.Mockito.verifyNoInteractions(storage);
+        org.mockito.Mockito.verify(claims).finishAttemptCleanup(claim, false, now);
     }
 
     private void assertAssetStillReady(String key) {

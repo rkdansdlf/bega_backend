@@ -12,6 +12,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PreDestroy;
+import java.sql.SQLException;
+import java.sql.SQLRecoverableException;
+import java.sql.SQLTransientException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -19,6 +22,8 @@ import java.time.Year;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,13 +31,19 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
@@ -41,8 +52,17 @@ public class HomePageFacadeService {
 
     private static final Duration DEFAULT_SECTION_TIMEOUT = Duration.ofMillis(2500);
     private static final Duration DEFAULT_WIDGETS_SECTION_TIMEOUT = Duration.ofMillis(1200);
-    private static final int DEFAULT_SECTION_MAX_CONCURRENCY = 32;
+    /**
+     * 홈 섹션이 동시에 실행할 수 있는 최대 개수. 섹션 하나가 DB 커넥션 하나를 잡으므로
+     * 이 값이 곧 홈이 야구 풀(baseball.datasource.hikari.maximum-pool-size)에서 가져갈 수 있는
+     * 커넥션의 상한이다. 야구 풀은 예측·다이어리·정산도 함께 쓰므로 반드시 풀 크기보다 작게
+     * 유지해 다른 기능 몫을 남겨야 한다. (HomeSectionConcurrencyConfigTest 가 이 관계를 검증한다.)
+     */
+    static final int DEFAULT_SECTION_MAX_CONCURRENCY = 16;
+    private static final int BOOTSTRAP_SECTION_COUNT = 4;
     private static final Duration MANUAL_DATA_NEGATIVE_CACHE_TTL = Duration.ofSeconds(60);
+    private static final String SECTION_MAX_CONCURRENCY_PROPERTY =
+            "${app.home.sections.max-concurrency:" + DEFAULT_SECTION_MAX_CONCURRENCY + "}";
     private static final String SECTION_TIMEOUT_PROPERTY = "${app.home.bootstrap.section-timeout-ms:2500}";
     private static final String WIDGETS_SECTION_TIMEOUT_PROPERTY = "${app.home.widgets.section-timeout-ms:1200}";
     private static final String RANKING_FALLBACK_SOURCE_MESSAGE = "순위 데이터를 불러오지 못했습니다.";
@@ -72,7 +92,7 @@ public class HomePageFacadeService {
     private volatile Semaphore sectionBulkhead = new Semaphore(DEFAULT_SECTION_MAX_CONCURRENCY);
     private volatile int sectionBulkheadPermits = DEFAULT_SECTION_MAX_CONCURRENCY;
 
-    @Value("${app.home.sections.max-concurrency:32}")
+    @Value(SECTION_MAX_CONCURRENCY_PROPERTY)
     private int sectionMaxConcurrency = DEFAULT_SECTION_MAX_CONCURRENCY;
 
     public HomePageFacadeService(
@@ -295,14 +315,6 @@ public class HomePageFacadeService {
         LocalDate selectedDate = date == null ? LocalDate.now(clock) : date;
         Duration effectiveSectionTimeout = normalizeSectionTimeout(overrideSectionTimeout);
         long bootstrapStartedAt = System.nanoTime();
-        if (manualBaseballDataOverrideService.isDateRequiresManualData(selectedDate)) {
-            return buildManualDataRequiredBootstrapFallback(
-                    selectedDate,
-                    bootstrapStartedAt,
-                    effectiveSectionTimeout,
-                    manualBaseballDataOverrideService.buildRequest("home.schedule", selectedDate));
-        }
-
         SectionTask<LeagueStartDatesDto> leagueStartDatesTask = submitSection(
                 sectionExecutor,
                 SECTION_LEAGUE_START_DATES,
@@ -310,6 +322,24 @@ public class HomePageFacadeService {
                         selectedDate,
                         SECTION_LEAGUE_START_DATES,
                         homePageGameService::getLeagueStartDates));
+        if (manualBaseballDataOverrideService.isDateRequiresManualData(selectedDate)) {
+            try {
+                return buildManualDataRequiredBootstrapFallback(
+                        selectedDate,
+                        bootstrapStartedAt,
+                        effectiveSectionTimeout,
+                        awaitLeagueStartDates(
+                                selectedDate,
+                                leagueStartDatesTask,
+                                effectiveSectionTimeout,
+                                bootstrapStartedAt,
+                                scaledTimeoutNanos(effectiveSectionTimeout, 1))
+                                .value(),
+                        manualBaseballDataOverrideService.buildRequest("home.schedule", selectedDate));
+            } finally {
+                cancelSections(leagueStartDatesTask);
+            }
+        }
         SectionTask<HomeScheduleNavigationDto> navigationTask = submitSection(
                 sectionExecutor,
                 SECTION_NAVIGATION,
@@ -334,43 +364,72 @@ public class HomePageFacadeService {
                                 SECTION_SCHEDULED_GAMES_WINDOW,
                                 () -> getScheduledGamesWindowForBootstrap(selectedDate)));
 
-        SectionResult<HomeScheduleNavigationDto> navigationResult =
-                awaitSection(selectedDate, navigationTask, buildFallbackNavigation(), effectiveSectionTimeout);
-        SectionResult<HomePageGamesResult> gamesResult =
-                awaitSection(selectedDate, gamesTask, HomePageGamesResult.empty(), effectiveSectionTimeout);
-        SectionResult<List<HomePageScheduledGameDto>> scheduledGamesResult =
-                awaitSection(selectedDate, scheduledGamesTask, List.of(), effectiveSectionTimeout);
-        SectionResult<LeagueStartDatesDto> leagueStartDatesResult =
-                awaitSection(selectedDate, leagueStartDatesTask, buildFallbackLeagueStartDates(selectedDate), effectiveSectionTimeout);
-        HomeBootstrapLoadStateDto loadState = buildBootstrapLoadState(List.of(
-                leagueStartDatesResult,
-                navigationResult,
-                gamesResult,
-                scheduledGamesResult));
+        try {
+            long requestTimeoutNanos = scaledTimeoutNanos(effectiveSectionTimeout, BOOTSTRAP_SECTION_COUNT);
+            SectionResult<HomeScheduleNavigationDto> navigationResult =
+                    awaitSection(
+                            selectedDate,
+                            navigationTask,
+                            buildFallbackNavigation(),
+                            effectiveSectionTimeout,
+                            bootstrapStartedAt,
+                            requestTimeoutNanos);
+            SectionResult<HomePageGamesResult> gamesResult =
+                    awaitSection(
+                            selectedDate,
+                            gamesTask,
+                            HomePageGamesResult.empty(),
+                            effectiveSectionTimeout,
+                            bootstrapStartedAt,
+                            requestTimeoutNanos);
+            SectionResult<List<HomePageScheduledGameDto>> scheduledGamesResult =
+                    awaitSection(
+                            selectedDate,
+                            scheduledGamesTask,
+                            List.of(),
+                            effectiveSectionTimeout,
+                            bootstrapStartedAt,
+                            requestTimeoutNanos);
+            SectionResult<LeagueStartDatesDto> leagueStartDatesResult =
+                    awaitLeagueStartDates(
+                            selectedDate,
+                            leagueStartDatesTask,
+                            effectiveSectionTimeout,
+                            bootstrapStartedAt,
+                            requestTimeoutNanos);
+            HomeBootstrapLoadStateDto loadState = buildBootstrapLoadState(List.of(
+                    leagueStartDatesResult,
+                    navigationResult,
+                    gamesResult,
+                    scheduledGamesResult));
 
-        HomeBootstrapResponseDto response = HomeBootstrapResponseDto.builder()
-                .selectedDate(selectedDate.toString())
-                .leagueStartDates(leagueStartDatesResult.value())
-                .navigation(navigationResult.value())
-                .games(gamesResult.value().games())
-                .scheduledGamesWindow(scheduledGamesResult.value())
-                .loadState(loadState)
-                .build();
+            HomeBootstrapResponseDto response = HomeBootstrapResponseDto.builder()
+                    .selectedDate(selectedDate.toString())
+                    .leagueStartDates(leagueStartDatesResult.value())
+                    .navigation(navigationResult.value())
+                    .games(gamesResult.value().games())
+                    .scheduledGamesWindow(scheduledGamesResult.value())
+                    .loadState(loadState)
+                    .build();
 
-        log.info(
-                "event=home_bootstrap_completed date={} totalElapsedMs={} sectionTimeoutMs={} timedOutSections={}",
-                selectedDate,
-                elapsedMillis(bootstrapStartedAt),
-                effectiveSectionTimeout.toMillis(),
-                loadState.getTimedOutSections().size());
+            log.info(
+                    "event=home_bootstrap_completed date={} totalElapsedMs={} sectionTimeoutMs={} timedOutSections={}",
+                    selectedDate,
+                    elapsedMillis(bootstrapStartedAt),
+                    effectiveSectionTimeout.toMillis(),
+                    loadState.getTimedOutSections().size());
 
-        return response;
+            return response;
+        } finally {
+            cancelSections(leagueStartDatesTask, navigationTask, gamesTask, scheduledGamesTask);
+        }
     }
 
     private HomeBootstrapResponseDto buildManualDataRequiredBootstrapFallback(
             LocalDate selectedDate,
             long bootstrapStartedAt,
             Duration effectiveSectionTimeout,
+            LeagueStartDatesDto leagueStartDates,
             ManualBaseballDataRequest manualDataRequest) {
         HomeBootstrapLoadStateDto loadState = HomeBootstrapLoadStateDto.builder()
                 .isFallback(true)
@@ -391,7 +450,7 @@ public class HomePageFacadeService {
                 loadState.getFailedSections());
         return HomeBootstrapResponseDto.builder()
                 .selectedDate(selectedDate.toString())
-                .leagueStartDates(buildFallbackLeagueStartDates(selectedDate))
+                .leagueStartDates(leagueStartDates)
                 .navigation(buildFallbackNavigation())
                 .games(List.of())
                 .scheduledGamesWindow(List.of())
@@ -435,30 +494,34 @@ public class HomePageFacadeService {
         SectionTask<HomeRankingSnapshotDto> rankingSnapshotTask =
                 submitSection(sectionExecutor, SECTION_RANKING_SNAPSHOT, () -> getRankingSnapshot(selectedDate, seasonYear));
 
-        List<PostSummaryRes> hotPosts = awaitWidgetSection(
-                selectedDate,
-                seasonYear,
-                hotPostsTask,
-                List::of,
-                ignored -> "success");
-        List<FeaturedMateCardDto> featuredMates = awaitWidgetSection(
-                selectedDate,
-                seasonYear,
-                featuredMatesTask,
-                List::of,
-                ignored -> "success");
-        HomeRankingSnapshotDto rankingSnapshot = awaitWidgetSection(
-                selectedDate,
-                seasonYear,
-                rankingSnapshotTask,
-                () -> buildFastFallbackRankingSnapshot(selectedDate, seasonYear),
-                ranking -> isFallbackRankingSnapshot(ranking) ? "fallback" : "success");
+        try {
+            List<PostSummaryRes> hotPosts = awaitWidgetSection(
+                    selectedDate,
+                    seasonYear,
+                    hotPostsTask,
+                    List::of,
+                    ignored -> "success");
+            List<FeaturedMateCardDto> featuredMates = awaitWidgetSection(
+                    selectedDate,
+                    seasonYear,
+                    featuredMatesTask,
+                    List::of,
+                    ignored -> "success");
+            HomeRankingSnapshotDto rankingSnapshot = awaitWidgetSection(
+                    selectedDate,
+                    seasonYear,
+                    rankingSnapshotTask,
+                    () -> buildFastFallbackRankingSnapshot(selectedDate, seasonYear),
+                    ranking -> isFallbackRankingSnapshot(ranking) ? "fallback" : "success");
 
-        return HomeWidgetsResponseDto.builder()
-                .hotCheerPosts(hotPosts)
-                .featuredMates(featuredMates)
-                .rankingSnapshot(rankingSnapshot)
-                .build();
+            return HomeWidgetsResponseDto.builder()
+                    .hotCheerPosts(hotPosts)
+                    .featuredMates(featuredMates)
+                    .rankingSnapshot(rankingSnapshot)
+                    .build();
+        } finally {
+            cancelSections(hotPostsTask, featuredMatesTask, rankingSnapshotTask);
+        }
     }
 
     String buildWidgetsCacheKey(LocalDate date, Integer seasonYear) {
@@ -475,6 +538,7 @@ public class HomePageFacadeService {
                     .getHotPostsPublic(PageRequest.of(0, 3), "HYBRID")
                     .getContent();
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load hot cheer posts: {}", e.getMessage());
             return List.of();
         }
@@ -484,6 +548,7 @@ public class HomePageFacadeService {
         try {
             return partyService.getFeaturedMateCards(date, 4);
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load featured mates: {}", e.getMessage());
             return List.of();
         }
@@ -515,6 +580,7 @@ public class HomePageFacadeService {
                     ? safeResolveRankingSnapshot(date, startDates)
                     : safeResolveExactSeasonRankingSnapshot(seasonYear);
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load ranking snapshot for date={}, seasonYear={}: {}", date, seasonYear, e.getMessage());
             return seasonYear == null
                     ? buildFallbackRankingSnapshot(date, safeGetLeagueStartDates(date))
@@ -524,7 +590,81 @@ public class HomePageFacadeService {
 
     private <T> SectionTask<T> submitSection(ExecutorService executor, String name, Supplier<T> supplier) {
         long startedAtNanos = System.nanoTime();
-        return new SectionTask<>(name, executor.submit(() -> runWithSectionPermit(supplier)), startedAtNanos);
+        AtomicBoolean executionStarted = new AtomicBoolean();
+        AtomicLong executionStartedAtNanos = new AtomicLong();
+        AtomicLong completedAtNanos = new AtomicLong();
+        AtomicReference<SectionCompletion<T>> completion = new AtomicReference<>();
+        CountDownLatch executionStartedSignal = new CountDownLatch(1);
+        Future<T> future = executor.submit(() -> {
+            try {
+                return runWithSectionPermit(() -> {
+                    executionStartedAtNanos.set(System.nanoTime());
+                    executionStarted.set(true);
+                    executionStartedSignal.countDown();
+                    T value = supplier.get();
+                    long completedAt = System.nanoTime();
+                    completion.set(new SectionCompletion<>(value, completedAt));
+                    completedAtNanos.set(completedAt);
+                    return value;
+                });
+            } finally {
+                if (completion.get() == null) {
+                    completedAtNanos.set(System.nanoTime());
+                }
+                executionStartedSignal.countDown();
+            }
+        });
+        return new SectionTask<>(
+                name,
+                future,
+                startedAtNanos,
+                executionStarted,
+                executionStartedAtNanos,
+                completedAtNanos,
+                executionStartedSignal,
+                completion);
+    }
+
+    private void cancelSections(SectionTask<?>... tasks) {
+        for (SectionTask<?> task : tasks) {
+            if (!task.future().isDone()) {
+                task.future().cancel(true);
+            }
+        }
+    }
+
+    private void rethrowRequiredDataOrDatabaseFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ManualBaseballDataRequiredException manualDataRequired) {
+                throw manualDataRequired;
+            }
+            if (cause instanceof DataAccessException dataAccessException) {
+                throw dataAccessException;
+            }
+            if (cause instanceof CannotCreateTransactionException transactionException) {
+                throw transactionException;
+            }
+            if (cause instanceof SQLTransientException || cause instanceof SQLRecoverableException) {
+                throw new TransientDataAccessResourceException("Home database read temporarily unavailable", cause);
+            }
+            if (cause instanceof SQLException) {
+                throw new IllegalStateException("Home database read failed", cause);
+            }
+        }
+    }
+
+    SectionResult<LeagueStartDatesDto> awaitLeagueStartDates(
+            LocalDate date,
+            SectionTask<LeagueStartDatesDto> task,
+            Duration timeout,
+            long requestStartedAtNanos,
+            long requestTimeoutNanos) {
+        SectionResult<LeagueStartDatesDto> result = awaitSection(
+                date, task, null, timeout, requestStartedAtNanos, requestTimeoutNanos);
+        if (result.value() == null) {
+            throw new TransientDataAccessResourceException("Required home league start dates unavailable");
+        }
+        return result;
     }
 
     private <T> T runWithSectionPermit(Supplier<T> supplier) {
@@ -605,133 +745,239 @@ public class HomePageFacadeService {
             LocalDate date,
             SectionTask<T> task,
             T fallbackValue,
-            Duration sectionTimeout) {
-        long elapsedBeforeWaitNanos = elapsedNanos(task.startedAtNanos());
-        long remainingTimeoutNanos = sectionTimeout.toNanos() - elapsedBeforeWaitNanos;
-        if (remainingTimeoutNanos <= 0) {
-            if (task.future().isDone()) {
-                return getCompletedBootstrapSection(date, task, fallbackValue, sectionTimeout);
+            Duration sectionTimeout,
+            long requestStartedAtNanos,
+            long requestTimeoutNanos) {
+        if (task.future().isCancelled()) {
+            return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+        }
+        if (task.future().isDone() || task.completion().get() != null) {
+            return getCompletedBootstrapSection(
+                    date, task, fallbackValue, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos);
+        }
+
+        long requestRemainingNanos = remainingRequestNanos(requestStartedAtNanos, requestTimeoutNanos);
+        if (requestRemainingNanos <= 0) {
+            return task.completion().get() != null
+                    ? getCompletedBootstrapSection(
+                            date, task, fallbackValue, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)
+                    : timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+        }
+
+        if (!task.executionStarted().get()) {
+            try {
+                if (!task.executionStartedSignal().await(requestRemainingNanos, TimeUnit.NANOSECONDS)) {
+                    return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+                }
+            } catch (InterruptedException ex) {
+                return interruptedBootstrapSection(date, task, fallbackValue);
             }
-            task.future().cancel(true);
-            recordSectionDuration(task.name(), "timeout", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_timed_out date={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    task.name(),
-                    TimeUnit.NANOSECONDS.toMillis(elapsedBeforeWaitNanos),
-                    sectionTimeout.toMillis());
-            return new SectionResult<>(
-                    task.name(),
-                    fallbackValue,
-                    true,
-                    true,
-                    TimeUnit.NANOSECONDS.toMillis(elapsedBeforeWaitNanos),
-                    null);
+        }
+
+        if (task.future().isCancelled()) {
+            return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+        }
+        if (!task.executionStarted().get()) {
+            return task.future().isDone() || task.completion().get() != null
+                    ? getCompletedBootstrapSection(
+                            date, task, fallbackValue, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)
+                    : timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+        }
+
+        long sectionRemainingNanos = durationNanos(sectionTimeout)
+                - elapsedNanos(task.executionStartedAtNanos().get());
+        requestRemainingNanos = remainingRequestNanos(requestStartedAtNanos, requestTimeoutNanos);
+        long remainingTimeoutNanos = Math.min(sectionRemainingNanos, requestRemainingNanos);
+        if (remainingTimeoutNanos <= 0) {
+            return task.future().isDone() || task.completion().get() != null
+                    ? getCompletedBootstrapSection(
+                            date, task, fallbackValue, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)
+                    : timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
         }
 
         try {
             T value = task.future().get(remainingTimeoutNanos, TimeUnit.NANOSECONDS);
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            recordSectionDuration(task.name(), "success", elapsedNanos(task.startedAtNanos()));
-            log.info(
-                    "event=home_bootstrap_section_completed date={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    task.name(),
-                    elapsedMs,
-                    sectionTimeout.toMillis());
-            return new SectionResult<>(task.name(), value, false, false, elapsedMs, null);
+            if (!completedWithinDeadline(task, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)) {
+                return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+            }
+            return successfulBootstrapSection(date, task, value, sectionTimeout);
         } catch (TimeoutException ex) {
-            if (task.future().isDone() && !task.future().isCancelled()) {
-                return getCompletedBootstrapSection(date, task, fallbackValue, sectionTimeout);
-            }
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            recordSectionDuration(task.name(), "timeout", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_timed_out date={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    task.name(),
-                    elapsedMs,
-                    sectionTimeout.toMillis());
-            task.future().cancel(true);
-            return new SectionResult<>(task.name(), fallbackValue, true, true, elapsedMs, null);
+            return task.future().isDone() || task.completion().get() != null
+                    ? getCompletedBootstrapSection(
+                            date, task, fallbackValue, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)
+                    : timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
         } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            recordSectionDuration(task.name(), "interrupted", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_interrupted date={} section={} elapsedMs={}",
-                    date,
-                    task.name(),
-                    elapsedMs);
-            return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
+            return interruptedBootstrapSection(date, task, fallbackValue);
         } catch (ExecutionException ex) {
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            Throwable cause = ex.getCause();
-            if (cause instanceof ManualBaseballDataRequiredException manualDataRequiredException) {
-                return handleManualDataRequiredBootstrapSection(
-                        date,
-                        task,
-                        fallbackValue,
-                        elapsedMs,
-                        manualDataRequiredException);
-            }
-            recordSectionDuration(task.name(), "failed", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_failed date={} section={} elapsedMs={} cause={}",
-                    date,
-                    task.name(),
-                    elapsedMs,
-                    cause == null ? ex.getMessage() : cause.getMessage());
-            return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
+            return failedBootstrapSection(date, task, fallbackValue, ex);
+        } catch (CancellationException ex) {
+            return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
         }
+    }
+
+    private boolean completedWithinDeadline(
+            SectionTask<?> task,
+            Duration sectionTimeout,
+            long requestStartedAtNanos,
+            long requestTimeoutNanos) {
+        if (task.future().isCancelled() || !task.executionStarted().get()) {
+            return false;
+        }
+        SectionCompletion<?> completion = task.completion().get();
+        if (completion == null && !task.future().isDone()) {
+            return false;
+        }
+        long completedAtNanos = completion == null
+                ? task.completedAtNanos().get()
+                : completion.completedAtNanos();
+        long elapsedExecutionNanos = completedAtNanos - task.executionStartedAtNanos().get();
+        long elapsedRequestNanos = completedAtNanos - requestStartedAtNanos;
+        return elapsedExecutionNanos >= 0
+                && elapsedExecutionNanos <= durationNanos(sectionTimeout)
+                && elapsedRequestNanos >= 0
+                && elapsedRequestNanos <= requestTimeoutNanos;
+    }
+
+    private <T> SectionResult<T> timeoutBootstrapSection(
+            LocalDate date,
+            SectionTask<T> task,
+            T fallbackValue,
+            Duration sectionTimeout) {
+        long elapsedNanos = sectionElapsedNanos(task);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
+        recordSectionDuration(task.name(), "timeout", elapsedNanos);
+        log.warn(
+                "event=home_bootstrap_section_timed_out date={} section={} elapsedMs={} timeoutMs={}",
+                date,
+                task.name(),
+                elapsedMs,
+                sectionTimeout.toMillis());
+        if (!task.future().isDone()) {
+            task.future().cancel(true);
+        }
+        return new SectionResult<>(task.name(), fallbackValue, true, true, elapsedMs, null);
     }
 
     private <T> SectionResult<T> getCompletedBootstrapSection(
             LocalDate date,
             SectionTask<T> task,
             T fallbackValue,
-            Duration sectionTimeout) {
+            Duration sectionTimeout,
+            long requestStartedAtNanos,
+            long requestTimeoutNanos) {
+        SectionCompletion<T> completion = task.completion().get();
+        if (completion != null) {
+            if (!completedWithinDeadline(task, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)) {
+                return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+            }
+            return successfulBootstrapSection(date, task, completion.value(), sectionTimeout);
+        }
+        if (!task.future().isDone()) {
+            return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
+        }
         try {
             T value = task.future().get();
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            recordSectionDuration(task.name(), "success", elapsedNanos(task.startedAtNanos()));
-            log.info(
-                    "event=home_bootstrap_section_completed date={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    task.name(),
-                    elapsedMs,
-                    sectionTimeout.toMillis());
-            return new SectionResult<>(task.name(), value, false, false, elapsedMs, null);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            recordSectionDuration(task.name(), "interrupted", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_interrupted date={} section={} elapsedMs={}",
-                    date,
-                    task.name(),
-                    elapsedMs);
-            return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
-        } catch (ExecutionException ex) {
-            long elapsedMs = elapsedMillis(task.startedAtNanos());
-            Throwable cause = ex.getCause();
-            if (cause instanceof ManualBaseballDataRequiredException manualDataRequiredException) {
-                return handleManualDataRequiredBootstrapSection(
-                        date,
-                        task,
-                        fallbackValue,
-                        elapsedMs,
-                        manualDataRequiredException);
+            if (!completedWithinDeadline(task, sectionTimeout, requestStartedAtNanos, requestTimeoutNanos)) {
+                return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
             }
-            recordSectionDuration(task.name(), "failed", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_bootstrap_section_failed date={} section={} elapsedMs={} cause={}",
-                    date,
-                    task.name(),
-                    elapsedMs,
-                    cause == null ? ex.getMessage() : cause.getMessage());
-            return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
+            return successfulBootstrapSection(date, task, value, sectionTimeout);
+        } catch (InterruptedException ex) {
+            return interruptedBootstrapSection(date, task, fallbackValue);
+        } catch (ExecutionException ex) {
+            return failedBootstrapSection(date, task, fallbackValue, ex);
+        } catch (CancellationException ex) {
+            return timeoutBootstrapSection(date, task, fallbackValue, sectionTimeout);
         }
+    }
+
+    private <T> SectionResult<T> successfulBootstrapSection(
+            LocalDate date,
+            SectionTask<T> task,
+            T value,
+            Duration sectionTimeout) {
+        long elapsedNanos = sectionElapsedNanos(task);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
+        recordSectionDuration(task.name(), "success", elapsedNanos);
+        log.info(
+                "event=home_bootstrap_section_completed date={} section={} elapsedMs={} timeoutMs={}",
+                date,
+                task.name(),
+                elapsedMs,
+                sectionTimeout.toMillis());
+        return new SectionResult<>(task.name(), value, false, false, elapsedMs, null);
+    }
+
+    private <T> SectionResult<T> interruptedBootstrapSection(
+            LocalDate date,
+            SectionTask<T> task,
+            T fallbackValue) {
+        Thread.currentThread().interrupt();
+        long elapsedNanos = sectionElapsedNanos(task);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
+        recordSectionDuration(task.name(), "interrupted", elapsedNanos);
+        log.warn(
+                "event=home_bootstrap_section_interrupted date={} section={} elapsedMs={}",
+                date,
+                task.name(),
+                elapsedMs);
+        return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
+    }
+
+    private <T> SectionResult<T> failedBootstrapSection(
+            LocalDate date,
+            SectionTask<T> task,
+            T fallbackValue,
+            ExecutionException exception) {
+        long elapsedNanos = sectionElapsedNanos(task);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
+        Throwable cause = exception.getCause();
+        if (cause instanceof ManualBaseballDataRequiredException manualDataRequiredException) {
+            return handleManualDataRequiredBootstrapSection(
+                    date,
+                    task,
+                    fallbackValue,
+                    elapsedMs,
+                    manualDataRequiredException);
+        }
+        recordSectionDuration(task.name(), "failed", elapsedNanos);
+        log.warn(
+                "event=home_bootstrap_section_failed date={} section={} elapsedMs={} cause={}",
+                date,
+                task.name(),
+                elapsedMs,
+                cause == null ? exception.getMessage() : cause.getMessage());
+        rethrowRequiredDataOrDatabaseFailure(cause);
+        if (SECTION_LEAGUE_START_DATES.equals(task.name())) {
+            throw new IllegalStateException("Required home league start dates failed", cause);
+        }
+        return new SectionResult<>(task.name(), fallbackValue, false, true, elapsedMs, null);
+    }
+
+    private long sectionElapsedNanos(SectionTask<?> task) {
+        long startedAtNanos = task.executionStarted().get()
+                ? task.executionStartedAtNanos().get()
+                : task.submittedAtNanos();
+        return elapsedNanos(startedAtNanos);
+    }
+
+    private long remainingRequestNanos(long requestStartedAtNanos, long requestTimeoutNanos) {
+        long elapsedRequestNanos = elapsedNanos(requestStartedAtNanos);
+        return Math.max(0, requestTimeoutNanos - elapsedRequestNanos);
+    }
+
+    private long durationNanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException exception) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private long scaledTimeoutNanos(Duration timeout, int sectionCount) {
+        long timeoutNanos = durationNanos(timeout);
+        return timeoutNanos > Long.MAX_VALUE / sectionCount
+                ? Long.MAX_VALUE
+                : timeoutNanos * sectionCount;
     }
 
     private <T> SectionResult<T> handleManualDataRequiredBootstrapSection(
@@ -741,7 +987,7 @@ public class HomePageFacadeService {
             long elapsedMs,
             ManualBaseballDataRequiredException exception) {
         cacheManualDataRequiredSection(manualDataCacheKey(date, task.name()), exception);
-        recordSectionDuration(task.name(), "manual_data_required", elapsedNanos(task.startedAtNanos()));
+        recordSectionDuration(task.name(), "manual_data_required", sectionElapsedNanos(task));
         log.warn(
                 "event=home_bootstrap_section_manual_data_required date={} section={} elapsedMs={} code={} message={}",
                 date,
@@ -749,6 +995,9 @@ public class HomePageFacadeService {
                 elapsedMs,
                 exception.getCode(),
                 exception.getMessage());
+        if (SECTION_LEAGUE_START_DATES.equals(task.name())) {
+            throw exception;
+        }
         return new SectionResult<>(
                 task.name(),
                 fallbackValue,
@@ -833,14 +1082,6 @@ public class HomePageFacadeService {
                 .failedSections(failedSections)
                 .failureReason(failureReason)
                 .manualDataRequest(manualDataRequest)
-                .build();
-    }
-
-    private LeagueStartDatesDto buildFallbackLeagueStartDates(LocalDate date) {
-        return LeagueStartDatesDto.builder()
-                .regularSeasonStart(date.toString())
-                .postseasonStart(null)
-                .koreanSeriesStart(null)
                 .build();
     }
 
@@ -945,42 +1186,27 @@ public class HomePageFacadeService {
         long elapsedBeforeWaitNanos = elapsedNanos(task.startedAtNanos());
         long remainingTimeoutNanos = widgetsSectionTimeout.toNanos() - elapsedBeforeWaitNanos;
         if (remainingTimeoutNanos <= 0) {
-            if (task.future().isDone()) {
+            if (task.future().isDone() || task.completion().get() != null) {
                 return getCompletedWidgetSection(date, seasonYear, task, fallbackSupplier, resultClassifier);
             }
-            task.future().cancel(true);
-            recordWidgetsSectionDuration(task.name(), "timeout", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_widgets_section_timed_out date={} seasonYear={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    seasonYear,
-                    task.name(),
-                    TimeUnit.NANOSECONDS.toMillis(elapsedBeforeWaitNanos),
-                    widgetsSectionTimeout.toMillis());
-            return fallbackSupplier.get();
+            return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
         }
 
         try {
             T value = task.future().get(remainingTimeoutNanos, TimeUnit.NANOSECONDS);
+            if (!completedWithinWidgetsDeadline(task)) {
+                return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
+            }
             recordWidgetsSectionDuration(
                     task.name(),
                     resultClassifier.apply(value),
                     elapsedNanos(task.startedAtNanos()));
             return value;
         } catch (TimeoutException ex) {
-            if (task.future().isDone() && !task.future().isCancelled()) {
+            if ((task.future().isDone() || task.completion().get() != null) && !task.future().isCancelled()) {
                 return getCompletedWidgetSection(date, seasonYear, task, fallbackSupplier, resultClassifier);
             }
-            recordWidgetsSectionDuration(task.name(), "timeout", elapsedNanos(task.startedAtNanos()));
-            log.warn(
-                    "event=home_widgets_section_timed_out date={} seasonYear={} section={} elapsedMs={} timeoutMs={}",
-                    date,
-                    seasonYear,
-                    task.name(),
-                    elapsedMillis(task.startedAtNanos()),
-                    widgetsSectionTimeout.toMillis());
-            task.future().cancel(true);
-            return fallbackSupplier.get();
+            return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             recordWidgetsSectionDuration(task.name(), "interrupted", elapsedNanos(task.startedAtNanos()));
@@ -1001,6 +1227,7 @@ public class HomePageFacadeService {
                     task.name(),
                     elapsedMillis(task.startedAtNanos()),
                     cause == null ? ex.getMessage() : cause.getMessage());
+            rethrowRequiredDataOrDatabaseFailure(cause);
             return fallbackSupplier.get();
         }
     }
@@ -1011,8 +1238,22 @@ public class HomePageFacadeService {
             SectionTask<T> task,
             Supplier<T> fallbackSupplier,
             Function<T, String> resultClassifier) {
+        SectionCompletion<T> completion = task.completion().get();
+        if (completion != null) {
+            if (!completedWithinWidgetsDeadline(task)) {
+                return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
+            }
+            recordWidgetsSectionDuration(
+                    task.name(),
+                    resultClassifier.apply(completion.value()),
+                    elapsedNanos(task.startedAtNanos()));
+            return completion.value();
+        }
         try {
             T value = task.future().get();
+            if (!completedWithinWidgetsDeadline(task)) {
+                return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
+            }
             recordWidgetsSectionDuration(
                     task.name(),
                     resultClassifier.apply(value),
@@ -1038,8 +1279,47 @@ public class HomePageFacadeService {
                     task.name(),
                     elapsedMillis(task.startedAtNanos()),
                     cause == null ? ex.getMessage() : cause.getMessage());
+            rethrowRequiredDataOrDatabaseFailure(cause);
             return fallbackSupplier.get();
+        } catch (CancellationException ex) {
+            return timeoutWidgetSection(date, seasonYear, task, fallbackSupplier);
         }
+    }
+
+    private boolean completedWithinWidgetsDeadline(SectionTask<?> task) {
+        if (task.future().isCancelled()) {
+            return false;
+        }
+        SectionCompletion<?> completion = task.completion().get();
+        if (completion == null && !task.future().isDone()) {
+            return false;
+        }
+        long completedAtNanos = completion == null
+                ? task.completedAtNanos().get()
+                : completion.completedAtNanos();
+        long elapsedSinceSubmissionNanos = completedAtNanos - task.submittedAtNanos();
+        return elapsedSinceSubmissionNanos >= 0
+                && elapsedSinceSubmissionNanos <= durationNanos(widgetsSectionTimeout);
+    }
+
+    private <T> T timeoutWidgetSection(
+            LocalDate date,
+            Integer seasonYear,
+            SectionTask<T> task,
+            Supplier<T> fallbackSupplier) {
+        long elapsedNanos = elapsedNanos(task.startedAtNanos());
+        recordWidgetsSectionDuration(task.name(), "timeout", elapsedNanos);
+        log.warn(
+                "event=home_widgets_section_timed_out date={} seasonYear={} section={} elapsedMs={} timeoutMs={}",
+                date,
+                seasonYear,
+                task.name(),
+                TimeUnit.NANOSECONDS.toMillis(elapsedNanos),
+                widgetsSectionTimeout.toMillis());
+        if (!task.future().isDone()) {
+            task.future().cancel(true);
+        }
+        return fallbackSupplier.get();
     }
 
     private boolean isFallbackRankingSnapshot(HomeRankingSnapshotDto rankingSnapshot) {
@@ -1060,14 +1340,7 @@ public class HomePageFacadeService {
     }
 
     private LeagueStartDatesDto safeGetLeagueStartDates(LocalDate date) {
-        try {
-            return homePageGameService.getLeagueStartDates();
-        } catch (ManualBaseballDataRequiredException e) {
-            throw e;
-        } catch (Exception e) {
-            log.warn("Failed to load league start dates: {}", e.getMessage());
-            return buildFallbackLeagueStartDates(date);
-        }
+        return homePageGameService.getLeagueStartDates();
     }
 
     private List<HomePageGameDto> safeGetGames(LocalDate date) {
@@ -1076,6 +1349,7 @@ public class HomePageFacadeService {
         } catch (ManualBaseballDataRequiredException e) {
             throw e;
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load games for date={}: {}", date, e.getMessage());
             return List.of();
         }
@@ -1087,6 +1361,7 @@ public class HomePageFacadeService {
         } catch (ManualBaseballDataRequiredException e) {
             throw e;
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load scheduled games window for date={}: {}", date, e.getMessage());
             return List.of();
         }
@@ -1104,6 +1379,7 @@ public class HomePageFacadeService {
         } catch (ManualBaseballDataRequiredException e) {
             throw e;
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to load schedule navigation for date={}: {}", date, e.getMessage());
             return buildFallbackNavigation();
         }
@@ -1113,6 +1389,7 @@ public class HomePageFacadeService {
         try {
             return resolveRankingSnapshot(date, startDates);
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to resolve ranking snapshot for date={}: {}", date, e.getMessage());
             return buildFallbackRankingSnapshot(date, startDates);
         }
@@ -1122,6 +1399,7 @@ public class HomePageFacadeService {
         try {
             return resolveExactSeasonRankingSnapshot(seasonYear);
         } catch (Exception e) {
+            rethrowRequiredDataOrDatabaseFailure(e);
             log.warn("Failed to resolve exact season ranking snapshot for seasonYear={}: {}", seasonYear, e.getMessage());
             return buildExplicitSeasonFallbackRankingSnapshot(seasonYear);
         }
@@ -1233,7 +1511,21 @@ public class HomePageFacadeService {
                 .build();
     }
 
-    private record SectionTask<T>(String name, Future<T> future, long startedAtNanos) {
+    record SectionTask<T>(
+            String name,
+            Future<T> future,
+            long submittedAtNanos,
+            AtomicBoolean executionStarted,
+            AtomicLong executionStartedAtNanos,
+            AtomicLong completedAtNanos,
+            CountDownLatch executionStartedSignal,
+            AtomicReference<SectionCompletion<T>> completion) {
+        long startedAtNanos() {
+            return submittedAtNanos;
+        }
+    }
+
+    record SectionCompletion<T>(T value, long completedAtNanos) {
     }
 
     private record SectionResult<T>(

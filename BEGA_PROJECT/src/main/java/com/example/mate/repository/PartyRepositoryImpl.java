@@ -82,6 +82,52 @@ public class PartyRepositoryImpl implements PartyRepositoryCustom {
         }
 
         @Override
+        public Page<Party> findVisiblePublicPartiesWithCriteria(
+                        String teamId,
+                        String stadium,
+                        LocalDate gameDate,
+                        String query,
+                        List<Party.PartyStatus> excludedStatuses,
+                        PartyStatus status,
+                        Long hostId,
+                        LocalDate gameDateAfter,
+                        Long currentUserId,
+                        Pageable pageable) {
+                QUserEntity host = QUserEntity.userEntity;
+                BooleanBuilder filters = buildPartyFilters(teamId, stadium, gameDate, null, excludedStatuses, status)
+                                .and(visibleToCurrentUser(host, currentUserId));
+                if (hasText(query)) {
+                        filters.and(legacySearchFilter(query));
+                }
+                if (hostId != null) {
+                        filters.and(party.hostId.eq(hostId));
+                }
+                if (gameDateAfter != null) {
+                        filters.and(party.gameDate.gt(gameDateAfter));
+                }
+
+                List<Party> content = queryFactory
+                                .selectFrom(party)
+                                .leftJoin(host).on(host.id.eq(party.hostId))
+                                .where(filters)
+                                .orderBy(toOrderSpecifiers(pageable.getSort()))
+                                .offset(pageable.getOffset())
+                                .limit(pageable.getPageSize())
+                                .fetch();
+
+                return PageableExecutionUtils.getPage(content, pageable, () -> countVisiblePublicParties(filters, host));
+        }
+
+        private BooleanExpression legacySearchFilter(String query) {
+                String normalizedQuery = query.toLowerCase(Locale.ROOT);
+                return party.stadium.coalesce("").lower().contains(normalizedQuery)
+                                .or(party.homeTeam.coalesce("").lower().contains(normalizedQuery))
+                                .or(party.awayTeam.coalesce("").lower().contains(normalizedQuery))
+                                .or(party.section.coalesce("").lower().contains(normalizedQuery))
+                                .or(party.hostName.coalesce("").lower().contains(normalizedQuery));
+        }
+
+        @Override
         public Page<Party> findMyHistory(
                         Long userId,
                         List<PartyStatus> statuses,

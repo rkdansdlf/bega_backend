@@ -43,7 +43,7 @@ import reactor.core.publisher.Mono;
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.flyway.enabled=false"
 })
-@Import({MediaUploadService.class, MediaLinkService.class, MediaFinalizeClaimService.class})
+@Import({MediaUploadService.class, MediaLinkService.class, MediaFinalizeClaimService.class, MediaCleanupReferenceGuard.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class CheerPurgeLifecycleIntegrationTest {
     private static final long OWNER_ID = 17L;

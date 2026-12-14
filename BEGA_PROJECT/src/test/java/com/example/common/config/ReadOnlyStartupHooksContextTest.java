@@ -15,8 +15,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
-import com.example.ai.scheduler.AiIngestScheduler;
-import com.example.ai.service.AiIngestOrchestrationService;
 import com.example.auth.scheduler.AccountSecurityScheduler;
 import com.example.cheerboard.scheduler.CheerBattleScheduler;
 import com.example.cheerboard.scheduler.CheerStorageScheduler;
@@ -68,15 +66,14 @@ class ReadOnlyStartupHooksContextTest {
             context.register(AccountSecurityScheduler.class);
             context.refresh();
             assertThat(context.getBeanNamesForType(AccountSecurityScheduler.class)).hasSize(1);
-            verify(context.getBean(JobScheduler.class), times(4))
+            verify(context.getBean(JobScheduler.class), times(5))
                     .scheduleRecurrently(any(String.class), any(String.class), any(JobLambda.class));
         }
     }
 
     private static Stream<Class<?>> startupComponents() {
         return Stream.of(AccountSecurityScheduler.class, PartyLifecycleScheduler.class, PaymentCompensationScheduler.class,
-                PostSyncScheduler.class, CheerStorageScheduler.class, CheerBattleScheduler.class,
-                AiIngestScheduler.class, AiIngestOrchestrationService.class);
+                PostSyncScheduler.class, CheerStorageScheduler.class, CheerBattleScheduler.class);
     }
 
     private static void registerDependencies(AnnotationConfigApplicationContext context, Class<?> type, List<Object> dependencies) {

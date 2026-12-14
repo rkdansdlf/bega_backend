@@ -15,8 +15,10 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UriUtils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,11 +38,16 @@ import java.util.Objects;
  *   <li>POST /api/auth/password/reset/request — 3 req/hour per IP (legacy alias)</li>
  *   <li>POST /api/client-errors — 120 req/min per IP</li>
  *   <li>POST /api/client-errors/feedback — 30 req/min per IP</li>
+ *   <li>Public match range GET endpoint — 60 req/min per IP</li>
+ *   <li>Public party list GET endpoints — 60 req/min per IP across the list routes</li>
+ *   <li>Public host-review pages — 60 req/min per IP across host handles</li>
  * </ul>
  */
 @Slf4j
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
+
+    private static final String PUBLIC_PARTY_LIST_BUCKET_PATH = "/api/parties/public-list";
 
     private static final List<RateLimitRule> RULES = List.of(
             new RateLimitRule("POST", "/api/auth/login", "auth:login", 3, 60),
@@ -55,7 +62,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
             new RateLimitRule("POST", "/api/client-errors/feedback", "telemetry:client-feedback", 30, 60),
             new RateLimitRule("POST", "/api/dm/messages", "dm:send", 60, 60),
             new RateLimitRule("DELETE", "/api/dm/messages/", "dm:delete", 30, 60, true),
-            new RateLimitRule("GET", "/api/home/", "public:home-read", 60, 60, true)
+            new RateLimitRule("GET", "/api/home/", "public:home-read", 60, 60, true),
+            new RateLimitRule("GET", "/api/diary/seat-views", "public:seat-views", 60, 60),
+            new RateLimitRule("GET", "/api/matches/range", "public:match-range", 60, 60),
+            new RateLimitRule("GET", "/api/parties", "public:party-list", 60, 60,
+                    false, PUBLIC_PARTY_LIST_BUCKET_PATH),
+            new RateLimitRule("GET", "/api/parties/status/", "public:party-list", 60, 60, true,
+                    PUBLIC_PARTY_LIST_BUCKET_PATH),
+            new RateLimitRule("GET", "/api/parties/profile/", "public:party-list", 60, 60, true,
+                    PUBLIC_PARTY_LIST_BUCKET_PATH),
+            new RateLimitRule("GET", "/api/parties/search", "public:party-list", 60, 60,
+                    false, PUBLIC_PARTY_LIST_BUCKET_PATH),
+            new RateLimitRule("GET", "/api/parties/upcoming", "public:party-list", 60, 60,
+                    false, PUBLIC_PARTY_LIST_BUCKET_PATH),
+            new RateLimitRule("GET", "/api/reviews/host/", "public:host-reviews", 60, 60, true)
     );
 
     private final RateLimitService rateLimitService;
@@ -102,13 +122,36 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String method = "HEAD".equalsIgnoreCase(request.getMethod())
                 ? HttpMethod.GET.name()
                 : request.getMethod();
-        String path = request.getRequestURI();
+        String path = normalizePathForRateLimit(request.getRequestURI());
         for (RateLimitRule rule : RULES) {
             if (rule.matches(method, path)) {
                 return rule;
             }
         }
         return null;
+    }
+
+    private String normalizePathForRateLimit(String requestPath) {
+        String[] segments = requestPath.split("/", -1);
+        for (int index = 0; index < segments.length; index++) {
+            // Remove matrix values before decoding so an encoded slash in a value stays out of the path.
+            int parameterStart = segments[index].indexOf(';');
+            if (parameterStart >= 0) {
+                segments[index] = segments[index].substring(0, parameterStart);
+            }
+
+            try {
+                segments[index] = UriUtils.decode(segments[index], StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException ignored) {
+                // The servlet container remains responsible for malformed URI escapes.
+            }
+
+            int decodedParameterStart = segments[index].indexOf(';');
+            if (decodedParameterStart >= 0) {
+                segments[index] = segments[index].substring(0, decodedParameterStart);
+            }
+        }
+        return String.join("/", segments);
     }
 
     private String resolveClientIp(HttpServletRequest request) {
@@ -127,15 +170,27 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         Map.of("retryAfterSeconds", retryAfterSeconds)));
     }
 
-    private record RateLimitRule(String method, String path, String ruleKey, int limit, int windowSeconds, boolean prefixMatch) {
+    private record RateLimitRule(
+            String method,
+            String path,
+            String ruleKey,
+            int limit,
+            int windowSeconds,
+            boolean prefixMatch,
+            String bucketPath) {
         RateLimitRule(String method, String path, String ruleKey, int limit, int windowSeconds) {
-            this(method, path, ruleKey, limit, windowSeconds, false);
+            this(method, path, ruleKey, limit, windowSeconds, false, path);
+        }
+
+        RateLimitRule(String method, String path, String ruleKey, int limit, int windowSeconds, boolean prefixMatch) {
+            this(method, path, ruleKey, limit, windowSeconds, prefixMatch, path);
         }
 
         RateLimitRule {
             Objects.requireNonNull(method);
             Objects.requireNonNull(path);
             Objects.requireNonNull(ruleKey);
+            Objects.requireNonNull(bucketPath);
             HttpMethod.valueOf(method);
         }
 
@@ -147,7 +202,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String redisKey(String clientIp) {
-            return String.format("rate:limit:%s:%s:%s:%s", ruleKey, method, path, clientIp);
+            return String.format("rate:limit:%s:%s:%s:%s", ruleKey, method, bucketPath, clientIp);
         }
 
         boolean recordsAuthMonitoring() {

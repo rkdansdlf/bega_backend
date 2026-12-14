@@ -1,8 +1,8 @@
 package com.example.homepage;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.Year;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -24,14 +24,18 @@ import com.example.kbo.repository.GameRepository;
 import com.example.kbo.repository.MatchRangeProjection;
 import com.example.kbo.service.LeagueStageResolver;
 import com.example.kbo.validation.BaseballDataIntegrityGuard;
+import com.example.kbo.validation.ManualBaseballDataMissingItem;
 import com.example.kbo.validation.ManualBaseballDataRequest;
 import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import com.example.kbo.util.GameStatusResolver;
 import com.example.kbo.util.KboTeamCodePolicy;
+import com.example.kbo.util.KstDates;
 import com.example.kbo.util.TeamCodeNormalizer;
 import com.example.kbo.util.TeamCodeResolver;
 
+import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 
@@ -85,6 +89,12 @@ public class HomePageGameService {
     private final DataSource stadiumDataSource;
     private final LeagueStageResolver leagueStageResolver;
     private final BaseballDataIntegrityGuard baseballDataIntegrityGuard;
+    /**
+     * KST 기준 "오늘"을 쿼리 파라미터로 바인딩할 때 쓰는 Clock. 운영은 시스템 시계, 테스트는 고정 Clock.
+     * Lombok 생성자 주입 대상이 아니므로 non-final 필드로 두고 테스트에서만 교체한다.
+     */
+    @Setter(AccessLevel.PACKAGE)
+    private Clock clock = Clock.systemUTC();
 
 	private final Map<String, HomePageTeam> teamMap = new ConcurrentHashMap<>();
     private volatile long lastTeamLoadAttemptNanos;
@@ -360,6 +370,12 @@ public class HomePageGameService {
                 return "경기 연기";
             case "DRAW":
                 return "무승부";
+            case "UNRESOLVED_MISSING":
+                return "결과 확인 중";
+            case "DELAYED":
+                return "경기 지연";
+            case "SUSPENDED":
+                return "경기 중단";
             default:
                 return status;
         }
@@ -410,19 +426,21 @@ public class HomePageGameService {
     public List<HomePageTeamRankingDto> getTeamRankings(int seasonYear) {
         LocalDate seasonStart = LocalDate.of(seasonYear, 1, 1);
         LocalDate nextSeasonStart = LocalDate.of(seasonYear + 1, 1, 1);
+        LocalDate todayKst = KstDates.today(clock);
         long fastStartedAt = System.nanoTime();
         List<Object[]> results = gameRepository.findTeamRankingsBySeasonFast(
                 seasonYear,
                 seasonStart,
-                nextSeasonStart);
+                nextSeasonStart,
+                todayKst);
         logTeamRankingQueryCompleted(seasonYear, "fast", results.size(), fastStartedAt);
         if (results.isEmpty()) {
             long legacyStartedAt = System.nanoTime();
-            results = gameRepository.findTeamRankingsBySeasonFallback(seasonYear);
+            results = gameRepository.findTeamRankingsBySeasonFallback(seasonYear, todayKst);
             logTeamRankingQueryCompleted(seasonYear, "legacy", results.size(), legacyStartedAt);
         }
 
-        Map<String, List<String>> recentFormByTeam = fetchRecentFormByTeam(seasonYear, seasonStart, nextSeasonStart);
+        Map<String, List<String>> recentFormByTeam = fetchRecentFormByTeam(seasonYear, seasonStart, nextSeasonStart, todayKst);
 
         return results.stream()
                 .map(row -> {
@@ -443,20 +461,17 @@ public class HomePageGameService {
                 .collect(Collectors.toList());
     }
 
-    private Map<String, List<String>> fetchRecentFormByTeam(int seasonYear, LocalDate seasonStart, LocalDate nextSeasonStart) {
-        try {
-            List<Object[]> rows = gameRepository.findRecentFormBySeasonAndTeams(seasonYear, seasonStart, nextSeasonStart);
-            Map<String, List<String>> recentFormByTeam = new LinkedHashMap<>();
-            for (Object[] row : rows) {
-                String teamId = (String) row[0];
-                String result = (String) row[2];
-                recentFormByTeam.computeIfAbsent(teamId, key -> new ArrayList<>()).add(result);
-            }
-            return recentFormByTeam;
-        } catch (Exception e) {
-            log.warn("event=home_team_recent_form_query_failed seasonYear={} message={}", seasonYear, e.getMessage());
-            return Map.of();
+    private Map<String, List<String>> fetchRecentFormByTeam(
+            int seasonYear, LocalDate seasonStart, LocalDate nextSeasonStart, LocalDate todayKst) {
+        List<Object[]> rows = gameRepository.findRecentFormBySeasonAndTeams(
+                seasonYear, seasonStart, nextSeasonStart, todayKst);
+        Map<String, List<String>> recentFormByTeam = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            String teamId = (String) row[0];
+            String result = (String) row[2];
+            recentFormByTeam.computeIfAbsent(teamId, key -> new ArrayList<>()).add(result);
         }
+        return recentFormByTeam;
     }
 
     private void logTeamRankingQueryCompleted(int seasonYear, String source, int rankingCount, long startedAtNanos) {
@@ -490,7 +505,17 @@ public class HomePageGameService {
                 .findConfiguredStartDateByTypeFromSeasonYear(0, seasonYear)
                 .or(() -> gameRepository.findFirstRegularSeasonDate(seasonYear))
                 .or(() -> gameRepository.findLatestStartDateByTypeAsOf(0, seasonYear, now))
-                .orElse(now);
+                .orElseThrow(() -> new ManualBaseballDataRequiredException(new ManualBaseballDataRequest(
+                        "home.league_start_dates",
+                        List.of(new ManualBaseballDataMissingItem(
+                                "regularSeasonStart",
+                                "Regular season start date",
+                                "No regular-season start date was found in trusted internal season or game data.",
+                                "YYYY-MM-DD with season context and league_type_code=0")),
+                        "Operator data required for season " + seasonYear
+                                + ": provide a valid regular-season start date and season context through the approved"
+                                + " internal kbo_seasons/game import or sync path.",
+                        true)));
 
         LocalDate postseasonStart = gameRepository
                 .findConfiguredStartDateByTypeFromSeasonYear(2, seasonYear)
@@ -504,28 +529,11 @@ public class HomePageGameService {
                 .or(() -> gameRepository.findLatestStartDateByTypeAsOf(5, seasonYear, now))
                 .orElse(null);
 
-        regularStart = normalizeDateToSeasonYear(regularStart, seasonYear);
-        postseasonStart = normalizeDateToSeasonYear(postseasonStart, seasonYear);
-        koreanSeriesStart = normalizeDateToSeasonYear(koreanSeriesStart, seasonYear);
-
         return LeagueStartDatesDto.builder()
                 .regularSeasonStart(regularStart.toString())
                 .postseasonStart(postseasonStart == null ? null : postseasonStart.toString())
                 .koreanSeriesStart(koreanSeriesStart == null ? null : koreanSeriesStart.toString())
                 .build();
-    }
-
-    private LocalDate normalizeDateToSeasonYear(LocalDate date, int seasonYear) {
-        if (date == null) {
-            return null;
-        }
-        if (date.getYear() == seasonYear) {
-            return date;
-        }
-
-        int maxDay = date.getMonth().length(Year.isLeap(seasonYear));
-        int normalizedDay = Math.min(date.getDayOfMonth(), maxDay);
-        return LocalDate.of(seasonYear, date.getMonth(), normalizedDay);
     }
 
     // 날짜 네비게이션 정보 조회

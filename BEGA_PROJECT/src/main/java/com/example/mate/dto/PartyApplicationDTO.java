@@ -16,6 +16,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 
 import java.time.Instant;
+import java.util.List;
 
 public class PartyApplicationDTO {
 
@@ -109,6 +110,31 @@ public class PartyApplicationDTO {
                     .responseDeadline(application.getResponseDeadline())
                     .build();
         }
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @Schema(name = "MateApplicationPageResponse")
+    public static class PageResponse {
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private List<Response> content;
+
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0")
+        private int number;
+
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, minimum = "1", maximum = "100")
+        private int size;
+
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0")
+        private long totalElements;
+
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED, minimum = "0")
+        private int totalPages;
+
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+        private boolean last;
     }
 
     @Data

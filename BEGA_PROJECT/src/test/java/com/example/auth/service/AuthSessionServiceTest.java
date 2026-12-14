@@ -15,12 +15,14 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +39,59 @@ class AuthSessionServiceTest {
 
     @Mock
     private RefreshTokenReuseDetector refreshTokenReuseDetector;
+
+    @Test
+    @DisplayName("기기 세션 조회는 이메일의 전체 refresh token 이력 대신 만료 전 세션만 조회한다")
+    void findRefreshTokensByEmailUsesActiveSessionQuery() {
+        AuthSessionService authSessionService = new AuthSessionService(
+                refreshRepository,
+                jwtUtil,
+                authSessionMetadataResolver,
+                refreshTokenReuseDetector,
+                new IdentityRefreshTokenDigestService());
+        RefreshToken activeToken = new RefreshToken();
+        activeToken.setEmail("user@example.com");
+
+        when(refreshRepository.findActiveByEmailOrderByIdDesc(
+                eq("user@example.com"), any(LocalDateTime.class)))
+                .thenReturn(List.of(activeToken));
+
+        assertThat(authSessionService.findRefreshTokensByEmail("user@example.com"))
+                .containsExactly(activeToken);
+
+        verify(refreshRepository).findActiveByEmailOrderByIdDesc(
+                eq("user@example.com"), any(LocalDateTime.class));
+        verify(refreshRepository, never()).findAllByEmailOrderByIdDesc(anyString());
+    }
+
+    @Test
+    @DisplayName("숫자 세션 식별자가 legacy 행 ID와 충돌하면 기존 ID 내림차순 선택을 유지한다")
+    void findActiveRefreshTokenBySessionIdentifier_preservesIdOrderForNumericCollision() {
+        AuthSessionService authSessionService = new AuthSessionService(
+                refreshRepository,
+                jwtUtil,
+                authSessionMetadataResolver,
+                refreshTokenReuseDetector,
+                new IdentityRefreshTokenDigestService());
+        LocalDateTime now = LocalDateTime.now();
+        RefreshToken sessionIdToken = new RefreshToken();
+        sessionIdToken.setId(100L);
+        sessionIdToken.setEmail("user@example.com");
+        sessionIdToken.setSessionId("123");
+        sessionIdToken.setExpiryDate(now.plusMinutes(5));
+        RefreshToken legacyIdToken = new RefreshToken();
+        legacyIdToken.setId(123L);
+        legacyIdToken.setEmail("user@example.com");
+        legacyIdToken.setExpiryDate(now.plusMinutes(5));
+
+        when(refreshRepository.findActiveByEmailAndSessionIdOrderByIdDesc(
+                eq("user@example.com"), eq("123"), any(LocalDateTime.class), any(Pageable.class)))
+                .thenReturn(List.of(sessionIdToken));
+        when(refreshRepository.findById(123L)).thenReturn(Optional.of(legacyIdToken));
+
+        assertThat(authSessionService.findActiveRefreshTokenBySessionIdentifier("user@example.com", "123"))
+                .isSameAs(legacyIdToken);
+    }
 
     @Test
     @DisplayName("prepareRefreshSession은 기존 refresh session id가 안전하지 않으면 새 id를 발급한다")

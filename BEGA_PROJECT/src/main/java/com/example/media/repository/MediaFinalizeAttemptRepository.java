@@ -85,28 +85,39 @@ public interface MediaFinalizeAttemptRepository extends JpaRepository<MediaFinal
             @Param("attemptId") String attemptId,
             @Param("now") LocalDateTime now);
 
-    @Query(value = """
+    String DUE_CLEANUP_ATTEMPTS = """
             select attempt_id
               from media_finalize_attempts
-             where (state in ('CLEANUP_REQUIRED', 'CLEANED') and next_cleanup_at <= :now)
-                or (state = 'CLEANUP_PROCESSING' and cleanup_lease_until <= :now)
-             order by next_cleanup_at, attempt_id
-            """, nativeQuery = true)
+             where ((state in ('CLEANUP_REQUIRED', 'CLEANED') and next_cleanup_at <= :now)
+                 or (state = 'CLEANUP_PROCESSING' and cleanup_lease_until <= :now))
+            """;
+    String DUE_CLEANUP_ORDER = " order by next_cleanup_at, attempt_id";
+
+    @Query(value = DUE_CLEANUP_ATTEMPTS + DUE_CLEANUP_ORDER, nativeQuery = true)
     List<String> findDueCleanupAttemptIds(
             @Param("now") LocalDateTime now,
             Pageable pageable);
 
-    @Query(value = """
-            select attempt_id
-              from media_finalize_attempts
-             where media_asset_id = :assetId
-               and (state in ('CLEANUP_REQUIRED', 'CLEANED')
-                    or (state = 'CLEANUP_PROCESSING' and cleanup_lease_until <= :now))
-             order by created_at, attempt_id
-            """, nativeQuery = true)
+    @Query(value = DUE_CLEANUP_ATTEMPTS + " and attempt_id not in (:attemptedIds)" + DUE_CLEANUP_ORDER, nativeQuery = true)
+    List<String> findDueCleanupAttemptIdsExcluding(
+            @Param("now") LocalDateTime now,
+            @Param("attemptedIds") java.util.Set<String> attemptedIds,
+            Pageable pageable);
+
+    @Query("""
+            select a.attemptId from MediaFinalizeAttempt a
+             where a.mediaAssetId = :assetId
+               and (:afterId is null or a.attemptId > :afterId)
+               and (a.status in (com.example.media.entity.MediaFinalizeAttemptStatus.CLEANUP_REQUIRED,
+                                 com.example.media.entity.MediaFinalizeAttemptStatus.CLEANED)
+                    or (a.status = com.example.media.entity.MediaFinalizeAttemptStatus.CLEANUP_PROCESSING
+                        and a.cleanupLeaseUntil <= :now))
+             order by a.attemptId
+            """)
     List<String> findCleanupAttemptIdsForAsset(
             @Param("assetId") Long assetId,
             @Param("now") LocalDateTime now,
+            @Param("afterId") String afterId,
             Pageable pageable);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -158,6 +169,7 @@ public interface MediaFinalizeAttemptRepository extends JpaRepository<MediaFinal
              where attempt_id = :attemptId
                and state = 'CLEANUP_PROCESSING'
                and cleanup_token = :cleanupToken
+               and cleanup_lease_until > :now
             """, nativeQuery = true)
     int markCleanupVerified(
             @Param("attemptId") String attemptId,

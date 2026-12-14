@@ -30,6 +30,7 @@ import lombok.Setter;
 public class MediaAsset {
 
     public static final String CLEARED_STAGING_OBJECT_KEY = "__MEDIA_STAGING_CLEARED__";
+    public static final String LEGACY_PROFILE_CLEANUP_CONTENT_TYPE = "application/x-kbo-profile-cleanup-reservation";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -73,6 +73,7 @@ public class AdminService {
     private final CheerPostRepo cheerPostRepository;
     private final CheerReportRepo cheerReportRepo;
     private final MediaAssetRepository mediaAssetRepository;
+    private final com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
     private final PartyRepository partyRepository;
     private final CacheManager cacheManager;
     private final AuditLogRepository auditLogRepository;
@@ -365,6 +366,9 @@ public class AdminService {
         LockedReport locked = lockReportOwnerThenReport(reportId);
         com.example.cheerboard.service.CheerPurgeCoordination.assertNoStartedPurge(cheerPostRepository, locked.owner().getId());
         com.example.cheerboard.service.CheerPurgeCoordination.assertNoOwnedReservedAssets(mediaAssetRepository, locked.owner().getId());
+        if (evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(locked.owner().getId())) {
+            throw new ConflictBusinessException("EVIDENCE_DELETION_STARTED", "신고 증거 삭제가 시작되어 이의제기를 접수할 수 없습니다. 관리자 검토가 필요합니다.");
+        }
         CheerPostReport report = locked.report();
 
         report.setAppealStatus(CheerPostReport.AppealStatus.REQUESTED);

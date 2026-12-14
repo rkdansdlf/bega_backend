@@ -5,17 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
 import com.example.ai.config.AiServiceSettings;
 import com.example.kbo.dto.TicketInfo;
 import com.example.kbo.exception.TicketAnalysisException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -68,6 +74,52 @@ class AiTicketVisionAdapterTest {
 
         assertThat(result.getAwayTeam()).isEqualTo("두산");
         assertThat(paths).containsExactly("/ai/vision/ticket", "/vision/ticket");
+    }
+
+    @Test
+    void analyzeDoesNotLogLegacyUpstreamErrorBody() {
+        String errorBody = "TICKET_VISION_RESPONSE_BODY_SENTINEL";
+        String serviceUrlPassword = "TICKET_VISION_URL_PASSWORD_SENTINEL";
+        AiServiceSettings serviceSettings = settings();
+        when(serviceSettings.getResolvedServiceUrl())
+                .thenReturn("http://ticket-user:" + serviceUrlPassword + "@ai.internal");
+        ExchangeFunction exchange = request -> {
+            if ("/ai/vision/ticket".equals(request.url().getPath())) {
+                return Mono.just(ClientResponse.create(HttpStatus.NOT_FOUND)
+                        .body("canonical endpoint missing")
+                        .build());
+            }
+            return Mono.just(ClientResponse.create(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN_VALUE)
+                    .body(errorBody)
+                    .build());
+        };
+        AiTicketVisionAdapter adapter = new AiTicketVisionAdapter(
+                serviceSettings, WebClient.builder().exchangeFunction(exchange));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AiTicketVisionAdapter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThatThrownBy(() -> adapter.analyze(validImage()))
+                    .isInstanceOfSatisfying(TicketAnalysisException.class, exception -> {
+                        assertThat(exception.getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                        assertThat(exception.getMessage())
+                                .isEqualTo("티켓 분석 AI 서버에서 오류가 발생했습니다. 잠시 후 다시 시도해주세요.");
+                    });
+
+            String loggedOutput = appender.list.stream()
+                    .map(event -> event.getFormattedMessage() + "\n"
+                            + (event.getThrowableProxy() == null
+                                    ? ""
+                                    : ThrowableProxyUtil.asString(event.getThrowableProxy())))
+                    .collect(Collectors.joining("\n"));
+            assertThat(loggedOutput).doesNotContain(errorBody, serviceUrlPassword);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @ParameterizedTest

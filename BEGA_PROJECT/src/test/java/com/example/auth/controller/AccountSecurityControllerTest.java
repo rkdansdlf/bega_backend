@@ -74,7 +74,9 @@ class AccountSecurityControllerTest {
     @Test
     @DisplayName("삭제 복구 정보를 조회한다")
     void getDeletionRecoveryInfo_returnsSuccess() {
-        AccountDeletionRecoveryInfoDto info = AccountDeletionRecoveryInfoDto.builder().build();
+        AccountDeletionRecoveryInfoDto info = AccountDeletionRecoveryInfoDto.builder()
+                .alreadyRecovered(true)
+                .build();
         when(accountDeletionService.getRecoveryInfo("token123")).thenReturn(info);
 
         AccountDeletionRecoveryRequestDto request = new AccountDeletionRecoveryRequestDto();
@@ -82,6 +84,8 @@ class AccountSecurityControllerTest {
         ResponseEntity<ApiResponse<AccountDeletionRecoveryInfoDto>> result = controller.getDeletionRecoveryInfo(request);
 
         assertThat(result.getBody().getData()).isEqualTo(info);
+        assertThat(result.getBody().getData().isAlreadyRecovered()).isTrue();
+        assertThat(result.getBody().getData().getScheduledFor()).isNull();
     }
 
     @Test

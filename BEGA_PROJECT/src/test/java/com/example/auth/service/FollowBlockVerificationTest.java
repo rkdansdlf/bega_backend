@@ -200,4 +200,29 @@ class FollowBlockVerificationTest {
         assertThat(page.getContent().get(0).getHandle()).isEqualTo(userA.getHandle());
         assertThat(page.getContent().get(0).getId()).isNull();
     }
+
+    @Test
+    @DisplayName("Follower lists should not expose users blocked by the viewer")
+    void publicFollowListDoesNotExposeUserBlockedByViewer() {
+        String suffix = UUID.randomUUID().toString().substring(0, 4);
+        UserEntity followerToSave = new UserEntity();
+        followerToSave.setUniqueId(UUID.randomUUID());
+        followerToSave.setEmail("follower_" + suffix + "@test.com");
+        followerToSave.setName("Follower " + suffix);
+        followerToSave.setHandle("@uc" + suffix);
+        followerToSave.setRole("ROLE_USER");
+        UserEntity follower = userRepository.save(followerToSave);
+
+        when(currentUser.get()).thenReturn(follower);
+        when(currentUser.getOrNull()).thenReturn(follower);
+        followService.toggleFollow(userB.getId());
+
+        when(currentUser.get()).thenReturn(userA);
+        when(currentUser.getOrNull()).thenReturn(userA);
+        blockService.toggleBlock(follower.getId());
+
+        var page = followService.getPublicFollowers(userB.getHandle(), PageRequest.of(0, 20));
+
+        assertThat(page.getContent()).noneMatch(item -> item.getHandle().equals(follower.getHandle()));
+    }
 }

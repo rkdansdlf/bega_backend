@@ -43,6 +43,9 @@ class AccountDeletionServiceTest {
     @Mock
     private com.example.media.repository.MediaAssetRepository mediaAssetRepository;
 
+    @Mock
+    private com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
+
     @InjectMocks
     private AccountDeletionService accountDeletionService;
 
@@ -66,6 +69,21 @@ class AccountDeletionServiceTest {
 
     @Mock
     private AccountDeletionFinalizationService accountDeletionFinalizationService;
+
+    @Test
+    void schedulingDeletionIsRejectedAfterEvidenceDeletionStarts() {
+        UserEntity user = UserEntity.builder().id(41L).enabled(true).provider("LOCAL")
+                .password("encoded-password").email("user@example.test").build();
+        when(userRepository.findByIdForWrite(41L)).thenReturn(Optional.of(user));
+        when(bCryptPasswordEncoder.matches("Password1!", "encoded-password")).thenReturn(true);
+        when(evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(41L)).thenReturn(true);
+
+        assertThatThrownBy(() -> accountDeletionService.scheduleAccountDeletion(41L, "Password1!"))
+                .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
+        assertThat(user.isPendingDeletion()).isFalse();
+        verify(accountDeletionTokenRepository, never()).save(any());
+        verify(emailService, never()).sendAccountDeletionRecoveryEmail(any(), any(), any(), any());
+    }
 
     @Test
     void scheduleAccountDeletion_sendsRecoveryEmailWithAccountSettingsRedirect() throws Exception {
@@ -177,7 +195,7 @@ class AccountDeletionServiceTest {
         ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withBean(AccountDeletionService.class, () -> new AccountDeletionService(
                         userRepository, refreshRepository, accountDeletionTokenRepository,
-                        bCryptPasswordEncoder, emailService, accountSecurityService, accountDeletionFinalizationService, cheerPostRepo, mediaAssetRepository));
+                        bCryptPasswordEncoder, emailService, accountSecurityService, accountDeletionFinalizationService, cheerPostRepo, mediaAssetRepository, evidenceRetentionRepository));
         runner.run(context -> assertThat(ReflectionTestUtils.getField(
                 context.getBean(AccountDeletionService.class), "hashNewTokens")).isEqualTo(true));
         runner.withPropertyValues("app.auth.account-deletion.hash-new-tokens=false")
@@ -197,7 +215,7 @@ class AccountDeletionServiceTest {
                 .withPropertyValues("APP_AUTH_ACCOUNT_DELETION_HASH_NEW_TOKENS=false")
                 .withBean(AccountDeletionService.class, () -> new AccountDeletionService(
                         userRepository, refreshRepository, accountDeletionTokenRepository,
-                        bCryptPasswordEncoder, emailService, accountSecurityService, accountDeletionFinalizationService, cheerPostRepo, mediaAssetRepository))
+                        bCryptPasswordEncoder, emailService, accountSecurityService, accountDeletionFinalizationService, cheerPostRepo, mediaAssetRepository, evidenceRetentionRepository))
                 .run(context -> {
                     assertThat(context.getEnvironment().getProperty("app.auth.account-deletion.hash-new-tokens"))
                             .isEqualTo("false");
@@ -288,13 +306,24 @@ class AccountDeletionServiceTest {
         when(userRepository.findByIdForWrite(47L)).thenReturn(Optional.of(user));
         when(accountDeletionTokenRepository.findByTokenAndUser_Id("123e4567-e89b-12d3-a456-426614174000", 47L))
                 .thenReturn(Optional.of(token));
-        when(userRepository.save(any(UserEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userRepository.restoreAccountIfPending(eq(47L), any(java.time.LocalDateTime.class))).thenReturn(1);
+        when(accountDeletionTokenRepository.claimRecoveryToken(
+                eq("123e4567-e89b-12d3-a456-426614174000"),
+                eq(47L),
+                anyString(),
+                any(java.time.LocalDateTime.class),
+                any(java.time.LocalDateTime.class))).thenReturn(1);
 
         accountDeletionService.recoverAccount("123e4567-e89b-12d3-a456-426614174000");
 
-        assertThat(user.isEnabled()).isTrue();
-        assertThat(user.isPendingDeletion()).isFalse();
-        verify(accountDeletionTokenRepository).deleteByUser_Id(47L);
+        verify(userRepository).restoreAccountIfPending(eq(47L), any(java.time.LocalDateTime.class));
+        verify(accountDeletionTokenRepository).claimRecoveryToken(
+                eq("123e4567-e89b-12d3-a456-426614174000"),
+                eq(47L),
+                anyString(),
+                any(java.time.LocalDateTime.class),
+                any(java.time.LocalDateTime.class));
+        verify(accountDeletionTokenRepository, never()).deleteByUser_Id(47L);
     }
 
     @Test
@@ -421,6 +450,44 @@ class AccountDeletionServiceTest {
         assertThat(accountDeletionService.getRecoveryInfo(raw).getScheduledFor()).isNotNull();
     }
 
+    @Test
+    void recoveryInfoReportsAlreadyRecoveredForAnUnexpiredReceipt() throws Exception {
+        String raw = "123e4567-e89b-12d3-a456-426614174000";
+        String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        UserEntity user = UserEntity.builder().id(61L).enabled(true).pendingDeletion(false).build();
+        AccountDeletionToken receipt = AccountDeletionToken.builder().token(digest).user(user)
+                .expiryDate(java.time.LocalDateTime.now().plusMinutes(10)).used(true).build();
+        when(accountDeletionTokenRepository.findByToken(digest)).thenReturn(Optional.of(receipt));
+
+        var info = accountDeletionService.getRecoveryInfo(raw);
+
+        assertThat(info.isAlreadyRecovered()).isTrue();
+        assertThat(info.getScheduledFor()).isNull();
+    }
+
+    @Test
+    void recoverAccountTreatsARecentReceiptAsSuccessWithoutRepeatingSideEffects() throws Exception {
+        String raw = "123e4567-e89b-12d3-a456-426614174000";
+        String digest = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        UserEntity user = UserEntity.builder().id(62L).enabled(true).pendingDeletion(false).tokenVersion(7).build();
+        AccountDeletionToken receipt = AccountDeletionToken.builder().token(digest).user(user)
+                .expiryDate(java.time.LocalDateTime.now().plusMinutes(10)).used(true).build();
+        when(accountDeletionTokenRepository.findByToken(digest)).thenReturn(Optional.of(receipt));
+        when(accountDeletionTokenRepository.findUserIdByToken(digest)).thenReturn(Optional.of(62L));
+        when(userRepository.findByIdForWrite(62L)).thenReturn(Optional.of(user));
+        when(accountDeletionTokenRepository.findByTokenAndUser_Id(digest, 62L)).thenReturn(Optional.of(receipt));
+
+        accountDeletionService.recoverAccount(raw);
+
+        assertThat(user.getTokenVersion()).isEqualTo(7);
+        verify(userRepository, never()).save(any());
+        verify(accountDeletionTokenRepository, never()).save(any());
+        verify(accountDeletionTokenRepository, never()).deleteByUser_Id(62L);
+        verify(accountSecurityService, never()).recordAccountDeletionCancelled(anyLong());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void recoverySurvivesBackfillBeforeUserLookupOrAfterUserLock(boolean beforeUserLookup) throws Exception {
@@ -440,11 +507,18 @@ class AccountDeletionServiceTest {
         when(userRepository.findByIdForWrite(55L)).thenReturn(Optional.of(user));
         when(accountDeletionTokenRepository.findByTokenAndUser_Id(raw, 55L)).thenReturn(Optional.empty());
         when(accountDeletionTokenRepository.findByTokenAndUser_Id(digest, 55L)).thenReturn(Optional.of(hashed));
+        when(userRepository.restoreAccountIfPending(eq(55L), any(java.time.LocalDateTime.class))).thenReturn(1);
+        org.mockito.Mockito.doAnswer(invocation -> digest.equals(invocation.getArgument(0)) ? 1 : 0)
+                .when(accountDeletionTokenRepository).claimRecoveryToken(anyString(), eq(55L), eq(digest),
+                        any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
 
         accountDeletionService.recoverAccount(raw);
 
-        assertThat(user.isEnabled()).isTrue();
-        verify(accountDeletionTokenRepository).deleteByUser_Id(55L);
+        verify(userRepository).restoreAccountIfPending(eq(55L), any(java.time.LocalDateTime.class));
+        verify(accountDeletionTokenRepository).claimRecoveryToken(
+                eq(digest), eq(55L), eq(digest), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
+        verify(accountDeletionTokenRepository, never()).save(any());
+        verify(accountDeletionTokenRepository, never()).deleteByUser_Id(55L);
     }
 
     @Test
@@ -460,14 +534,21 @@ class AccountDeletionServiceTest {
         when(accountDeletionTokenRepository.findUserIdByToken(digest)).thenReturn(Optional.of(52L));
         when(userRepository.findByIdForWrite(52L)).thenReturn(Optional.of(user));
         when(accountDeletionTokenRepository.findByTokenAndUser_Id(digest, 52L)).thenReturn(Optional.of(token));
+        when(userRepository.restoreAccountIfPending(eq(52L), any(java.time.LocalDateTime.class))).thenReturn(1);
+        when(accountDeletionTokenRepository.claimRecoveryToken(
+                eq(digest), eq(52L), eq(digest), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class)))
+                .thenReturn(1);
 
         accountDeletionService.recoverAccount(raw);
 
         InOrder order = inOrder(userRepository, accountDeletionTokenRepository);
         order.verify(userRepository).findByIdForWrite(52L);
         order.verify(accountDeletionTokenRepository).findByTokenAndUser_Id(digest, 52L);
-        verify(accountDeletionTokenRepository).deleteByUser_Id(52L);
-        assertThat(user.isEnabled()).isTrue();
+        order.verify(accountDeletionTokenRepository).claimRecoveryToken(
+                eq(digest), eq(52L), eq(digest), any(java.time.LocalDateTime.class), any(java.time.LocalDateTime.class));
+        verify(accountDeletionTokenRepository, never()).save(any());
+        verify(accountDeletionTokenRepository, never()).deleteByUser_Id(52L);
+        verify(userRepository).restoreAccountIfPending(eq(52L), any(java.time.LocalDateTime.class));
     }
 
     @Test

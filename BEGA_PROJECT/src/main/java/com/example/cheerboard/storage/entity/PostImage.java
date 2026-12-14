@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * 게시글 이미지 엔티티
@@ -22,6 +23,10 @@ public class PostImage {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "source_generation", length = 36, updatable = false)
+    private String sourceGeneration;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "post_id", nullable = false)
@@ -51,6 +56,7 @@ public class PostImage {
 
     @PrePersist
     void onCreate() {
+        sourceGeneration = UUID.randomUUID().toString();
         createdAt = Instant.now();
     }
 

@@ -313,14 +313,14 @@ public class RedisPostService {
     /**
      * HOT 게시글 ID 목록 조회 (점수 높은 순)
      */
-    public Set<Long> getHotPostIds(int start, int end) {
+    public Set<Long> getHotPostIds(long start, long end) {
         return getHotPostIds(start, end, PopularFeedAlgorithm.TIME_DECAY);
     }
 
     /**
      * HOT 게시글 ID 목록 조회 (알고리즘별, 점수 높은 순)
      */
-    public Set<Long> getHotPostIds(int start, int end, PopularFeedAlgorithm algorithm) {
+    public Set<Long> getHotPostIds(long start, long end, PopularFeedAlgorithm algorithm) {
         try {
             String key = resolveHotListKey(algorithm);
             Set<Object> ids = redisTemplate.opsForZSet().reverseRange(Objects.requireNonNull(key), start, end);

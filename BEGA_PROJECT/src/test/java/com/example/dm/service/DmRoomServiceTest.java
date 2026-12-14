@@ -228,7 +228,7 @@ class DmRoomServiceTest {
                 .content("내가 보낸 마지막 메시지")
                 .createdAt(Instant.parse("2026-10-01T10:03:00Z"))
                 .build();
-        when(dmRoomRepository.findAllByParticipantId(10L)).thenReturn(List.of(room));
+        when(dmRoomRepository.findAllUnblockedByParticipantId(10L)).thenReturn(List.of(room));
         when(dmMessageRepository.findLatestMessagePerRoom(List.of(88L))).thenReturn(List.of(latestMessage));
         when(dmMessageRepository.findUnreadRoomIdsForParticipant(10L, List.of(88L))).thenReturn(List.of(88L));
         when(userRepository.findAllById(List.of(20L))).thenReturn(List.of(targetUser()));
@@ -239,6 +239,45 @@ class DmRoomServiceTest {
         assertThat(inbox.get(0).isHasUnread()).isTrue();
         assertThat(inbox.get(0).getLastMessage().getContent()).isEqualTo("내가 보낸 마지막 메시지");
         verify(dmMessageRepository).findUnreadRoomIdsForParticipant(10L, List.of(88L));
+    }
+
+    @Test
+    @DisplayName("inbox chooses the highest message id when latest timestamps tie")
+    void getMyRooms_choosesHighestMessageIdWhenLatestTimestampsTie() {
+        Instant sameCreatedAt = Instant.parse("2026-10-01T10:03:00Z");
+        DmRoom room = DmRoom.builder()
+                .id(88L)
+                .participantOneId(10L)
+                .participantTwoId(20L)
+                .build();
+        DmMessage earlierMessage = DmMessage.builder()
+                .id(120L)
+                .roomId(88L)
+                .senderId(20L)
+                .content("먼저 저장된 메시지")
+                .createdAt(sameCreatedAt)
+                .build();
+        DmMessage laterMessage = DmMessage.builder()
+                .id(121L)
+                .roomId(88L)
+                .senderId(10L)
+                .content("나중에 저장된 메시지")
+                .createdAt(sameCreatedAt)
+                .build();
+        when(dmRoomRepository.findAllUnblockedByParticipantId(10L)).thenReturn(List.of(room));
+        when(dmMessageRepository.findLatestMessagePerRoom(List.of(88L)))
+                .thenReturn(List.of(earlierMessage, laterMessage))
+                .thenReturn(List.of(laterMessage, earlierMessage));
+        when(dmMessageRepository.findUnreadRoomIdsForParticipant(10L, List.of(88L))).thenReturn(List.of());
+        when(userRepository.findAllById(List.of(20L))).thenReturn(List.of(targetUser()));
+
+        List<DmRoomDto.InboxItem> inboxAscending = dmRoomService.getMyRooms(10L);
+        List<DmRoomDto.InboxItem> inboxDescending = dmRoomService.getMyRooms(10L);
+
+        assertThat(inboxAscending).hasSize(1);
+        assertThat(inboxAscending.get(0).getLastMessage().getContent()).isEqualTo("나중에 저장된 메시지");
+        assertThat(inboxDescending).hasSize(1);
+        assertThat(inboxDescending.get(0).getLastMessage().getContent()).isEqualTo("나중에 저장된 메시지");
     }
 
     @Test

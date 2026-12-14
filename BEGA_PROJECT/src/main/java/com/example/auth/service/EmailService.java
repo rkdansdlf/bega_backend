@@ -99,10 +99,9 @@ public class EmailService {
         String confirmationLink = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/oauth/email/confirm")
                 .queryParam("challengeId", challengeId)
-                .queryParam("token", rawToken)
                 .build()
                 .encode()
-                .toUriString();
+                .toUriString() + "#token=" + UriUtils.encode(rawToken, StandardCharsets.UTF_8);
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
         message.setSubject("[BEGA] 소셜 가입 이메일 확인");
@@ -174,12 +173,11 @@ public class EmailService {
         log.info("Starting email sending to {}", LogMaskingUtil.maskEmail(toEmail));
         String resetLink = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/password/reset/confirm")
-                .queryParam("token", rawResetToken)
                 .queryParamIfPresent("redirect",
                         java.util.Optional.ofNullable(FrontendRedirectUtil.sanitizeRedirect(redirectPath)))
                 .build()
                 .encode()
-                .toUriString();
+                .toUriString() + "#token=" + UriUtils.encode(rawResetToken, StandardCharsets.UTF_8);
 
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
@@ -189,7 +187,7 @@ public class EmailService {
                         "비밀번호 재설정을 요청하셨습니다.\n\n" +
                         "아래 링크를 클릭하여 비밀번호를 재설정해주세요:\n" +
                         resetLink + "\n\n" +
-                        "이 링크는 30분 동안 유효합니다.\n\n" +
+                        "이 링크는 15분 동안 유효합니다.\n\n" +
                         "본인이 요청하지 않았다면 이 이메일을 무시하셔도 됩니다.\n\n" +
                         "감사합니다.\n" +
                         "BEGA 팀");

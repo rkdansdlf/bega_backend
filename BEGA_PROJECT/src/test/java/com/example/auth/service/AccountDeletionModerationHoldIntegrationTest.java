@@ -1,6 +1,10 @@
 package com.example.auth.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +18,7 @@ import com.example.cheerboard.storage.service.ImageService;
 import com.example.cheerboard.domain.PostType;
 import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.repo.CheerReportRepo;
+import com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository;
 import com.example.kbo.entity.TeamEntity;
 import com.example.kbo.repository.TeamRepository;
 import com.example.media.entity.MediaDomain;
@@ -24,6 +29,10 @@ import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +41,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +66,7 @@ class AccountDeletionModerationHoldIntegrationTest {
     @MockitoBean MediaUploadService mediaUploadService;
     @MockitoBean ImageService imageService;
     @MockitoBean StorageConfig storageConfig;
+    @MockitoSpyBean ReportEvidenceMediaRetentionRepository evidenceRetention;
 
     private static final String REDACTED_POST = "게시글이 비식별 처리되었습니다.";
 
@@ -352,6 +363,123 @@ class AccountDeletionModerationHoldIntegrationTest {
     }
 
     @Test
+    void sharedPathAcrossReportedPostsDoesNotLoseEitherRetentionObligation() {
+        Long authorId = newUser();
+        Long firstPost = newPost(authorId, false);
+        Long secondPost = newPost(authorId, false);
+        String path = "posts/shared/" + UUID.randomUUID() + ".webp";
+        insertLegacyImage(firstPost, path);
+        insertLegacyImage(secondPost, path);
+        insertReport(firstPost, authorId, "RESOLVED", LocalDateTime.now().minusDays(2));
+        insertReport(secondPost, authorId, "RESOLVED", LocalDateTime.now().minusDays(1));
+
+        var result = anonymize(authorId);
+        if (result == AccountDeletionContentService.Result.COMPLETED) {
+            assertThat(jdbc.queryForList("SELECT post_id FROM report_evidence_media_retention WHERE storage_path = ?",
+                    Long.class, path)).contains(firstPost, secondPost);
+        } else {
+            assertThat(result).isEqualTo(AccountDeletionContentService.Result.PURGE_PENDING);
+            assertThat(imageRowCount(firstPost)).isEqualTo(1);
+            assertThat(imageRowCount(secondPost)).isEqualTo(1);
+            assertThat(contentOf(firstPost)).isEqualTo("original");
+            assertThat(contentOf(secondPost)).isEqualTo("original");
+            verify(mediaUploadService, never()).unlinkEntityMedia(MediaDomain.CHEER, firstPost);
+            verify(mediaUploadService, never()).unlinkEntityMedia(MediaDomain.CHEER, secondPost);
+        }
+    }
+
+    @Test
+    void concurrentRetentionStatusChangeCannotUseStalePreflight() throws Exception {
+        Long authorId = newUser();
+        Long postId = newPost(authorId, false);
+        String path = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Long imageId = insertLegacyImage(postId, path);
+        insertReport(postId, authorId, "RESOLVED", LocalDateTime.now().minusDays(1));
+        LocalDateTime cycle = LocalDateTime.now().minusDays(1).withNano(0);
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.update("UPDATE users SET deletion_cycle_started_at = ? WHERE id = ?", cycle, authorId);
+        jdbc.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, cycle_started_at, status, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?, 0)",
+                imageId, postId, authorId, path, cycle, now, now);
+        Long retentionId = jdbc.queryForObject("SELECT id FROM report_evidence_media_retention WHERE storage_path = ?", Long.class, path);
+        var preflightRead = new CountDownLatch(1);
+        var continueCleanup = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            Object result = evidenceRetention.findById(retentionId);
+            if (calls.getAndIncrement() == 0) {
+                preflightRead.countDown();
+                if (!continueCleanup.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("cleanup wait timed out");
+            }
+            return result;
+        }).when(evidenceRetention).findFirstByPostImageIdAndStatusNot(eq(imageId), any());
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var cleanup = executor.submit(() -> anonymize(authorId));
+            if (!preflightRead.await(10, TimeUnit.SECONDS)) {
+                cleanup.get(1, TimeUnit.SECONDS);
+                throw new AssertionError("Cleanup did not reach retention preflight");
+            }
+            jdbc.update("UPDATE report_evidence_media_retention SET status = 'DELETE_PENDING', version = version + 1 WHERE storage_path = ?", path);
+            continueCleanup.countDown();
+            assertThatThrownBy(() -> cleanup.get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalStateException.class);
+            assertThat(imageRowCount(postId)).isEqualTo(1);
+            assertThat(contentOf(postId)).isEqualTo("original");
+        } finally {
+            continueCleanup.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void deletedRetentionRowDoesNotAuthorizeClearingReportedImage() {
+        Long authorId = newUser();
+        Long postId = newPost(authorId, false);
+        String path = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Long imageId = insertLegacyImage(postId, path);
+        insertReport(postId, authorId, "RESOLVED", LocalDateTime.now().minusDays(1));
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.update("INSERT INTO report_evidence_media_retention (post_image_id, post_id, owner_user_id, storage_path, status, attempt_count, created_at, updated_at, version) VALUES (?, ?, ?, ?, 'DELETED', 0, ?, ?, 0)",
+                imageId, postId, authorId, path, now, now);
+
+        assertThat(anonymize(authorId)).isEqualTo(AccountDeletionContentService.Result.PURGE_PENDING);
+        assertThat(imageRowCount(postId)).isEqualTo(1);
+        assertThat(contentOf(postId)).isEqualTo("original");
+    }
+
+    @Test
+    void previouslyRegisteredSharedPathDoesNotEraseAnotherOwnersObligation() {
+        Long firstAuthor = newUser();
+        Long secondAuthor = newUser();
+        Long firstPost = newPost(firstAuthor, false);
+        Long secondPost = newPost(secondAuthor, false);
+        String path = "posts/shared/" + UUID.randomUUID() + ".webp";
+        insertLegacyImage(firstPost, path);
+        insertLegacyImage(secondPost, path);
+        insertReport(firstPost, firstAuthor, "RESOLVED", LocalDateTime.now().minusDays(2));
+        insertReport(secondPost, secondAuthor, "RESOLVED", LocalDateTime.now().minusDays(1));
+
+        var firstResult = anonymize(firstAuthor);
+        if (firstResult != AccountDeletionContentService.Result.COMPLETED) {
+            assertThat(firstResult).isEqualTo(AccountDeletionContentService.Result.PURGE_PENDING);
+            assertThat(imageRowCount(firstPost)).isEqualTo(1);
+            assertThat(imageRowCount(secondPost)).isEqualTo(1);
+            assertThat(contentOf(firstPost)).isEqualTo("original");
+            return;
+        }
+        var secondResult = anonymize(secondAuthor);
+        if (secondResult == AccountDeletionContentService.Result.COMPLETED) {
+            assertThat(jdbc.queryForList("SELECT post_id FROM report_evidence_media_retention WHERE storage_path = ?",
+                    Long.class, path)).contains(firstPost, secondPost);
+        } else {
+            assertThat(secondResult).isEqualTo(AccountDeletionContentService.Result.PURGE_PENDING);
+            assertThat(imageRowCount(secondPost)).isEqualTo(1);
+            assertThat(contentOf(secondPost)).isEqualTo("original");
+        }
+    }
+
+    @Test
     void activeUnreportedPostHoldsLegacyImagePathForLaterReconciliation() {
         Long authorId = newUser();
         Long postId = newPost(authorId, false);
@@ -436,7 +564,7 @@ class AccountDeletionModerationHoldIntegrationTest {
     /** Inserts a legacy image row with a database-generated id and returns that id. */
     private Long insertLegacyImage(Long postId, String storagePath) {
         jdbc.update("INSERT INTO post_images (post_id, storage_path, mime_type, bytes, is_thumbnail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                postId, storagePath, "image/webp", 1L, false, java.time.Instant.now());
+                postId, storagePath, "image/webp", 1L, false, java.sql.Timestamp.from(java.time.Instant.now()));
         return jdbc.queryForObject("SELECT id FROM post_images WHERE post_id = ? AND storage_path = ?",
                 Long.class, postId, storagePath);
     }

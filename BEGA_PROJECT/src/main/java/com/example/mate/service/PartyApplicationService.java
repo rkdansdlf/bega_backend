@@ -5,6 +5,7 @@ import com.example.common.readonly.ReadOnlyVerificationPolicy;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.service.UserService;
 import com.example.common.exception.AuthenticationRequiredException;
+import com.example.common.exception.BadRequestBusinessException;
 import com.example.kbo.service.TicketVerificationTokenStore;
 import com.example.kbo.util.TicketTeamNormalizer;
 import com.example.mate.dto.PartyApplicationDTO;
@@ -34,6 +35,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 
 import java.security.Principal;
 import java.time.Instant;
@@ -294,21 +299,28 @@ public class PartyApplicationService {
 
     // 파티별 신청 목록 조회
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getApplicationsByPartyId(Long partyId, Principal principal) {
-        return getApplicationsByPartyId(partyId, resolveUserId(principal));
+    public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Principal principal) {
+        return getApplicationsByPartyId(partyId, resolveUserId(principal), defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getApplicationsByPartyId(Long partyId, Long userId) {
+    public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Principal principal, Pageable pageable) {
+        return getApplicationsByPartyId(partyId, resolveUserId(principal), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Long userId) {
+        return getApplicationsByPartyId(partyId, userId, defaultApplicationPageable());
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Long userId, Pageable pageable) {
         Long requesterId = requireUserId(userId);
         Party party = requireHostedParty(partyId, requesterId);
 
-        List<PartyApplicationDTO.Response> responses = Objects
-                .requireNonNull(applicationRepository.findByPartyId(party.getId()).stream()
-                        .map(this::toResponse)
-                        .collect(Collectors.toList()));
-        paymentTransactionService.enrichResponses(responses);
-        return responses;
+        Page<PartyApplication> applications = applicationRepository.findByPartyId(
+                party.getId(), requireBoundedPageable(pageable));
+        return toPageResponse(applications, true);
     }
 
     // 특정 파티에 대한 내 신청 단건 조회
@@ -329,64 +341,99 @@ public class PartyApplicationService {
 
     // 신청자별 신청 목록 조회
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getApplicationsByApplicantId(Long applicantId) {
-        return Objects.requireNonNull(applicationRepository.findByApplicantId(applicantId).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList()));
+    private PartyApplicationDTO.PageResponse getApplicationsByApplicantId(Long applicantId, Pageable pageable) {
+        return toPageResponse(applicationRepository.findByApplicantId(
+                applicantId, requireBoundedPageable(pageable)), false);
     }
 
     // 내 신청 목록 조회 (Principal 기반)
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getMyApplications(Principal principal) {
-        return getMyApplications(resolveUserId(principal));
+    public PartyApplicationDTO.PageResponse getMyApplications(Principal principal) {
+        return getMyApplications(resolveUserId(principal), defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getMyApplications(Long userId) {
-        return Objects.requireNonNull(getApplicationsByApplicantId(requireUserId(userId)));
+    public PartyApplicationDTO.PageResponse getMyApplications(Principal principal, Pageable pageable) {
+        return getMyApplications(resolveUserId(principal), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getMyApplications(Long userId) {
+        return getMyApplications(userId, defaultApplicationPageable());
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getMyApplications(Long userId, Pageable pageable) {
+        return getApplicationsByApplicantId(requireUserId(userId), pageable);
     }
 
     // 대기중인 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getPendingApplications(Long partyId, Principal principal) {
-        return getPendingApplications(partyId, resolveUserId(principal));
+    public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Principal principal) {
+        return getPendingApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getPendingApplications(Long partyId, Long userId) {
+    public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Principal principal, Pageable pageable) {
+        return getPendingApplications(partyId, resolveUserId(principal), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Long userId) {
+        return getPendingApplications(partyId, userId, defaultApplicationPageable());
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Long userId, Pageable pageable) {
         Party party = requireHostedParty(partyId, requireUserId(userId));
-        return Objects.requireNonNull(
-                applicationRepository.findByPartyIdAndIsApprovedFalseAndIsRejectedFalse(party.getId()).stream()
-                        .map(this::toResponse)
-                        .collect(Collectors.toList()));
+        return toPageResponse(applicationRepository.findByPartyIdAndIsApprovedFalseAndIsRejectedFalse(
+                party.getId(), requireBoundedPageable(pageable)), false);
     }
 
     // 승인된 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getApprovedApplications(Long partyId, Principal principal) {
-        return getApprovedApplications(partyId, resolveUserId(principal));
+    public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Principal principal) {
+        return getApprovedApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getApprovedApplications(Long partyId, Long userId) {
+    public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Principal principal, Pageable pageable) {
+        return getApprovedApplications(partyId, resolveUserId(principal), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Long userId) {
+        return getApprovedApplications(partyId, userId, defaultApplicationPageable());
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Long userId, Pageable pageable) {
         Party party = requireHostedParty(partyId, requireUserId(userId));
-        return Objects.requireNonNull(applicationRepository.findByPartyIdAndIsApprovedTrue(party.getId()).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList()));
+        return toPageResponse(applicationRepository.findByPartyIdAndIsApprovedTrue(
+                party.getId(), requireBoundedPageable(pageable)), false);
     }
 
     // 거절된 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getRejectedApplications(Long partyId, Principal principal) {
-        return getRejectedApplications(partyId, resolveUserId(principal));
+    public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Principal principal) {
+        return getRejectedApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
-    public List<PartyApplicationDTO.Response> getRejectedApplications(Long partyId, Long userId) {
+    public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Principal principal, Pageable pageable) {
+        return getRejectedApplications(partyId, resolveUserId(principal), pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Long userId) {
+        return getRejectedApplications(partyId, userId, defaultApplicationPageable());
+    }
+
+    @Transactional(readOnly = true)
+    public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Long userId, Pageable pageable) {
         Party party = requireHostedParty(partyId, requireUserId(userId));
-        return Objects.requireNonNull(applicationRepository.findByPartyIdAndIsRejectedTrue(party.getId()).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList()));
+        return toPageResponse(applicationRepository.findByPartyIdAndIsRejectedTrue(
+                party.getId(), requireBoundedPageable(pageable)), false);
     }
 
     // 신청 승인
@@ -965,6 +1012,42 @@ public class PartyApplicationService {
             response.setApplicantHandle(resolveUserHandle(application.getApplicantId()));
         }
         return response;
+    }
+
+    private Pageable defaultApplicationPageable() {
+        return PageRequest.of(0, 30, Sort.by(Sort.Order.desc("id")));
+    }
+
+    private Pageable requireBoundedPageable(Pageable pageable) {
+        if (pageable == null || pageable.isUnpaged()
+                || pageable.getPageNumber() < 0
+                || pageable.getPageSize() < 1
+                || pageable.getPageSize() > 100) {
+            throw new BadRequestBusinessException("INVALID_APPLICATION_PAGE", "page는 0 이상, size는 1~100 범위여야 합니다.");
+        }
+        return PageRequest.of(
+                pageable.getPageNumber(),
+                pageable.getPageSize(),
+                Sort.by(Sort.Order.desc("id")));
+    }
+
+    private PartyApplicationDTO.PageResponse toPageResponse(
+            Page<PartyApplication> applicationPage,
+            boolean enrichPayments) {
+        List<PartyApplicationDTO.Response> responses = applicationPage.getContent().stream()
+                .map(this::toResponse)
+                .collect(Collectors.toList());
+        if (enrichPayments) {
+            paymentTransactionService.enrichResponses(responses);
+        }
+        return PartyApplicationDTO.PageResponse.builder()
+                .content(responses)
+                .number(applicationPage.getNumber())
+                .size(applicationPage.getSize())
+                .totalElements(applicationPage.getTotalElements())
+                .totalPages(applicationPage.getTotalPages())
+                .last(applicationPage.isLast())
+                .build();
     }
 
     private String resolveUserHandle(Long userId) {

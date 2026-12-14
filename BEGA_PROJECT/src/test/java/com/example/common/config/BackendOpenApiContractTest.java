@@ -12,6 +12,7 @@ import com.example.BegaDiary.Entity.SeatViewPhoto.ModerationStatus;
 import com.example.BegaDiary.Entity.SeatViewPhoto.SourceType;
 import com.example.BegaDiary.Repository.SeatViewPhotoRepository;
 import com.example.cheerboard.storage.service.ImageService;
+import com.example.common.ratelimit.RateLimitService;
 import com.example.media.entity.MediaAsset;
 import com.example.media.entity.MediaAssetLink;
 import com.example.media.entity.MediaAssetStatus;
@@ -45,6 +46,9 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.core.context.SecurityContextHolder;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import reactor.core.publisher.Mono;
@@ -109,6 +113,9 @@ class BackendOpenApiContractTest {
     @MockitoBean
     private ImageService imageService;
 
+    @MockitoBean
+    private RateLimitService rateLimitService;
+
     @Test
     @Transactional
     void standaloneSeatViewCanBeStoredAndReadByPublicAndAdminQueries() {
@@ -164,6 +171,7 @@ class BackendOpenApiContractTest {
 
     @Test
     void publicSeatViewGalleryCanBeReadWithoutAuthenticationThroughSecurityFilterChain() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(true);
         MockMvc securedMockMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
                 .webAppContextSetup(webApplicationContext)
                 .addFilters(securityFilterChain)
@@ -285,6 +293,125 @@ class BackendOpenApiContractTest {
 
         assertThat(seatViewPhotoRepository.count()).isEqualTo(seatViewCountBefore);
         assertThat(mediaAssetLinkRepository.findById(otherUsersAsset.getId())).isEmpty();
+    }
+
+    @Test
+    void publicSeatViewLimitMatchesRuntimeAndSavedContract() throws Exception {
+        String json = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode runtime = objectMapper.readTree(json).path("paths").path("/api/diary/seat-views").path("get").path("parameters");
+        JsonNode saved = objectMapper.readTree(Files.readString(CONTRACT_PATH)).path("paths")
+                .path("/api/diary/seat-views").path("get").path("parameters");
+        JsonNode runtimeLimit = java.util.stream.StreamSupport.stream(runtime.spliterator(), false)
+                .filter(node -> "limit".equals(node.path("name").asText())).findFirst().orElseThrow();
+        JsonNode savedLimit = java.util.stream.StreamSupport.stream(saved.spliterator(), false)
+                .filter(node -> "limit".equals(node.path("name").asText())).findFirst().orElseThrow();
+        assertThat(runtimeLimit.path("schema").path("minimum").asInt()).isEqualTo(1);
+        assertThat(runtimeLimit.path("schema").path("maximum").asInt()).isEqualTo(100);
+        assertThat(runtimeLimit.path("schema").path("default").asInt()).isEqualTo(9);
+        assertThat(normalize(runtimeLimit)).isEqualTo(normalize(savedLimit));
+    }
+
+    @Test
+    void partyApplicationListEndpointsExposePagedSuccessResponses() throws Exception {
+        String json = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        JsonNode runtime = objectMapper.readTree(json);
+
+        for (String path : List.of(
+                "/api/applications/my",
+                "/api/applications/party/{partyId}",
+                "/api/applications/party/{partyId}/pending",
+                "/api/applications/party/{partyId}/approved",
+                "/api/applications/party/{partyId}/rejected")) {
+            String responseSchema = runtime.path("paths").path(path).path("get")
+                    .path("responses").path("200").path("content").path("*/*")
+                    .path("schema").path("$ref").asText();
+            assertThat(responseSchema)
+                    .as("200 response schema for GET %s", path)
+                    .isEqualTo("#/components/schemas/MateApplicationPageResponse");
+        }
+    }
+
+    @Test
+    void cheerPostBodyLimitIsPublishedForCreateAndUpdate() throws Exception {
+        String json = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        JsonNode runtime = objectMapper.readTree(json);
+        JsonNode committed = objectMapper.readTree(Files.readString(CONTRACT_PATH));
+
+        for (var operation : List.of(
+                Map.entry("/api/cheer/posts", "post"),
+                Map.entry("/api/cheer/posts/{id}", "put"))) {
+            JsonNode runtimeResponse = runtime.path("paths").path(operation.getKey()).path(operation.getValue())
+                    .path("responses").path("413");
+            JsonNode committedResponse = committed.path("paths").path(operation.getKey()).path(operation.getValue())
+                    .path("responses").path("413");
+
+            assertThat(runtimeResponse.isMissingNode()).isFalse();
+            assertThat(runtimeResponse.path("description").asText()).isEqualTo("요청 본문이 64KiB를 초과함");
+            assertThat(runtimeResponse.path("content").path("*/*").path("schema").path("$ref").asText())
+                    .isEqualTo("#/components/schemas/ApiResponse");
+            assertThat(normalize(runtimeResponse)).isEqualTo(normalize(committedResponse));
+        }
+    }
+
+    @Test
+    void publicPartyListEndpointsPublishPagingAndRateLimitContracts() throws Exception {
+        String runtimeJson = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode runtime = objectMapper.readTree(runtimeJson);
+        JsonNode committed = objectMapper.readTree(Files.readString(CONTRACT_PATH));
+        String endpointsMarkdown = Files.readString(ENDPOINTS_PATH);
+
+        for (String path : List.of(
+                "/api/parties/status/{status}",
+                "/api/parties/profile/{handle}",
+                "/api/parties/search",
+                "/api/parties/upcoming")) {
+            JsonNode operation = runtime.path("paths").path(path).path("get");
+            assertThat(operation.path("responses").path("200").path("content").path("*/*")
+                    .path("schema").path("$ref").asText())
+                    .withFailMessage("Unexpected runtime response contract for %s: %s", path, operation.toPrettyString())
+                    .isEqualTo("#/components/schemas/PagedModelMatePartyPublicResponse");
+            assertThat(operation.path("responses").path("429").isMissingNode()).isFalse();
+            assertThat(operation.path("responses").path("429").path("content").path("*/*")
+                    .path("schema").path("$ref").asText())
+                    .isEqualTo("#/components/schemas/ApiResponse");
+            assertThat(operation.path("responses").path("429").path("headers").path("Retry-After")
+                    .path("schema").path("type").asText()).isEqualTo("string");
+            assertThat(operation.path("parameters").findValuesAsText("name"))
+                    .contains("page", "size");
+            assertThat(operation).isEqualTo(committed.path("paths").path(path).path("get"));
+
+            String marker = "### GET `" + path + "`";
+            int start = endpointsMarkdown.indexOf(marker);
+            assertThat(start).as("OpenAPI Markdown operation %s", path).isNotNegative();
+            int next = endpointsMarkdown.indexOf("\n### GET ", start + marker.length());
+            String section = endpointsMarkdown.substring(start, next < 0 ? endpointsMarkdown.length() : next);
+            assertThat(section).contains(
+                    "`page`", "`size`", "PagedModelMatePartyPublicResponse", "Response `429`",
+                    "Retry-After", "ApiResponse");
+        }
+
+        JsonNode searchOperation = runtime.path("paths").path("/api/parties/search").path("get");
+        assertThat(searchOperation.path("responses").path("400").isMissingNode()).isFalse();
+        assertThat(searchOperation.path("responses").path("400").path("content").path("*/*")
+                .path("schema").path("$ref").asText())
+                .isEqualTo("#/components/schemas/ApiResponse");
+        String searchSection = endpointsMarkdown.substring(
+                endpointsMarkdown.indexOf("### GET `/api/parties/search`"),
+                endpointsMarkdown.indexOf("\n### GET ", endpointsMarkdown.indexOf("### GET `/api/parties/search`") + 1));
+        assertThat(searchSection).contains("Response `400`", "ApiResponse");
     }
 
     @Test

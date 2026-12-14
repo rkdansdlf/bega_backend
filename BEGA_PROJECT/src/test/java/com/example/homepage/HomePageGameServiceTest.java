@@ -8,6 +8,7 @@ import com.example.kbo.service.LeagueStageResolver;
 import com.example.kbo.validation.BaseballDataIntegrityGuard;
 import com.example.kbo.validation.ManualBaseballDataMissingItem;
 import com.example.kbo.validation.ManualBaseballDataRequest;
+import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,14 +16,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import javax.sql.DataSource;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -50,6 +56,14 @@ class HomePageGameServiceTest {
     @Mock
     private BaseballDataIntegrityGuard baseballDataIntegrityGuard;
 
+    /**
+     * 2026-05-20T00:30+09:00 == 2026-05-19T15:30Z. UTC 기준으로는 아직 전날이므로
+     * 쿼리에 KST 날짜(2026-05-20)가 바인딩되는지 확인할 수 있다. Clock 존을 UTC로 둬서 존 변환까지 검증한다.
+     */
+    private static final Clock KST_EARLY_MORNING_CLOCK =
+            Clock.fixed(Instant.parse("2026-05-19T15:30:00Z"), ZoneOffset.UTC);
+    private static final LocalDate TODAY_KST = LocalDate.of(2026, 5, 20);
+
     private HomePageGameService homePageGameService;
 
     @BeforeEach
@@ -62,6 +76,7 @@ class HomePageGameServiceTest {
                 leagueStageResolver,
                 baseballDataIntegrityGuard
         );
+        homePageGameService.setClock(KST_EARLY_MORNING_CLOCK);
     }
 
     @Test
@@ -125,12 +140,49 @@ class HomePageGameServiceTest {
     }
 
     @Test
+    void getLeagueStartDatesRequiresManualDataWhenRegularSeasonEvidenceIsMissing() {
+        assertThatThrownBy(homePageGameService::getLeagueStartDates)
+                .isInstanceOfSatisfying(ManualBaseballDataRequiredException.class, exception -> {
+                    assertThat(exception.getCode()).isEqualTo("MANUAL_BASEBALL_DATA_REQUIRED");
+                    assertThat(exception.getData()).isInstanceOfSatisfying(ManualBaseballDataRequest.class, request -> {
+                        assertThat(request.blocking()).isTrue();
+                        assertThat(request.missingItems()).isNotEmpty();
+                        assertThat(request.operatorMessage()).contains(String.valueOf(LocalDate.now().getYear()));
+                    });
+                });
+        verifyNoInteractions(stadiumDataSource);
+    }
+
+    @Test
+    void getLeagueStartDatesKeepsOptionalLeagueStartsNullable() {
+        int seasonYear = LocalDate.now().getYear();
+        when(gameRepository.findConfiguredStartDateByTypeFromSeasonYear(0, seasonYear))
+                .thenReturn(Optional.of(LocalDate.of(seasonYear, 3, 28)));
+
+        LeagueStartDatesDto startDates = homePageGameService.getLeagueStartDates();
+
+        assertThat(startDates.getRegularSeasonStart()).isEqualTo(seasonYear + "-03-28");
+        assertThat(startDates.getPostseasonStart()).isNull();
+        assertThat(startDates.getKoreanSeriesStart()).isNull();
+    }
+
+    @Test
+    void getTeamRankingsDoesNotHideRecentFormDatabaseFailure() {
+        DataAccessResourceFailureException failure = new DataAccessResourceFailureException("database unavailable");
+        when(gameRepository.findRecentFormBySeasonAndTeams(
+                2026, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 1, 1), TODAY_KST)).thenThrow(failure);
+
+        assertThatThrownBy(() -> homePageGameService.getTeamRankings(2026)).isSameAs(failure);
+    }
+
+    @Test
     @DisplayName("팀 순위 조회는 fast season range 쿼리를 우선 사용한다")
     void getTeamRankingsUsesFastSeasonRangeQuery() {
         when(gameRepository.findTeamRankingsBySeasonFast(
                 2026,
                 LocalDate.of(2026, 1, 1),
-                LocalDate.of(2027, 1, 1)))
+                LocalDate.of(2027, 1, 1),
+                TODAY_KST))
                 .thenReturn(List.<Object[]>of(new Object[] {
                         1,
                         "LG",
@@ -155,7 +207,7 @@ class HomePageGameServiceTest {
         assertThat(rankings.get(0).getWinRate()).isEqualTo("0.615");
         assertThat(rankings.get(0).getGames()).isEqualTo(132);
         assertThat(rankings.get(0).getGamesBehind()).isEqualTo(0.0);
-        verify(gameRepository, never()).findTeamRankingsBySeasonFallback(2026);
+        verify(gameRepository, never()).findTeamRankingsBySeasonFallback(2026, TODAY_KST);
     }
 
     @Test
@@ -164,9 +216,10 @@ class HomePageGameServiceTest {
         when(gameRepository.findTeamRankingsBySeasonFast(
                 2025,
                 LocalDate.of(2025, 1, 1),
-                LocalDate.of(2026, 1, 1)))
+                LocalDate.of(2026, 1, 1),
+                TODAY_KST))
                 .thenReturn(List.of());
-        when(gameRepository.findTeamRankingsBySeasonFallback(2025))
+        when(gameRepository.findTeamRankingsBySeasonFallback(2025, TODAY_KST))
                 .thenReturn(List.<Object[]>of(new Object[] {
                         2,
                         "KT",
@@ -185,7 +238,7 @@ class HomePageGameServiceTest {
         assertThat(rankings.get(0).getRank()).isEqualTo(2);
         assertThat(rankings.get(0).getTeamId()).isEqualTo("KT");
         assertThat(rankings.get(0).getGamesBehind()).isEqualTo(4.5);
-        verify(gameRepository).findTeamRankingsBySeasonFallback(2025);
+        verify(gameRepository).findTeamRankingsBySeasonFallback(2025, TODAY_KST);
     }
 
     @Test
@@ -406,6 +459,36 @@ class HomePageGameServiceTest {
 
         assertThat(games).hasSize(1);
         assertThat(games.get(0).getTime()).isEqualTo("14:00");
+    }
+
+    @Test
+    @DisplayName("UNRESOLVED_MISSING 경기는 정상 반환되며 한국어 상태 라벨 '결과 확인 중'을 제공한다")
+    void getGamesByDate_mapsUnresolvedMissingToResultCheckingLabel() {
+        LocalDate date = TODAY_KST.minusDays(2);
+        MatchRangeProjection game = projection(
+                "20260403LGKT0",
+                date,
+                "잠실",
+                "LG",
+                "KT",
+                null,
+                null,
+                date.getYear(),
+                0,
+                "UNRESOLVED_MISSING",
+                LocalTime.of(18, 30));
+
+        when(homePageTeamRepository.findAll()).thenReturn(List.of());
+        when(gameRepository.findCanonicalRangeProjectionByGameDate(eq(date), anyList()))
+                .thenReturn(List.of(game));
+
+        List<HomePageGameDto> games = homePageGameService.getGamesByDate(date);
+
+        assertThat(games).hasSize(1);
+        assertThat(games.get(0).getGameStatus()).isEqualTo("UNRESOLVED_MISSING");
+        assertThat(games.get(0).getGameStatusKr()).isEqualTo("결과 확인 중");
+        assertThat(games.get(0).getHomeScore()).isNull();
+        assertThat(games.get(0).getAwayScore()).isNull();
     }
 
     @Test

@@ -406,7 +406,10 @@ public class AiProxyService {
                 cachedClientBaseUrl = aiServiceUrl;
                 return built;
             } catch (IllegalArgumentException e) {
-                log.error("AI service URL is invalid. url={}", aiServiceUrl, e);
+                log.error(
+                        "AI service URL is invalid. target={} error_type={}",
+                        aiServiceSettings.sanitizedServiceTarget(),
+                        e.getClass().getSimpleName());
                 throw new AiProxyException(HttpStatus.SERVICE_UNAVAILABLE, "AI_SERVICE_URL_INVALID", "AI 서비스 주소 설정이 올바르지 않습니다.");
             }
         }
@@ -434,12 +437,10 @@ public class AiProxyService {
     private AiProxyException mapRequestFailure(String uri, WebClientRequestException e) {
         Throwable rootCause = rootCause(e);
         log.error(
-                "AI upstream connection failed. uri={} target={} causeClass={} causeMessage={}",
+                "AI upstream connection failed. uri={} target={} causeClass={}",
                 uri,
                 aiServiceSettings.sanitizedServiceTarget(),
-                rootCause.getClass().getName(),
-                rootCause.getMessage(),
-                e);
+                rootCause.getClass().getSimpleName());
         return new AiProxyException(HttpStatus.BAD_GATEWAY, "AI_UPSTREAM_CONNECTION_FAILED", "AI 서비스 연결에 실패했습니다.");
     }
 
@@ -453,7 +454,11 @@ public class AiProxyService {
 
     private RuntimeException mapBlockingFailure(String uri, Duration timeout, IllegalStateException e) {
         if (e.getMessage() != null && e.getMessage().contains("Timeout on blocking read")) {
-            log.error("AI upstream request timed out. uri={} timeout={}ms", uri, timeout.toMillis(), e);
+            log.error(
+                    "AI upstream request timed out. uri={} timeout={}ms error_type={}",
+                    uri,
+                    timeout.toMillis(),
+                    e.getClass().getSimpleName());
             return new AiProxyException(HttpStatus.GATEWAY_TIMEOUT, "AI_UPSTREAM_TIMEOUT", "AI 응답 시간이 초과되었습니다.");
         }
         return e;

@@ -117,6 +117,8 @@ public class ImageService {
     private final PlatformTransactionManager transactionManager;
     private final MediaAssetRepository mediaAssetRepository;
     private final MediaAssetLinkRepository mediaAssetLinkRepository;
+    private final CheerPostPurgeReferenceGuard purgeReferenceGuard;
+    private final com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService;
     private volatile ExecutorService imageUploadExecutor;
     private volatile MeterRegistry imageUploadMeterRegistry = Metrics.globalRegistry;
     private volatile boolean imageUploadExecutorMetricsRegistered;
@@ -578,7 +580,7 @@ public class ImageService {
             Long postId = Objects.requireNonNull(initialImage.getPost().getId());
 
             // Reject unauthorized requests before taking the post lock, then recheck against the locked row.
-            permissionValidator.validateOwnerOrAdmin(me, initialImage.getPost().getAuthor(), "이미지 삭제");
+            rejectUnauthorizedBeforeLock(me, initialImage, "이미지 삭제");
             String initialPath = initialImage.getStoragePath();
             Long initialAuthorId = initialImage.getPost().getAuthor().getId();
             CheerIndividualMediaDeletion.Candidate candidate = MediaDomain.CHEER.isManagedPath(initialPath)
@@ -685,6 +687,34 @@ public class ImageService {
         if (images.isEmpty()) {
             log.debug("삭제할 이미지가 없습니다.");
             return true;
+        }
+
+        // Check the whole batch before deleting anything, so a shared object leaves the post retryable.
+        for (PostImage image : images) {
+            // Other media writers are not yet serialized with post storage deletion.
+            if (com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                    config.getCheerBucket(), image.getStoragePath(), "diary/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "media/diary/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "chat/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "media/chat/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "profiles/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "media/profile/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "media/profile-feed/")
+                    || com.example.cheerboard.storage.strategy.StorageObjectKey.isWithinResolvedPrefix(
+                            config.getCheerBucket(), image.getStoragePath(), "media/seat-view/")) {
+                log.warn("공유 가능 이미지의 정리를 연기합니다: postId={}", postId);
+                return false;
+            }
+            if (purgeReferenceGuard.hasOtherReferences(postId, image.getStoragePath())) {
+                log.warn("게시글 이미지가 다른 참조에서 사용 중입니다. 정리를 연기합니다: postId={}", postId);
+                return false;
+            }
         }
 
         boolean allSuccess = true;
@@ -801,7 +831,7 @@ public class ImageService {
                     // Dimensions are not recorded on this upload path.
                     .declaredWidth(0)
                     .declaredHeight(0)
-                    .stagingObjectKey("staging/cheer-upload/" + UUID.randomUUID())
+                    .stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
                     .objectKey(res.path())
                     .storedContentType(res.info().getContentType())
                     .storedBytes(res.info().getSize())
@@ -1003,23 +1033,8 @@ public class ImageService {
                             // 이미지 압축 및 WebP 변환
                             var processed = imageUtil.process(file, "diary");
 
-                            String fileName = UUID.randomUUID() + "." + processed.getExtension();
-                            String storagePath = String.format("diary/%d/%d/%s",
-                                    Objects.requireNonNull(userId).longValue(),
-                                    Objects.requireNonNull(diaryId).longValue(),
-                                    fileName);
-
-                            log.debug("다이어리 이미지 처리 완료: {}, {}bytes", storagePath, processed.getSize());
-
-                            // 스토리지 업로드
-                            String uploadedPath = storageStrategy.uploadBytes(
-                                    processed.getBytes(),
-                                    processed.getContentType(),
-                                    config.getDiaryBucket(),
-                                    storagePath)
-                                    .block();
-
-                            return uploadedPath;
+                            Objects.requireNonNull(diaryId, "diaryId");
+                            return diaryDirectMediaUploadService.upload(Objects.requireNonNull(userId), processed);
                         } catch (Exception e) {
                             throw new RuntimeException("다이어리 이미지 업로드 실패: " + file.getOriginalFilename(), e);
                         }
@@ -1127,7 +1142,10 @@ public class ImageService {
             return Mono.empty();
         }
 
-        List<Mono<Void>> deleteMonos = storagePaths.stream()
+        boolean hasUnverifiedObject = storagePaths.stream().filter(StringUtils::hasText)
+                .anyMatch(path -> !StringUtils.hasText(config.getDiaryBucket()) || isHttpUrl(path.strip())
+                        || !StringUtils.hasText(normalizeDiaryStoragePath(path)));
+        boolean hasLegacyObject = storagePaths.stream()
                 .filter(path -> !mayBeManagedDiaryObject(path))
                 .map(this::normalizeDiaryStoragePath)
                 .filter(StringUtils::hasText)
@@ -1136,16 +1154,12 @@ public class ImageService {
                 .filter(path -> !mayBeManagedDiaryObject(path))
                 // Managed assets are reclaimed only after their links and seat-view references are rechecked.
                 .filter(path -> !MediaDomain.DIARY.isManagedPath(path))
-                .filter(path -> canReadDiaryKey(path, ownerUserId, diaryId))
-                .map(path -> storageStrategy.delete(config.getDiaryBucket(), path)
-                        .doOnSuccess(v -> log.info("다이어리 이미지 삭제 성공: path={}", path))
-                        .doOnError(err -> log.error("다이어리 이미지 삭제 실패: path={}, error={}",
-                                path, err.getMessage())))
-                .toList();
-
-        return Mono.when(deleteMonos)
-                .doOnSuccess(v -> log.info("다이어리 이미지 삭제 완료: 총 {}개", storagePaths.size()))
-                .doOnError(err -> log.error("다이어리 이미지 삭제 중 오류 발생: error={}", err.getMessage()));
+                .findAny().isPresent();
+        if (hasLegacyObject || hasUnverifiedObject) {
+            return Mono.error(new com.example.common.exception.ConflictBusinessException(
+                    "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "확인이 필요한 이미지가 있어 현재 직관일지를 삭제할 수 없습니다."));
+        }
+        return Mono.empty();
     }
 
     private boolean mayBeManagedDiaryObject(String pathOrUrl) {
@@ -1153,6 +1167,18 @@ public class ImageService {
         String bucket = config.getDiaryBucket();
         if (!StringUtils.hasText(bucket)) return true;
         return StorageObjectKey.isWithinResolvedPrefix(bucket, pathOrUrl, "media/diary/");
+    }
+
+    /** Only unambiguous storage keys can establish that a photo reference is unchanged. */
+    public boolean sameDiaryStorageObject(String first, String second) {
+        String bucket = config.getDiaryBucket();
+        if (!StringUtils.hasText(bucket) || !StringUtils.hasText(first) || !StringUtils.hasText(second)) return false;
+        try {
+            return com.example.cheerboard.storage.strategy.StorageObjectIdentity.of(bucket, bucket, first)
+                    .equals(com.example.cheerboard.storage.strategy.StorageObjectIdentity.of(bucket, bucket, second));
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     /**

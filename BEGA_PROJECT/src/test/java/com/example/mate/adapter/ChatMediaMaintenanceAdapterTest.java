@@ -30,7 +30,7 @@ class ChatMediaMaintenanceAdapterTest {
                 .imageUrl("chat/24/legacy.png")
                 .build();
         when(repository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(message)));
-        ChatMediaMaintenanceAdapter adapter = new ChatMediaMaintenanceAdapter(repository, chatImageService);
+        ChatMediaMaintenanceAdapter adapter = new ChatMediaMaintenanceAdapter(repository, chatImageService, org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
 
         ChatMediaReferenceBatch batch = adapter.loadBatch(0, 100);
 
@@ -58,7 +58,7 @@ class ChatMediaMaintenanceAdapterTest {
         when(chatImageService.normalizeChatStoragePath("legacy"))
                 .thenReturn("media/chat/24/70.webp");
         when(repository.findById(101L)).thenReturn(Optional.of(message));
-        ChatMediaMaintenanceAdapter adapter = new ChatMediaMaintenanceAdapter(repository, chatImageService);
+        ChatMediaMaintenanceAdapter adapter = new ChatMediaMaintenanceAdapter(repository, chatImageService, org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
 
         String normalized = adapter.normalizeStoragePath("legacy");
         adapter.updateImageReference(101L, normalized);

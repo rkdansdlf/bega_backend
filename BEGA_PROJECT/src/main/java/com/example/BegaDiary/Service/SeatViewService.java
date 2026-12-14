@@ -50,6 +50,7 @@ public class SeatViewService {
     private static final int ADMIN_MEMO_MAX_LENGTH = 1000;
     private static final int AUTHENTICATED_PREVIEW_URL_TTL_SECONDS = 300;
     private static final int ADMIN_SEAT_VIEW_PAGE_SIZE_MAX = 100;
+    private static final int PUBLIC_SEAT_VIEW_LIMIT_MAX = 100;
     private static final Set<String> ALLOWED_TAGS = Set.of(
             "탁 트임", "응원석 가까움", "그늘", "비/햇빛 가림", "통로 가까움", "화장실 가까움",
             "매점 가까움", "전광판 잘 보임", "포수 뒤", "외야 뷰", "가성비", "아이와 보기 좋음");
@@ -160,8 +161,8 @@ public class SeatViewService {
     }
 
     public List<SeatViewPhotoDto> getPublicSeatViews(String stadium, String section, int limit) {
-        int safeLimit = Math.max(1, limit);
-        Pageable pageable = PageRequest.of(0, safeLimit);
+        validatePublicSeatViewLimit(limit);
+        Pageable pageable = PageRequest.of(0, limit);
 
         List<SeatViewPhoto> approved = seatViewPhotoRepository.findApprovedPublicSeatViews(
                 stadium,
@@ -170,7 +171,13 @@ public class SeatViewService {
                 ClassificationLabel.SEAT_VIEW,
                 pageable);
 
-        return toPublicDtos(approved, safeLimit);
+        return toPublicDtos(approved, limit);
+    }
+
+    public static void validatePublicSeatViewLimit(int limit) {
+        if (limit < 1 || limit > PUBLIC_SEAT_VIEW_LIMIT_MAX) {
+            throw new IllegalArgumentException("시야뷰 조회 개수는 1부터 100까지 허용됩니다.");
+        }
     }
 
     public Page<AdminSeatViewDto> getAdminSeatViews(
@@ -508,7 +515,7 @@ public class SeatViewService {
             List<MultipartFile> images,
             List<String> storagePaths,
             List<SourceType> sourceTypes) {
-        List<SeatViewPhoto> savedCandidates = new ArrayList<>();
+        List<SeatViewPhoto> candidates = new ArrayList<>();
         for (int index = 0; index < images.size(); index++) {
             MultipartFile image = images.get(index);
             String storagePath = storagePaths.get(index);
@@ -539,9 +546,10 @@ public class SeatViewService {
                 }
             }
 
-            savedCandidates.add(seatViewPhotoRepository.save(candidate));
+            candidates.add(candidate);
         }
-
+        mediaLinkService.lockDiaryAssetsForSeatView(userId, storagePaths);
+        List<SeatViewPhoto> savedCandidates = candidates.stream().map(seatViewPhotoRepository::save).toList();
         return toCandidateDtos(savedCandidates);
     }
 
