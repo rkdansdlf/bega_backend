@@ -256,12 +256,13 @@ public class EmailService {
     }
 
     private void sendSignupVerificationEmailNow(String toEmail, String rawToken, long ttlMinutes) {
+        // 토큰은 쿼리가 아니라 프래그먼트(#token=)로 싣는다. 프래그먼트는 브라우저가 서버로 보내지 않아
+        // 서버/프록시 로그와 Referer 에 토큰이 남지 않는다. 비밀번호 재설정·계정 삭제 복구 링크와 같은 방식이다.
         String verificationLink = UriComponentsBuilder.fromUriString(frontendUrl)
                 .path("/signup/verify-email")
-                .queryParam("token", rawToken)
                 .build()
                 .encode()
-                .toUriString();
+                .toUriString() + "#token=" + UriUtils.encode(rawToken, StandardCharsets.UTF_8);
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(toEmail);
         message.setSubject("[BEGA] 회원가입 이메일 인증");

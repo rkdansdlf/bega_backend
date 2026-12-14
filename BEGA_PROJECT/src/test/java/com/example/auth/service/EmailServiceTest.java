@@ -306,7 +306,8 @@ class EmailServiceTest {
             verify(mailSender).send(messageCaptor.capture());
             assertThat(messageCaptor.getValue().getTo()).containsExactly("signup@example.test");
             assertThat(messageCaptor.getValue().getText())
-                    .contains("https://frontend.test/signup/verify-email?token=" + rawToken)
+                    .contains("https://frontend.test/signup/verify-email#token=" + rawToken)
+                    .doesNotContain("?token=")
                     .contains("24시간");
         } finally {
             storage.close();
@@ -368,6 +369,23 @@ class EmailServiceTest {
         assertThat(messageCaptor.getValue().getText())
                 .contains("/password/reset/confirm#token=token%2Bwith%26reserved%3Dchars")
                 .doesNotContain("?token=");
+    }
+
+    @Test
+    void signupVerificationEmailPutsEncodedTokenInFragmentNotQuery() {
+        // 토큰이 URL 프래그먼트에 있으면 브라우저가 서버로 보내지 않아 서버 로그·Referer 에 남지 않는다.
+        // 재설정(#token=)과 계정 삭제 복구 링크와 같은 방식으로 맞춘다.
+        EmailService emailService = createEnabledEmailService(objectProvider(null));
+        String protectedToken = tokenCipher().encrypt(
+                EmailJobTokenCipher.Purpose.EMAIL_VERIFICATION, "token+with&reserved=chars");
+        ArgumentCaptor<SimpleMailMessage> messageCaptor = ArgumentCaptor.forClass(SimpleMailMessage.class);
+
+        emailService.sendSignupVerificationEmailJob("user@example.test", protectedToken, 1440L);
+
+        verify(mailSender).send(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getText())
+                .contains("https://frontend.test/signup/verify-email#token=token%2Bwith%26reserved%3Dchars")
+                .doesNotContain("?token=", "&token=");
     }
 
     private EmailService createEnabledEmailService(ObjectProvider<JobScheduler> provider) {
