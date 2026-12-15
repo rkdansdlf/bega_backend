@@ -8,8 +8,10 @@ import org.jobrunr.jobs.lambdas.JobLambda;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.verify;
 
@@ -33,5 +35,14 @@ class PaymentCompensationSchedulerTest {
                 eq("payment-intent-reconcile"),
                 eq("*/15 * * * *"),
                 any(JobLambda.class));
+    }
+
+    @Test
+    void run_doesNotRegisterRecurringJobsOnNodesWithoutBackgroundJobServer() {
+        ReflectionTestUtils.setField(paymentCompensationScheduler, "backgroundJobServerEnabled", false);
+
+        paymentCompensationScheduler.run(null);
+
+        verifyNoInteractions(jobScheduler);
     }
 }

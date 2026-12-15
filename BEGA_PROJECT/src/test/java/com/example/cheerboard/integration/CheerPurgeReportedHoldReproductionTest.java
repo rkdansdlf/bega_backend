@@ -17,6 +17,8 @@ import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.repo.CheerReportRepo;
 import com.example.cheerboard.service.CheerPurgeCoordination;
 import com.example.cheerboard.storage.config.StorageConfig;
+import com.example.cheerboard.storage.entity.PostImage;
+import com.example.cheerboard.storage.repository.PostImageRepository;
 import com.example.cheerboard.storage.service.ImageService;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
 import com.example.common.exception.ConflictBusinessException;
@@ -76,6 +78,7 @@ class CheerPurgeReportedHoldReproductionTest {
     @Autowired private CheerReportRepo reportRepository;
     @Autowired private com.example.auth.repository.LegacyPostImageHoldRepository legacyImageHolds;
     @Autowired private com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetention;
+    @Autowired private PostImageRepository postImageRepository;
     @Autowired private MediaAssetRepository mediaAssetRepository;
     @Autowired private MediaAssetLinkRepository mediaAssetLinkRepository;
     @Autowired private UserRepository userRepository;
@@ -146,6 +149,29 @@ class CheerPurgeReportedHoldReproductionTest {
         assertThat(countReservedAssets(stale.authorId())).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM media_asset_links WHERE entity_id = ? AND domain = 'CHEER'",
                 Integer.class, stale.postId())).isEqualTo(1);
+    }
+
+    @Test
+    void sharedStorageObjectKeepsLatestRetentionDeadlineAcrossReportedPosts() {
+        LocalDateTime firstDeletionAt = LocalDateTime.of(2026, 1, 1, 9, 0);
+        LocalDateTime cycleStartedAt = LocalDateTime.of(2026, 2, 1, 9, 0);
+        SharedFixture fixture = createAuthorWithSharedReportedImages(
+                firstDeletionAt, cycleStartedAt,
+                LocalDateTime.of(2026, 1, 15, 9, 0),
+                LocalDateTime.of(2026, 2, 2, 9, 0));
+
+        assertThat(anonymize(fixture.authorId())).isEqualTo(AccountDeletionContentService.Result.COMPLETED);
+
+        var retentions = evidenceRetention.findAll().stream()
+                .filter(row -> fixture.storagePath().equals(row.getStoragePath()))
+                .toList();
+        assertThat(retentions).hasSize(2);
+        assertThat(retentions).extracting(row -> row.getBaseRequestedAt())
+                .containsExactlyInAnyOrder(firstDeletionAt, cycleStartedAt);
+        assertThat(retentions).extracting(row -> row.getRetainUntil())
+                .containsExactlyInAnyOrder(firstDeletionAt.plusDays(30), cycleStartedAt.plusDays(30));
+        assertThat(retentions).extracting(row -> row.getHardLimitAt())
+                .containsExactlyInAnyOrder(firstDeletionAt.plusDays(90), cycleStartedAt.plusDays(90));
     }
 
     @Test
@@ -283,5 +309,64 @@ class CheerPurgeReportedHoldReproductionTest {
         });
     }
 
+    private SharedFixture createAuthorWithSharedReportedImages(LocalDateTime firstDeletionAt,
+                                                               LocalDateTime cycleStartedAt,
+                                                               LocalDateTime earlierReportAt,
+                                                               LocalDateTime laterReportAt) {
+        return transaction().execute(status -> {
+            String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+            TeamEntity team = teamRepository.saveAndFlush(TeamEntity.builder()
+                    .teamId("SH" + suffix)
+                    .teamName("Shared Evidence Team")
+                    .teamShortName("SH")
+                    .city("Synthetic")
+                    .build());
+            UserEntity author = userRepository.saveAndFlush(UserEntity.builder()
+                    .uniqueId(UUID.randomUUID())
+                    .handle("h" + suffix)
+                    .name("Synthetic Shared Author")
+                    .email("shared-author-" + suffix + "@example.test")
+                    .role("ROLE_USER")
+                    .firstDeletionRequestedAt(firstDeletionAt)
+                    .deletionCycleStartedAt(cycleStartedAt)
+                    .build());
+            UserEntity reporter = userRepository.saveAndFlush(UserEntity.builder()
+                    .uniqueId(UUID.randomUUID())
+                    .handle("s" + suffix)
+                    .name("Synthetic Shared Reporter")
+                    .email("shared-reporter-" + suffix + "@example.test")
+                    .role("ROLE_USER")
+                    .build());
+            String sharedPath = "legacy/shared-evidence-" + suffix + ".webp";
+            for (LocalDateTime reportAt : new LocalDateTime[] {earlierReportAt, laterReportAt}) {
+                CheerPost post = postRepository.saveAndFlush(CheerPost.builder()
+                        .author(author)
+                        .team(team)
+                        .postType(PostType.NORMAL)
+                        .content(CONTENT)
+                        .build());
+                postImageRepository.saveAndFlush(PostImage.builder()
+                        .post(post)
+                        .storagePath(sharedPath)
+                        .mimeType("image/webp")
+                        .bytes(1L)
+                        .isThumbnail(false)
+                        .build());
+                CheerPostReport report = reportRepository.saveAndFlush(CheerPostReport.builder()
+                        .post(post)
+                        .reporter(reporter)
+                        .reason(ReportReason.SPAM)
+                        .status(CheerPostReport.ReportStatus.RESOLVED)
+                        .appealStatus(CheerPostReport.AppealStatus.NONE)
+                        .build());
+                jdbcTemplate.update("UPDATE cheer_post_reports SET createdat = ? WHERE id = ?",
+                        reportAt, report.getId());
+                jdbcTemplate.update("UPDATE cheer_post SET deleted = ? WHERE id = ?", true, post.getId());
+            }
+            return new SharedFixture(author.getId(), sharedPath);
+        });
+    }
+
     private record Fixture(Long authorId, Long postId) {}
+    private record SharedFixture(Long authorId, String storagePath) {}
 }

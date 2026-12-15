@@ -1,5 +1,6 @@
 package com.example.mate.scheduler;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.example.common.readonly.ReadOnlyVerificationPolicy;
 import org.springframework.context.annotation.Profile;
 
@@ -45,11 +46,22 @@ public class PartyLifecycleScheduler implements ApplicationRunner {
     private final PartyApplicationRepository applicationRepository;
     private final NotificationService notificationService;
     private final JobScheduler jobScheduler;
+
+    /**
+     * 이 인스턴스가 배경 작업 서버(워커)인지 여부. 꺼진 노드(API 전용)는 recurring job 을 등록하지 않는다.
+     * 등록은 jobs 테이블에 쓰기이므로 워커가 아닌 노드가 기동만으로 DB 를 바꾸는 것을 막는다.
+     */
+    @Value("${jobrunr.background-job-server.enabled:true}")
+    private boolean backgroundJobServerEnabled = true;
     private final PaymentTransactionService paymentTransactionService;
     private final PartyLifecycleMutationService lifecycleMutationService;
 
     @Override
     public void run(ApplicationArguments args) {
+        // 워커 노드에서만 recurring job 을 등록한다 (API 전용 노드는 DB 쓰기 없이 건너뜀)
+        if (!backgroundJobServerEnabled) {
+            return;
+        }
         // 매시간 정각에 실행 (파티 생명주기 관리)
         jobScheduler.scheduleRecurrently("party-lifecycle-management", Cron.hourly(), this::managePartyLifecycle);
 

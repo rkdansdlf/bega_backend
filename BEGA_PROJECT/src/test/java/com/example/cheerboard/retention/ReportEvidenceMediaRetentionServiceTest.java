@@ -1136,6 +1136,36 @@ class ReportEvidenceMediaRetentionServiceTest {
     }
 
     @Test
+    void sharedObjectDeletionWaitsUntilTheLatestPerImageRetentionDeadline() {
+        String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
+        Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.PENDING, true, sharedPath);
+        Fixture later = reportedImage(BASE.plusDays(10), CheerPostReport.ReportStatus.PENDING, true, sharedPath);
+
+        assertThat(service.discover(BASE)).isEqualTo(2);
+        assertThat(rowForImage(first).getRetainUntil()).isEqualTo(BASE.plusDays(30));
+        assertThat(rowForImage(later).getRetainUntil()).isEqualTo(BASE.plusDays(40));
+        jdbcTemplate.update("DELETE FROM post_images WHERE id IN (?, ?)", first.postImageId(), later.postImageId());
+
+        service.expireDueRows(BASE.plusDays(31));
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.URGENT_REVIEW);
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.ACTIVE);
+        assertThat(service.expireUrgentRows(BASE.plusDays(32))).isEqualTo(1);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(service.deleteDueObjects(BASE.plusDays(32))).isZero();
+        verify(storageStrategy, never()).deleteChecked(anyString(), anyString());
+
+        service.expireDueRows(BASE.plusDays(41));
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.URGENT_REVIEW);
+        assertThat(service.deleteDueObjects(BASE.plusDays(41))).isZero();
+        service.expireUrgentRows(BASE.plusDays(42));
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETE_PENDING);
+        assertThat(service.deleteDueObjects(BASE.plusDays(42))).isEqualTo(2);
+        assertThat(rowForImage(first).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        assertThat(rowForImage(later).getStatus()).isEqualTo(ReportEvidenceMediaStatus.DELETED);
+        verify(storageStrategy, times(2)).deleteChecked(anyString(), anyString());
+    }
+
+    @Test
     void restoredSiblingImageStillProtectsSharedObject() {
         String sharedPath = "posts/shared/" + UUID.randomUUID() + ".webp";
         Fixture first = reportedImage(BASE, CheerPostReport.ReportStatus.RESOLVED, true, sharedPath);
