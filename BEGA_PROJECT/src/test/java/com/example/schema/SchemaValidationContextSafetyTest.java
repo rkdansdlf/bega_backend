@@ -36,6 +36,7 @@ class SchemaValidationContextSafetyTest {
         assertThat(Arrays.asList(annotation.properties()))
             .contains(
                 "spring.flyway.enabled=true",
+                "spring.flyway.locations=classpath:db/migration_postgresql/",
                 "spring.datasource.hikari.read-only=false"
             );
         assertThat(SchemaValidationCiContextTest.class.getAnnotation(EnabledIfEnvironmentVariable.class))
