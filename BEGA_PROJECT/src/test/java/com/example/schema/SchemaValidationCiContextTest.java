@@ -15,6 +15,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         "spring.jpa.generate-ddl=false",
         "spring.main.lazy-initialization=true",
         "spring.flyway.enabled=true",
+        "spring.flyway.locations=classpath:db/migration_postgresql/",
         "kbo.schema-guard.strict=false",
         "app.oauth2.cookie-secret=test-oauth2-cookie-secret",
         "spring.datasource.url=${DB_URL}",
