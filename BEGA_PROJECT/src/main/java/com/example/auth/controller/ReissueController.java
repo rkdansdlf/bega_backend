@@ -63,11 +63,11 @@ public class ReissueController {
             return;
         }
 
-        String origin = CookieMutationOriginValidator.extractOrigin(originHeader);
-        String refererOrigin = CookieMutationOriginValidator.extractOrigin(refererHeader);
+        // Origin 이 있으면 Origin 만 판정한다. Referer 는 Origin 이 없을 때만 대신 쓴다.
+        String requestOrigin = CookieMutationOriginValidator.extractOrigin(
+                isBlank(originHeader) ? refererHeader : originHeader);
         List<String> allowedOrigins = allowedOriginResolver.resolve();
-        if (CookieMutationOriginValidator.isAllowedOrigin(origin, allowedOrigins)
-                || CookieMutationOriginValidator.isAllowedOrigin(refererOrigin, allowedOrigins)) {
+        if (CookieMutationOriginValidator.isAllowedOrigin(requestOrigin, allowedOrigins)) {
             return;
         }
 

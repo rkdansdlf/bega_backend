@@ -189,15 +189,93 @@ class ReissueControllerTest {
     }
 
     @Test
-    @DisplayName("Origin이 허용되지 않아도 Referer가 허용되면 재발급 검증 흐름으로 진행한다")
-    void reissue_disallowedOriginWithAllowedReferer_passesOriginCheck() {
-        assertPassesOriginCheck("http://evil.test", "http://localhost:5176/login");
+    @DisplayName("Origin과 Referer가 모두 없으면 재발급 검증 흐름으로 진행한다")
+    void reissue_noOriginAndNoReferer_continues() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(authSessionService.extractRefreshToken(request)).thenReturn(null);
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin 없이 허용된 Referer만 있으면 진행한다")
+    void reissue_allowedRefererOnly_continues() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(authSessionService.extractRefreshToken(request)).thenReturn(null);
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin이 null이면 Referer가 허용돼도 차단한다")
+    void reissue_nullOriginWithAllowedReferer_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", "null");
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("허용되지 않은 Origin은 Referer가 허용돼도 차단한다")
+    void reissue_invalidOriginWithAllowedReferer_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", "http://evil.test");
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin 없이 허용되지 않은 Referer만 있으면 차단한다")
+    void reissue_disallowedRefererOnly_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Referer", "http://evil.test/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
     }
 
     @Test
     @DisplayName("userinfo가 붙은 URL은 실제 host 기준으로 허용 여부를 판단한다")
     void reissue_userInfoUrlWithAllowedHost_passesOriginCheck() {
-        assertPassesOriginCheck(null, "https://user:pass@www.begabaseball.xyz/mypage");
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Referer", "https://user:pass@www.begabaseball.xyz/mypage");
+
+        assertThatThrownBy(() -> controller.reissue(request, new MockHttpServletResponse()))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+        verify(authSecurityMonitoringService).recordRefreshReissueReject("REFRESH_TOKEN_MISSING");
     }
 
     @Test
@@ -210,23 +288,6 @@ class ReissueControllerTest {
     @DisplayName("기본 포트 :443을 명시한 Origin은 포트 없는 허용 항목과 일치하지 않는다")
     void reissue_explicitDefaultPort_throwsForbidden() {
         assertRejectsOrigin("https://www.begabaseball.xyz:443");
-    }
-
-    private void assertPassesOriginCheck(String origin, String referer) {
-        ReissueController controller = createController();
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        if (origin != null) {
-            request.addHeader("Origin", origin);
-        }
-        if (referer != null) {
-            request.addHeader("Referer", referer);
-        }
-
-        assertThatThrownBy(() -> controller.reissue(request, new MockHttpServletResponse()))
-                .isInstanceOf(BadRequestBusinessException.class);
-
-        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
-        verify(authSecurityMonitoringService).recordRefreshReissueReject("REFRESH_TOKEN_MISSING");
     }
 
     private void assertRejectsOrigin(String origin) {
