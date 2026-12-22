@@ -1,0 +1,36 @@
+name: Flyway Schema Parity Check
+
+on:
+  pull_request:
+    paths:
+      - "BEGA_PROJECT/src/main/resources/db/migration/**"
+      - "BEGA_PROJECT/src/main/resources/db/migration_postgresql/**"
+      - "scripts/check_flyway_schema_parity.py"
+      - "scripts/test_check_flyway_schema_parity.py"
+      - "scripts/flyway_parity_baseline.json"
+      - ".github/workflows/flyway-schema-parity.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flyway-parity:
+    name: Oracle vs PostgreSQL Flyway Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test the parity gate
+        run: python3 scripts/test_check_flyway_schema_parity.py
+
+      - name: Run the parity gate
+        run: python3 scripts/check_flyway_schema_parity.py
