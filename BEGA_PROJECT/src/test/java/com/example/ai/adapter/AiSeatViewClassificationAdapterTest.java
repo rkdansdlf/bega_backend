@@ -6,6 +6,11 @@ import static org.mockito.Mockito.when;
 
 import com.example.BegaDiary.Entity.SeatViewClassificationResult;
 import com.example.ai.config.AiServiceSettings;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -61,6 +66,40 @@ class AiSeatViewClassificationAdapterTest {
         assertThat(paths).containsExactly(
                 "/ai/vision/seat-view-classify",
                 "/vision/seat-view-classify");
+    }
+
+    @Test
+    void classifyStreamsFileBodyWithOriginalFilenameAndContentType() throws IOException {
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/ai/vision/seat-view-classify", exchange -> {
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.ISO_8859_1));
+            byte[] response = "{\"label\":\"CLEAR\",\"confidence\":0.9,\"reason\":\"ok\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            AiServiceSettings settings = settings();
+            when(settings.getResolvedServiceUrl())
+                    .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
+            AiSeatViewClassificationAdapter adapter =
+                    new AiSeatViewClassificationAdapter(settings, WebClient.builder());
+
+            adapter.classify(new MockMultipartFile(
+                    "file", "seat.png", MediaType.IMAGE_PNG_VALUE,
+                    "PAYLOAD-MARKER".getBytes(StandardCharsets.US_ASCII)));
+
+            assertThat(body.get())
+                    .contains("filename=\"seat.png\"")
+                    .contains(MediaType.IMAGE_PNG_VALUE)
+                    .contains("PAYLOAD-MARKER");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private AiServiceSettings settings() {

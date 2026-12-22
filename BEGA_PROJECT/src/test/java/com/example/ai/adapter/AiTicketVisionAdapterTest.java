@@ -17,6 +17,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.nio.file.Path;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -172,7 +175,7 @@ class AiTicketVisionAdapterTest {
     @Test
     void analyzePreservesUnreadableAndEmptyResponseErrors() throws IOException {
         MultipartFile unreadable = mock(MultipartFile.class);
-        when(unreadable.getBytes()).thenThrow(new IOException("unreadable"));
+        doThrow(new IOException("unreadable")).when(unreadable).transferTo(any(Path.class));
         AiTicketVisionAdapter adapter = new AiTicketVisionAdapter(settings(), WebClient.builder());
 
         assertThatThrownBy(() -> adapter.analyze(unreadable))
