@@ -189,6 +189,82 @@ class ReissueControllerTest {
     }
 
     @Test
+    @DisplayName("Origin과 Referer가 모두 없으면 재발급 검증 흐름으로 진행한다")
+    void reissue_noOriginAndNoReferer_continues() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(authSessionService.extractRefreshToken(request)).thenReturn(null);
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin 없이 허용된 Referer만 있으면 진행한다")
+    void reissue_allowedRefererOnly_continues() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        when(authSessionService.extractRefreshToken(request)).thenReturn(null);
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin이 null이면 Referer가 허용돼도 차단한다")
+    void reissue_nullOriginWithAllowedReferer_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", "null");
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("허용되지 않은 Origin은 Referer가 허용돼도 차단한다")
+    void reissue_invalidOriginWithAllowedReferer_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", "http://evil.test");
+        request.addHeader("Referer", "http://localhost:5176/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin 없이 허용되지 않은 Referer만 있으면 차단한다")
+    void reissue_disallowedRefererOnly_throwsForbidden() {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Referer", "http://evil.test/mypage");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        assertThatThrownBy(() -> controller.reissue(request, response))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
     @DisplayName("토큰 타입이 refresh가 아니면 예외를 던진다")
     void reissue_invalidTokenType_throwsBadRequest() {
         ReissueController controller = createController();
