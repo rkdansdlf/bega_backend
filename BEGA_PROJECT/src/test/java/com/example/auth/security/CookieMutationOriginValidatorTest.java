@@ -1,5 +1,6 @@
 package com.example.auth.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -43,5 +44,64 @@ class CookieMutationOriginValidatorTest {
 
         assertThatThrownBy(() -> validator.validate(request, "INVALID_LOGOUT_ORIGIN"))
                 .isInstanceOf(ForbiddenBusinessException.class);
+    }
+
+    @Test
+    void extractOriginStripsPathAndPreservesExplicitPort() {
+        assertThat(CookieMutationOriginValidator.extractOrigin("https://www.begabaseball.xyz/mypage?tab=1"))
+                .isEqualTo("https://www.begabaseball.xyz");
+        assertThat(CookieMutationOriginValidator.extractOrigin("http://localhost:5176/login"))
+                .isEqualTo("http://localhost:5176");
+        assertThat(CookieMutationOriginValidator.extractOrigin("null")).isNull();
+        assertThat(CookieMutationOriginValidator.extractOrigin("not a uri")).isNull();
+        assertThat(CookieMutationOriginValidator.extractOrigin("")).isNull();
+        assertThat(CookieMutationOriginValidator.extractOrigin(null)).isNull();
+    }
+
+    @Test
+    void isAllowedOriginHandlesNullEmptyAndPatterns() {
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin(null, List.of("https://www.begabaseball.xyz")))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin("https://www.begabaseball.xyz", null))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin("https://www.begabaseball.xyz", List.of()))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin(
+                "https://pr-12.frontend-dfl.pages.dev",
+                List.of("https://*.frontend-dfl.pages.dev")))
+                .isTrue();
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin(
+                "http://localhost:5176",
+                List.of("http://localhost:*")))
+                .isTrue();
+        assertThat(CookieMutationOriginValidator.isAllowedOrigin(
+                "https://evil.example",
+                List.of("https://www.begabaseball.xyz")))
+                .isFalse();
+    }
+
+    @Test
+    void matchesOriginPatternHandlesWildcardPortAndInvalidValues() {
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "https://pr-123.frontend-dfl.pages.dev", "https://*.frontend-dfl.pages.dev"))
+                .isTrue();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "https://pr-123.anothertest.pages.dev", "https://*.frontend-dfl.pages.dev"))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "http://localhost:8080", "http://localhost:*"))
+                .isTrue();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "https://localhost:8080", "http://localhost:*"))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "http://localhost:8080", "http://localhost:5176"))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                "https://www.begabaseball.xyz", ""))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(
+                null, "https://www.begabaseball.xyz"))
+                .isFalse();
     }
 }

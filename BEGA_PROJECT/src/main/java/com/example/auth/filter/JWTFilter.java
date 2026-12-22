@@ -1,10 +1,10 @@
 package com.example.auth.filter;
 
 import com.example.auth.repository.UserRepository;
+import com.example.auth.security.CookieMutationOriginValidator;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
-import java.net.URI;
 import java.util.Objects;
 
 import org.jspecify.annotations.NonNull;
@@ -305,71 +305,15 @@ public class JWTFilter extends OncePerRequestFilter {
     }
 
     private String extractOrigin(String headerValue) {
-        if (headerValue == null || headerValue.isBlank()) {
-            return null;
-        }
-
-        try {
-            URI uri = URI.create(headerValue);
-            String scheme = uri.getScheme();
-            String host = uri.getHost();
-            int port = uri.getPort();
-
-            if (scheme == null || host == null) {
-                return null;
-            }
-
-            if (port == -1) {
-                return String.format("%s://%s", scheme, host);
-            }
-            return String.format("%s://%s:%d", scheme, host, port);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return CookieMutationOriginValidator.extractOrigin(headerValue);
     }
 
     private boolean isAllowedOrigin(String origin) {
-        if (origin == null || origin.isBlank()) {
-            return false;
-        }
-
-        for (String allowed : allowedOrigins) {
-            if (matchesOriginPattern(origin, allowed)) {
-                return true;
-            }
-        }
-        return false;
+        return CookieMutationOriginValidator.isAllowedOrigin(origin, allowedOrigins);
     }
 
     private boolean matchesOriginPattern(String origin, String pattern) {
-        if (pattern == null || pattern.isBlank()) {
-            return false;
-        }
-        if (origin.equals(pattern)) {
-            return true;
-        }
-
-        // Support Spring's simple wildcard matching (e.g. *.domain.com)
-        if (org.springframework.util.PatternMatchUtils.simpleMatch(pattern, origin)) {
-            return true;
-        }
-
-        // Exact matching logic for hosts without wildcard
-        try {
-            URI originUri = URI.create(origin);
-            URI patternUri = URI.create(pattern.replace(":*", ""));
-
-            if (pattern.endsWith(":*")) {
-                return Objects.equals(originUri.getScheme(), patternUri.getScheme())
-                        && Objects.equals(originUri.getHost(), patternUri.getHost());
-            } else {
-                return Objects.equals(originUri.getScheme(), patternUri.getScheme())
-                        && Objects.equals(originUri.getHost(), patternUri.getHost())
-                        && originUri.getPort() == patternUri.getPort();
-            }
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
+        return CookieMutationOriginValidator.matchesOriginPattern(origin, pattern);
     }
 
     private void markInvalidAuthor(HttpServletRequest request, String reason) {
