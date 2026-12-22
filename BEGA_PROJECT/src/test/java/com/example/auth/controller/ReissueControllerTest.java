@@ -189,6 +189,59 @@ class ReissueControllerTest {
     }
 
     @Test
+    @DisplayName("Origin이 허용되지 않아도 Referer가 허용되면 재발급 검증 흐름으로 진행한다")
+    void reissue_disallowedOriginWithAllowedReferer_passesOriginCheck() {
+        assertPassesOriginCheck("http://evil.test", "http://localhost:5176/login");
+    }
+
+    @Test
+    @DisplayName("userinfo가 붙은 URL은 실제 host 기준으로 허용 여부를 판단한다")
+    void reissue_userInfoUrlWithAllowedHost_passesOriginCheck() {
+        assertPassesOriginCheck(null, "https://user:pass@www.begabaseball.xyz/mypage");
+    }
+
+    @Test
+    @DisplayName("허용 도메인을 userinfo에 넣은 다른 host는 차단한다")
+    void reissue_userInfoSpoofingAllowedHost_throwsForbidden() {
+        assertRejectsOrigin("https://www.begabaseball.xyz@evil.test");
+    }
+
+    @Test
+    @DisplayName("기본 포트 :443을 명시한 Origin은 포트 없는 허용 항목과 일치하지 않는다")
+    void reissue_explicitDefaultPort_throwsForbidden() {
+        assertRejectsOrigin("https://www.begabaseball.xyz:443");
+    }
+
+    private void assertPassesOriginCheck(String origin, String referer) {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        if (origin != null) {
+            request.addHeader("Origin", origin);
+        }
+        if (referer != null) {
+            request.addHeader("Referer", referer);
+        }
+
+        assertThatThrownBy(() -> controller.reissue(request, new MockHttpServletResponse()))
+                .isInstanceOf(BadRequestBusinessException.class);
+
+        verify(authSecurityMonitoringService, never()).recordInvalidOrigin();
+        verify(authSecurityMonitoringService).recordRefreshReissueReject("REFRESH_TOKEN_MISSING");
+    }
+
+    private void assertRejectsOrigin(String origin) {
+        ReissueController controller = createController();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", origin);
+
+        assertThatThrownBy(() -> controller.reissue(request, new MockHttpServletResponse()))
+                .isInstanceOfSatisfying(ForbiddenBusinessException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("INVALID_REISSUE_ORIGIN"));
+
+        verify(authSecurityMonitoringService).recordInvalidOrigin();
+    }
+
+    @Test
     @DisplayName("토큰 타입이 refresh가 아니면 예외를 던진다")
     void reissue_invalidTokenType_throwsBadRequest() {
         ReissueController controller = createController();
