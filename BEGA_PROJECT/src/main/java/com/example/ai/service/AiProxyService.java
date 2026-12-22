@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -17,7 +19,6 @@ import java.util.Set;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
@@ -25,6 +26,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Service;
@@ -192,24 +194,47 @@ public class AiProxyService {
     }
 
     public ProxyByteResponse forwardMultipart(String uri, MultipartFile file) {
+        String filename = StringUtils.hasText(file.getOriginalFilename())
+                ? file.getOriginalFilename()
+                : "upload.bin";
+        Path tempFile = null;
         try {
-            byte[] bytes = file.getBytes();
-            String filename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.bin";
+            // 최대 10MB 업로드를 byte[] 로 힙에 올리지 않고 임시 파일로 옮긴 뒤 청크 단위로 스트리밍한다.
+            // 파일 리소스는 401 재시도(tokenCandidates 순회) 때마다 새로 열 수 있어 재시도에도 안전하다.
+            tempFile = Files.createTempFile("ai-proxy-upload-", ".tmp");
+            file.transferTo(tempFile);
 
-            MultipartBodyBuilder builder = new MultipartBodyBuilder();
-            builder.part("file", new ByteArrayResource(bytes) {
-                @Override
-                public String getFilename() {
-                    return filename;
+            final Path payloadPath = tempFile;
+            final String contentType = file.getContentType();
+
+            // executeByteRequest 가 block(requestTimeout) 으로 동기 완료되므로 finally 에서 지워도 안전하다.
+            return executeByteRequest(uri, internalToken -> {
+                MultipartBodyBuilder builder = new MultipartBodyBuilder();
+                MultipartBodyBuilder.PartBuilder part = builder.part("file", new FileSystemResource(payloadPath))
+                        .filename(filename);
+                if (StringUtils.hasText(contentType)) {
+                    try {
+                        part.contentType(MediaType.parseMediaType(contentType));
+                    } catch (IllegalArgumentException ignored) {
+                        // 잘못된 MIME 문자열이면 기본값으로 전송한다.
+                    }
                 }
+                return client().post()
+                        .uri(uri)
+                        .contentType(MediaType.MULTIPART_FORM_DATA)
+                        .headers(headers -> applyInternalAuth(headers, internalToken))
+                        .body(BodyInserters.fromMultipartData(builder.build()));
             });
-            return executeByteRequest(uri, internalToken -> client().post()
-                    .uri(uri)
-                    .contentType(MediaType.MULTIPART_FORM_DATA)
-                    .headers(headers -> applyInternalAuth(headers, internalToken))
-                    .body(BodyInserters.fromMultipartData(builder.build())));
         } catch (IOException e) {
             throw new AiProxyException(HttpStatus.BAD_REQUEST, "AI_PROXY_INVALID_UPLOAD_PAYLOAD", "업로드 파일을 읽을 수 없습니다.");
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    log.warn("Failed to delete temporary AI upload file: {}", tempFile, e);
+                }
+            }
         }
     }
 

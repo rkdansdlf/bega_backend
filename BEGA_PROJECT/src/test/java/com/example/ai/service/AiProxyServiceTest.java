@@ -30,6 +30,7 @@ import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -695,6 +696,71 @@ class AiProxyServiceTest {
         AiProxyService service = newService(Duration.ofSeconds(1), "shutdown-token", "http://localhost:1");
 
         assertThatCode(service::shutdownConnectionProvider).doesNotThrowAnyException();
+    }
+
+    @Test
+    void forwardMultipartStreamsFileWithOriginalFilenameAndContentType() throws Exception {
+        AtomicReference<byte[]> received = new AtomicReference<>();
+        AtomicReference<String> contentType = new AtomicReference<>();
+        server = startServer("/ai/chat/voice", exchange -> {
+            contentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            received.set(exchange.getRequestBody().readAllBytes());
+            writeResponse(exchange, 200, "{\"ok\":true}");
+        });
+        byte[] audio = new byte[300_000];
+        for (int i = 0; i < audio.length; i++) {
+            audio[i] = (byte) (i % 251);
+        }
+        MockMultipartFile file = new MockMultipartFile("file", "voice.wav", "audio/wav", audio);
+
+        AiProxyService service = newServiceForProfile(Duration.ofSeconds(5), "test-token", "prod");
+
+        AiProxyService.ProxyByteResponse response = service.forwardMultipart("/ai/chat/voice", file);
+
+        assertThat(response.status().value()).isEqualTo(200);
+        assertThat(contentType.get()).startsWith("multipart/form-data");
+        String body = new String(received.get(), StandardCharsets.ISO_8859_1);
+        assertThat(body).contains("name=\"file\"").contains("filename=\"voice.wav\"").contains("audio/wav");
+        assertThat(received.get().length).isGreaterThan(audio.length);
+    }
+
+    @Test
+    void forwardMultipartReopensPayloadForUnauthorizedRetry() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicReference<byte[]> firstBody = new AtomicReference<>();
+        AtomicReference<byte[]> secondBody = new AtomicReference<>();
+        server = startServer("/ai/chat/voice", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            if (attempts.getAndIncrement() == 0) {
+                firstBody.set(body);
+                writeResponse(exchange, 401, "unauthorized");
+            } else {
+                secondBody.set(body);
+                writeResponse(exchange, 200, "{\"ok\":true}");
+            }
+        });
+        AiServiceSettings settings = Mockito.mock(AiServiceSettings.class);
+        Mockito.when(settings.getResolvedServiceUrl()).thenReturn("http://localhost:" + server.getAddress().getPort());
+        Mockito.when(settings.getResolvedInternalTokenCandidates()).thenReturn(List.of("first-token", "second-token"));
+        AiProxyService service = new AiProxyService(
+                settings, WebClient.builder(), AiProxyMonitoringMetricsService.noop(), Duration.ofSeconds(5));
+        byte[] audio = new byte[300_000];
+        for (int i = 0; i < audio.length; i++) {
+            audio[i] = (byte) (i % 251);
+        }
+
+        try {
+            AiProxyService.ProxyByteResponse response = service.forwardMultipart(
+                    "/ai/chat/voice", new MockMultipartFile("file", "voice.wav", "audio/wav", audio));
+
+            assertThat(response.status().value()).isEqualTo(200);
+            assertThat(attempts.get()).isEqualTo(2);
+            String payload = new String(audio, StandardCharsets.ISO_8859_1);
+            assertThat(new String(firstBody.get(), StandardCharsets.ISO_8859_1)).contains(payload);
+            assertThat(new String(secondBody.get(), StandardCharsets.ISO_8859_1)).contains(payload);
+        } finally {
+            service.shutdownConnectionProvider();
+        }
     }
 
     private AiProxyService newService(Duration timeout, String token) {
