@@ -8,23 +8,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.example.ai.config.AiServiceSettings;
 import com.example.common.service.port.ContentModerationDecision;
 import com.example.common.service.port.ContentModerationPort;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestTemplate;
+import org.springframework.web.reactive.function.client.WebClient;
 
 @Component
 @Slf4j
 public class AiContentModerationAdapter implements ContentModerationPort {
 
+    private static final Duration AI_REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final TypeReference<Map<String, Object>> RESPONSE_TYPE = new TypeReference<>() {};
     private static final Set<String> CATEGORIES = Set.of("SAFE", "INAPPROPRIATE", "SPAM", "SPOILER");
     private static final Set<String> ACTIONS = Set.of("ALLOW", "BLOCK");
@@ -32,15 +31,15 @@ public class AiContentModerationAdapter implements ContentModerationPort {
     private static final Set<String> RISK_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
 
     private final AiServiceSettings aiServiceSettings;
-    private final RestTemplate restTemplate;
+    private final WebClient.Builder webClientBuilder;
     private final ObjectMapper objectMapper;
 
     public AiContentModerationAdapter(
             AiServiceSettings aiServiceSettings,
-            @Qualifier("aiRestTemplate") RestTemplate restTemplate,
+            WebClient.Builder webClientBuilder,
             ObjectMapper objectMapper) {
         this.aiServiceSettings = aiServiceSettings;
-        this.restTemplate = restTemplate;
+        this.webClientBuilder = webClientBuilder;
         this.objectMapper = objectMapper;
     }
 
@@ -59,13 +58,15 @@ public class AiContentModerationAdapter implements ContentModerationPort {
                 return Optional.empty();
             }
 
-            Map<String, String> request = Map.of("content", content);
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("X-Internal-Api-Key", aiInternalToken);
-            HttpEntity<Map<String, String>> requestEntity = new HttpEntity<>(request, headers);
-
-            String responseBody = restTemplate.postForObject(url, requestEntity, String.class);
+            String responseBody = webClientBuilder.build()
+                    .post()
+                    .uri(url)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Internal-Api-Key", aiInternalToken)
+                    .bodyValue(Map.of("content", content))
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block(AI_REQUEST_TIMEOUT);
             if (!StringUtils.hasText(responseBody)) {
                 return invalidResponse();
             }
