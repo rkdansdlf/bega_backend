@@ -167,18 +167,12 @@ class GameResultScoringServiceTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("Reproduced LIVE settlement path; awaiting approval of the completed-status contract")
     @DisplayName("진행 중 경기의 점수는 예측 정산에 사용하지 않는다")
     void processGameResult_liveScoreIsNotSettled() {
         GameEntity game = GameEntity.builder()
                 .gameId("SYNTHETIC-LIVE").homeTeam("LG").awayTeam("KIA")
                 .homeScore(3).awayScore(1).gameDate(DATE).gameStatus("LIVE").isDummy(false).build();
         when(gameRepository.findByGameId("SYNTHETIC-LIVE")).thenReturn(Optional.of(game));
-        Prediction prediction = prediction(123L, "SYNTHETIC-LIVE", "home");
-        lenient().when(predictionRepository.findByGameId("SYNTHETIC-LIVE")).thenReturn(List.of(prediction));
-        lenient().when(scoringService.processPredictionResult(123L, prediction.getId(), "SYNTHETIC-LIVE", true, false))
-                .thenReturn(ScoreResultDto.builder().userId(123L).correct(true).totalEarned(100).build());
-
         assertThat(gameResultScoringService.processGameResult("SYNTHETIC-LIVE")).isZero();
         verify(predictionRepository, never()).findByGameId(anyString());
         verify(scoringService, never()).processPredictionResult(anyLong(), anyLong(), anyString(), anyBoolean(), anyBoolean());
@@ -362,6 +356,22 @@ class GameResultScoringServiceTest {
         gameResultScoringService.processGameResult("pd1");
 
         verify(scoringService).processPerfectDay(userId, DATE, 3);
+    }
+
+    @Test
+    void processGameResult_waitsForAllGamesBeforePerfectDay() {
+        GameEntity first = finishedGame("pd1", "LG", "KIA", 5, 3, DATE);
+        GameEntity live = GameEntity.builder().gameId("live").homeTeam("KT").awayTeam("NC")
+                .gameDate(DATE).gameStatus("LIVE").homeScore(2).awayScore(1).isDummy(false).build();
+        when(gameRepository.findByGameId("pd1")).thenReturn(Optional.of(first));
+        when(gameRepository.findByGameDate(DATE)).thenReturn(List.of(first,
+                finishedGame("pd2", "HH", "SSG", 4, 2, DATE),
+                finishedGame("pd3", "KT", "NC", 3, 1, DATE), live));
+
+        gameResultScoringService.processGameResult("pd1");
+
+        verify(predictionRepository, never()).findByGameIdIn(anyList());
+        verify(scoringService, never()).processPerfectDay(anyLong(), any(), anyInt());
     }
 
     @Test

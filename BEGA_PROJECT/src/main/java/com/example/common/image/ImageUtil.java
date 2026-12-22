@@ -1,8 +1,10 @@
 package com.example.common.image;
 
+import com.example.common.exception.ServiceUnavailableBusinessException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.coobird.thumbnailator.Thumbnails;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -15,6 +17,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.awt.image.BufferedImage;
 import java.util.Iterator;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
@@ -42,12 +46,25 @@ public class ImageUtil {
     private static final double FEED_PROFILE_COMPRESSION_QUALITY = 1.0;
     private static final long COMPRESSION_THRESHOLD_BYTES = 1024 * 1024; // 1MB
 
+    private static final int DEFAULT_MAX_CONCURRENT_PROCESSING = 2;
+
     private final ImageOptimizationMetricsService metricsService;
 
     private boolean webpAvailable = false;
 
+    // 동시에 BufferedImage 를 디코딩·인코딩하는 작업 수 상한 (소형 힙 OOM 방지).
+    @Value("${app.media.image-processing.max-concurrency:2}")
+    private int maxConcurrentProcessing = DEFAULT_MAX_CONCURRENT_PROCESSING;
+
+    private long processingAcquireTimeoutMillis = 15_000L;
+
+    private Semaphore processingPermits = new Semaphore(DEFAULT_MAX_CONCURRENT_PROCESSING, true);
+
     @jakarta.annotation.PostConstruct
     public void init() {
+        // WebP 가 없어도 JPEG 파생 이미지는 디코딩하므로 아래 조기 return 보다 먼저 설정한다.
+        this.processingPermits = new Semaphore(Math.max(1, maxConcurrentProcessing), true);
+
         // Ensure ImageIO plugins are scanned
         javax.imageio.ImageIO.scanForPlugins();
 
@@ -115,6 +132,7 @@ public class ImageUtil {
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
         }
 
+        acquireProcessingPermit();
         try {
             ProcessedImage processed = convertToWebP(originalBytes, MAX_WIDTH, MAX_HEIGHT, COMPRESSION_QUALITY);
             metricsService.record(source, "optimized");
@@ -137,6 +155,8 @@ public class ImageUtil {
             metricsService.record(source, "fallback");
             metricsService.recordBytes(source, originalBytes.length, originalBytes.length);
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
+        } finally {
+            processingPermits.release();
         }
     }
 
@@ -159,6 +179,7 @@ public class ImageUtil {
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
         }
 
+        acquireProcessingPermit();
         try {
             BufferedImage flattenedImage = flattenToOpaqueRgb(originalBytes);
             ProcessedImage processed = convertFeedDerivative(flattenedImage, originalBytes.length);
@@ -170,6 +191,8 @@ public class ImageUtil {
             metricsService.record(source, "fallback");
             metricsService.recordBytes(source, originalBytes.length, originalBytes.length);
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
+        } finally {
+            processingPermits.release();
         }
     }
 
@@ -190,6 +213,7 @@ public class ImageUtil {
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
         }
 
+        acquireProcessingPermit();
         try {
             ProcessedImage processed = convertToWebP(originalBytes, PROFILE_MAX_WIDTH, PROFILE_MAX_HEIGHT, PROFILE_COMPRESSION_QUALITY);
             metricsService.record(source, "optimized");
@@ -212,6 +236,26 @@ public class ImageUtil {
             metricsService.record(source, "fallback");
             metricsService.recordBytes(source, originalBytes.length, originalBytes.length);
             return new ProcessedImage(originalBytes, originalContentType, originalExtension);
+        } finally {
+            processingPermits.release();
+        }
+    }
+
+    /**
+     * 디코딩부터 인코딩까지 한 번만 허가를 받는다. 호출부의 {@code catch (Exception)} 원본 폴백에
+     * 삼켜지지 않도록 반드시 그 try 블록 바깥에서 호출한다.
+     */
+    private void acquireProcessingPermit() {
+        boolean acquired;
+        try {
+            acquired = processingPermits.tryAcquire(processingAcquireTimeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            acquired = false;
+        }
+        if (!acquired) {
+            throw new ServiceUnavailableBusinessException(
+                    "IMAGE_PROCESSING_BUSY", "현재 이미지 처리 요청이 많습니다. 잠시 후 다시 시도해 주세요.");
         }
     }
 

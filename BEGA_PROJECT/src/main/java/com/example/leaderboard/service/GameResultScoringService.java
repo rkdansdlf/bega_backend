@@ -72,9 +72,11 @@ public class GameResultScoringService {
             return 0;
         }
 
-        List<GameEntity> finishedGames = gameRepository.findByGameDate(date).stream()
-                .filter(GameEntity::isFinished)
+        List<GameEntity> eligibleGames = gameRepository.findByGameDate(date).stream()
                 .filter(this::isScorableGame)
+                .toList();
+        List<GameEntity> finishedGames = eligibleGames.stream()
+                .filter(SettlementGameReadiness::isReady)
                 .toList();
 
         if (finishedGames.isEmpty()) {
@@ -93,7 +95,7 @@ public class GameResultScoringService {
         }
 
         log.info("Processed {} finished games for date {}.", finishedGames.size(), date);
-        checkPerfectDay(finishedGames);
+        checkPerfectDay(eligibleGames);
         return totalProcessed;
     }
 
@@ -121,8 +123,10 @@ public class GameResultScoringService {
                 log.warn("MANUAL_BASEBALL_DATA_REQUIRED: pending prediction references missing internal game {}", gameId);
                 continue;
             }
-            if (game.isFinished() && isScorableGame(game)) {
+            if (SettlementGameReadiness.isReady(game) && isScorableGame(game)) {
                 processed += processGameResult(game, true);
+            } else if (SettlementGameReadiness.requiresManualReview(game)) {
+                log.warn("MANUAL_BASEBALL_DATA_REQUIRED: operator must verify game {} status and both scores.", game.getGameId());
             } else if (!isCanonicalGame(game)) {
                 log.warn(
                         "MANUAL_BASEBALL_DATA_REQUIRED: pending prediction references non-canonical internal game {}",
@@ -138,7 +142,10 @@ public class GameResultScoringService {
             return 0;
         }
 
-        if (!game.isFinished()) {
+        if (!SettlementGameReadiness.isReady(game)) {
+            if (SettlementGameReadiness.requiresManualReview(game)) {
+                log.warn("MANUAL_BASEBALL_DATA_REQUIRED: operator must verify game {} status and both scores.", game.getGameId());
+            }
             log.warn("Game {} is not finished yet. Skipping score processing.", game.getGameId());
             return 0;
         }
@@ -223,6 +230,13 @@ public class GameResultScoringService {
             return;
         }
 
+        gamesForDate = gamesForDate.stream()
+                .filter(game -> !SettlementGameReadiness.isExcludedFromPerfectDay(game))
+                .toList();
+        if (gamesForDate.stream().anyMatch(game -> !SettlementGameReadiness.isReady(game))) {
+            return;
+        }
+
         int totalGames = gamesForDate.size();
         if (totalGames < 3) {
             return;
@@ -286,7 +300,6 @@ public class GameResultScoringService {
         }
         checkPerfectDay(gameRepository.findByGameDate(game.getGameDate()).stream()
                 .filter(g -> !g.isDummyGame())
-                .filter(GameEntity::isFinished)
                 .filter(this::isCanonicalGame)
                 .toList());
     }

@@ -21,39 +21,44 @@ public class CookieMutationOriginValidator {
         String origin = extractOrigin(request != null ? request.getHeader("Origin") : null);
         String refererOrigin = extractOrigin(request != null ? request.getHeader("Referer") : null);
         List<String> allowedOrigins = allowedOriginResolver.resolve();
-        if (isAllowed(origin, allowedOrigins) || isAllowed(refererOrigin, allowedOrigins)) {
+        if (isAllowedOrigin(origin, allowedOrigins) || isAllowedOrigin(refererOrigin, allowedOrigins)) {
             return;
         }
         throw new ForbiddenBusinessException(errorCode, "허용되지 않은 출처의 쿠키 인증 요청입니다.");
     }
 
-    private boolean isAllowed(String origin, List<String> allowedOrigins) {
+    public static boolean isAllowedOrigin(String origin, List<String> allowedOrigins) {
         if (!StringUtils.hasText(origin) || allowedOrigins == null) {
             return false;
         }
         for (String allowed : allowedOrigins) {
-            if (!StringUtils.hasText(allowed)) {
-                continue;
-            }
-            if (origin.equals(allowed) || PatternMatchUtils.simpleMatch(allowed, origin)) {
+            if (matchesOriginPattern(origin, allowed)) {
                 return true;
-            }
-            try {
-                URI originUri = URI.create(origin);
-                URI allowedUri = URI.create(allowed.replace(":*", ""));
-                if (Objects.equals(originUri.getScheme(), allowedUri.getScheme())
-                        && Objects.equals(originUri.getHost(), allowedUri.getHost())
-                        && (allowed.endsWith(":*") || originUri.getPort() == allowedUri.getPort())) {
-                    return true;
-                }
-            } catch (IllegalArgumentException ignored) {
-                // Invalid origins are rejected.
             }
         }
         return false;
     }
 
-    private String extractOrigin(String headerValue) {
+    public static boolean matchesOriginPattern(String origin, String pattern) {
+        if (!StringUtils.hasText(origin) || !StringUtils.hasText(pattern)) {
+            return false;
+        }
+        if (origin.equals(pattern) || PatternMatchUtils.simpleMatch(pattern, origin)) {
+            return true;
+        }
+        try {
+            URI originUri = URI.create(origin);
+            URI allowedUri = URI.create(pattern.replace(":*", ""));
+            return Objects.equals(originUri.getScheme(), allowedUri.getScheme())
+                    && Objects.equals(originUri.getHost(), allowedUri.getHost())
+                    && (pattern.endsWith(":*") || originUri.getPort() == allowedUri.getPort());
+        } catch (IllegalArgumentException ignored) {
+            // Invalid origins are rejected.
+            return false;
+        }
+    }
+
+    public static String extractOrigin(String headerValue) {
         if (!StringUtils.hasText(headerValue)) {
             return null;
         }

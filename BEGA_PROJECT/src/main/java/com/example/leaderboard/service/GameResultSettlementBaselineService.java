@@ -132,7 +132,10 @@ public class GameResultSettlementBaselineService {
                 continue;
             }
 
-            if (game.isFinished()) {
+            if (SettlementGameReadiness.requiresManualReview(game)) {
+                log.warn("MANUAL_BASEBALL_DATA_REQUIRED: operator must verify game {} status and both scores.", game.getGameId());
+            }
+            if (SettlementGameReadiness.isReady(game)) {
                 if (!game.isDummyGame() && game.getGameDate() != null) {
                     frozenDates.add(new LegacyPerfectDayDate(game.getGameDate()));
                 }

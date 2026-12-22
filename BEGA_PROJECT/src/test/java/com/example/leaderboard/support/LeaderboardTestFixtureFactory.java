@@ -134,6 +134,7 @@ public final class LeaderboardTestFixtureFactory {
                 .awayTeam(awayTeam)
                 .homeScore(homeScore)
                 .awayScore(awayScore)
+                .gameStatus(homeScore == awayScore ? "DRAW" : "COMPLETED")
                 .gameDate(date)
                 .isDummy(false)
                 .build();

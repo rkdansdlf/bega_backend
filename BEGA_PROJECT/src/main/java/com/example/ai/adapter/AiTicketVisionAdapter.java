@@ -5,11 +5,13 @@ import com.example.kbo.dto.TicketInfo;
 import com.example.kbo.exception.TicketAnalysisException;
 import com.example.kbo.service.port.TicketVisionPort;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.MultipartBodyBuilder;
@@ -48,22 +50,29 @@ public class AiTicketVisionAdapter implements TicketVisionPort {
                     "티켓 분석 서비스 인증 설정이 누락되었습니다. 관리자에게 문의해주세요.");
         }
 
+        Path tempFile = null;
         try {
-            byte[] imageBytes = file.getBytes();
-            String fileName = file.getOriginalFilename() != null
+            // 티켓 이미지를 byte[]로 힙에 통째 적재하지 않고 임시 파일 스트리밍으로 전송한다.
+            tempFile = Files.createTempFile("ai-ticket-vision-", ".tmp");
+            file.transferTo(tempFile);
+
+            String fileName = StringUtils.hasText(file.getOriginalFilename())
                     ? file.getOriginalFilename()
                     : "ticket.jpg";
+            String contentType = file.getContentType();
             WebClient client = webClientBuilder
                     .baseUrl(Objects.requireNonNull(aiServiceUrl))
                     .build();
 
             try {
-                return analyzeWithUri(client, imageBytes, fileName, "/ai/vision/ticket", aiInternalToken);
+                return analyzeWithUri(
+                        client, tempFile, fileName, contentType, "/ai/vision/ticket", aiInternalToken);
             } catch (WebClientResponseException exception) {
                 if (exception.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
                     log.warn("Primary AI ticket endpoint not found, fallback to legacy path. cause={}",
                             exception.getMessage());
-                    return analyzeWithUri(client, imageBytes, fileName, "/vision/ticket", aiInternalToken);
+                    return analyzeWithUri(
+                            client, tempFile, fileName, contentType, "/vision/ticket", aiInternalToken);
                 }
                 throw mapUpstreamException(exception);
             }
@@ -96,22 +105,34 @@ public class AiTicketVisionAdapter implements TicketVisionPort {
             throw new TicketAnalysisException(
                     HttpStatus.BAD_GATEWAY,
                     "티켓 분석 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.");
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    log.warn("Failed to delete temporary ticket upload file: {}", tempFile, e);
+                }
+            }
         }
     }
 
     private TicketInfo analyzeWithUri(
             WebClient client,
-            byte[] imageBytes,
+            Path imagePath,
             String filename,
+            String contentType,
             String uri,
             String aiInternalToken) {
         MultipartBodyBuilder builder = new MultipartBodyBuilder();
-        builder.part("file", new ByteArrayResource(imageBytes) {
-            @Override
-            public String getFilename() {
-                return filename;
+        MultipartBodyBuilder.PartBuilder part = builder.part("file", new FileSystemResource(imagePath))
+                .filename(filename);
+        if (StringUtils.hasText(contentType)) {
+            try {
+                part.contentType(MediaType.parseMediaType(contentType));
+            } catch (IllegalArgumentException ignored) {
+                // 잘못된 MIME 문자열이면 기본값으로 전송
             }
-        });
+        }
 
         TicketInfo info = client.post()
                 .uri(uri)

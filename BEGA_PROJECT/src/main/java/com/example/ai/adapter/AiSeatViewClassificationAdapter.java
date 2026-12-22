@@ -4,11 +4,13 @@ import com.example.BegaDiary.Entity.SeatViewClassificationResult;
 import com.example.BegaDiary.Service.port.SeatViewClassificationPort;
 import com.example.ai.config.AiServiceSettings;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.MultipartBodyBuilder;
@@ -38,18 +40,24 @@ public class AiSeatViewClassificationAdapter implements SeatViewClassificationPo
             throw new IllegalStateException("Seat-view AI classifier is not configured.");
         }
 
+        Path tempFile = null;
         try {
-            byte[] imageBytes = file.getBytes();
-            String fileName = file.getOriginalFilename() != null
+            // 이미지를 byte[]로 힙에 통째 적재하지 않고 임시 파일 스트리밍으로 전송한다.
+            tempFile = Files.createTempFile("ai-seat-view-", ".tmp");
+            file.transferTo(tempFile);
+
+            String fileName = StringUtils.hasText(file.getOriginalFilename())
                     ? file.getOriginalFilename()
                     : "seat-view.jpg";
+            String contentType = file.getContentType();
             WebClient client = webClientBuilder.baseUrl(Objects.requireNonNull(aiServiceUrl)).build();
 
             try {
                 return classifyWithUri(
                         client,
-                        imageBytes,
+                        tempFile,
                         fileName,
+                        contentType,
                         "/ai/vision/seat-view-classify",
                         aiInternalToken);
             } catch (WebClientResponseException exception) {
@@ -58,8 +66,9 @@ public class AiSeatViewClassificationAdapter implements SeatViewClassificationPo
                             exception.getMessage());
                     return classifyWithUri(
                             client,
-                            imageBytes,
+                            tempFile,
                             fileName,
+                            contentType,
                             "/vision/seat-view-classify",
                             aiInternalToken);
                 }
@@ -67,22 +76,34 @@ public class AiSeatViewClassificationAdapter implements SeatViewClassificationPo
             }
         } catch (IOException exception) {
             throw new IllegalArgumentException("시야 사진 파일을 읽는 중 오류가 발생했습니다.");
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    log.warn("Failed to delete temporary seat-view upload file: {}", tempFile, e);
+                }
+            }
         }
     }
 
     private SeatViewClassificationResult classifyWithUri(
             WebClient client,
-            byte[] imageBytes,
+            Path imagePath,
             String filename,
+            String contentType,
             String uri,
             String aiInternalToken) {
         MultipartBodyBuilder builder = new MultipartBodyBuilder();
-        builder.part("file", new ByteArrayResource(imageBytes) {
-            @Override
-            public String getFilename() {
-                return filename;
+        MultipartBodyBuilder.PartBuilder part = builder.part("file", new FileSystemResource(imagePath))
+                .filename(filename);
+        if (StringUtils.hasText(contentType)) {
+            try {
+                part.contentType(MediaType.parseMediaType(contentType));
+            } catch (IllegalArgumentException ignored) {
+                // 잘못된 MIME 문자열이면 기본값으로 전송
             }
-        });
+        }
 
         SeatViewClassificationResult result = client.post()
                 .uri(uri)
