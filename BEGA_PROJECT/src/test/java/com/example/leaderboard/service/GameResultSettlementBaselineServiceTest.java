@@ -86,6 +86,24 @@ class GameResultSettlementBaselineServiceTest {
     }
 
     @Test
+    void processNextBatch_keepsLiveScoresPending() {
+        Prediction live = prediction(9L, "live", "home");
+        GameResultSettlementBaseline baseline = new GameResultSettlementBaseline(1L, live.getId(), 0L, false);
+        when(baselineRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(baseline));
+        when(predictionRepository.findTop500ByIdGreaterThanAndIdLessThanEqualOrderByIdAsc(0L, live.getId()))
+                .thenReturn(List.of(live));
+        when(gameRepository.findByGameIdIn(Set.of("live"))).thenReturn(List.of(
+                GameEntity.builder().gameId("live").homeTeam("LG").awayTeam("KIA")
+                        .gameDate(LocalDate.of(2026, 7, 1)).gameStatus("LIVE")
+                        .homeScore(3).awayScore(1).isDummy(false).build()));
+
+        service.processNextBatch();
+
+        verify(predictionRepository).markPendingForSettlement(Set.of(live.getId()), Prediction.ScoreSettlementStatus.PENDING);
+        verify(legacyPerfectDayDateRepository, org.mockito.Mockito.never()).saveAll(any());
+    }
+
+    @Test
     void processNextBatch_keepsMissingGamePredictionPendingForLaterInternalData() {
         Prediction missingGamePrediction = prediction(7L, "supplied-later", "home");
         Long cutoffId = missingGamePrediction.getId();
@@ -162,6 +180,7 @@ class GameResultSettlementBaselineServiceTest {
                 .gameDate(date)
                 .homeScore(homeScore)
                 .awayScore(awayScore)
+                .gameStatus(homeScore != null && awayScore != null ? "COMPLETED" : "SCHEDULED")
                 .isDummy(false)
                 .build();
     }
