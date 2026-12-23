@@ -312,10 +312,6 @@ public class JWTFilter extends OncePerRequestFilter {
         return CookieMutationOriginValidator.isAllowedOrigin(origin, allowedOrigins);
     }
 
-    private boolean matchesOriginPattern(String origin, String pattern) {
-        return CookieMutationOriginValidator.matchesOriginPattern(origin, pattern);
-    }
-
     private void markInvalidAuthor(HttpServletRequest request, String reason) {
         request.setAttribute("INVALID_AUTHOR", true);
         request.setAttribute("INVALID_AUTHOR_MESSAGE", reason);

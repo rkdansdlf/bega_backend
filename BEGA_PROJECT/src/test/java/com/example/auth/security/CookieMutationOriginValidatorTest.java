@@ -104,4 +104,34 @@ class CookieMutationOriginValidatorTest {
                 null, "https://www.begabaseball.xyz"))
                 .isFalse();
     }
+
+    @Test
+    void acceptsAllowedRefererEvenWhenOriginIsDisallowed() {
+        when(allowedOriginResolver.resolve()).thenReturn(List.of("https://www.begabaseball.xyz"));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/logout");
+        request.addHeader("Origin", "https://evil.example");
+        request.addHeader("Referer", "https://www.begabaseball.xyz/mypage");
+
+        assertThatCode(() -> validator.validate(request, "INVALID_LOGOUT_ORIGIN"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void extractOriginDropsUserInfoAndKeepsRealHost() {
+        assertThat(CookieMutationOriginValidator.extractOrigin("https://user:pass@www.begabaseball.xyz/mypage"))
+                .isEqualTo("https://www.begabaseball.xyz");
+        assertThat(CookieMutationOriginValidator.extractOrigin("https://www.begabaseball.xyz@evil.example/"))
+                .isEqualTo("https://evil.example");
+    }
+
+    @Test
+    void explicitDefaultPortDoesNotMatchPatternWithoutPort() {
+        String origin = CookieMutationOriginValidator.extractOrigin("https://www.begabaseball.xyz:443/mypage");
+
+        assertThat(origin).isEqualTo("https://www.begabaseball.xyz:443");
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(origin, "https://www.begabaseball.xyz"))
+                .isFalse();
+        assertThat(CookieMutationOriginValidator.matchesOriginPattern(origin, "https://www.begabaseball.xyz:*"))
+                .isTrue();
+    }
 }
