@@ -2,10 +2,13 @@ package com.example.common.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.mock.env.MockEnvironment;
 
 @DisplayName("AllowedOriginResolver tests")
@@ -79,5 +82,54 @@ class AllowedOriginResolverTest {
         assertThat(origins)
                 .doesNotContain("https://begabaseball.xyz")
                 .doesNotContain("https://*.frontend-dfl.pages.dev");
+    }
+
+    @Test
+    @DisplayName("prod profile should drop wildcard patterns that are not bound to an owned domain")
+    void dropsBroadWildcardPatternsInProd() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        AllowedOriginResolver resolver = new AllowedOriginResolver(
+                environment,
+                "https://*,http://*,*://begabaseball.xyz,https://*begabaseball.xyz,https://begabaseball.*,"
+                        + "https://*.xyz,https://*.co.kr,https://*.pages.dev,https://*.vercel.app,https://*:443",
+                true);
+
+        assertThat(resolver.resolve())
+                .containsExactly("https://www.begabaseball.xyz", "https://begabaseball.xyz");
+    }
+
+    @Test
+    @DisplayName("prod profile should keep subdomain and port wildcards bound to a concrete domain")
+    void keepsScopedWildcardPatternsInProd() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        AllowedOriginResolver resolver = new AllowedOriginResolver(
+                environment,
+                "https://*.begabaseball.xyz,https://*.frontend-dfl.pages.dev,http://localhost:*",
+                true);
+
+        assertThat(resolver.resolve())
+                .contains(
+                        "https://*.begabaseball.xyz",
+                        "https://*.frontend-dfl.pages.dev",
+                        "http://localhost:*");
+    }
+
+    @Test
+    @DisplayName("prod profile should not allow localhost when APP_ALLOWED_ORIGINS is unset")
+    void applicationDefaultAddsNoLocalOriginsInProd() throws IOException {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("prod");
+        new YamlPropertySourceLoader()
+                .load("application", new FileSystemResource("src/main/resources/application.yml"))
+                .forEach(environment.getPropertySources()::addLast);
+        AllowedOriginResolver resolver = new AllowedOriginResolver(
+                environment,
+                environment.getProperty("app.allowed-origins"),
+                false);
+
+        assertThat(resolver.resolve())
+                .containsExactly("https://www.begabaseball.xyz", "https://begabaseball.xyz");
     }
 }
