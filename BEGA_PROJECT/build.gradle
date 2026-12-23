@@ -434,3 +434,25 @@ tasks.withType(Test).configureEach {
 tasks.withType(JavaCompile) {
     options.compilerArgs += ["-parameters"]
 }
+
+// CI 샤딩: -PbegaTestShardCount / -PbegaTestShardIndex. 미지정 시 전체 테스트를 실행한다.
+// 클래스 이름 패턴으로 "골라 담지" 않고 다른 샤드 몫만 제외한다. 이름이 *Test 가 아닌 테스트도 빠지지 않는다.
+tasks.named('test') {
+	def shardCount = (providers.gradleProperty('begaTestShardCount').orNull ?: '1') as int
+	def shardIndex = (providers.gradleProperty('begaTestShardIndex').orNull ?: '0') as int
+	if (shardCount < 1 || shardIndex < 0 || shardIndex >= shardCount) {
+		throw new IllegalArgumentException(
+			"Invalid begaTestShardIndex=${shardIndex} for begaTestShardCount=${shardCount}")
+	}
+	inputs.property('begaTestShard', "${shardIndex}/${shardCount}")
+	if (shardCount > 1) {
+		exclude { element ->
+			if (element.directory) {
+				return false
+			}
+			// 중첩 클래스(Outer$Inner)는 바깥 클래스와 같은 샤드에 둔다.
+			def topLevel = element.relativePath.pathString.replaceFirst(/(\$.*)?\.class$/, '')
+			Math.floorMod(topLevel.hashCode(), shardCount) != shardIndex
+		}
+	}
+}
