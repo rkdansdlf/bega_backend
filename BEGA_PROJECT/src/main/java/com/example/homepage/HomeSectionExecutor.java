@@ -1,18 +1,15 @@
 package com.example.homepage;
 
+import static com.example.homepage.HomeReadFailures.rethrowRequiredDataOrDatabaseFailure;
+
 import com.example.kbo.validation.ManualBaseballDataRequiredException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.dao.TransientDataAccessResourceException;
-import org.springframework.transaction.CannotCreateTransactionException;
 
-import java.sql.SQLException;
-import java.sql.SQLRecoverableException;
-import java.sql.SQLTransientException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.concurrent.CancellationException;
@@ -108,26 +105,6 @@ class HomeSectionExecutor {
         for (HomePageFacadeService.SectionTask<?> task : tasks) {
             if (!task.future().isDone()) {
                 task.future().cancel(true);
-            }
-        }
-    }
-
-    void rethrowRequiredDataOrDatabaseFailure(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof ManualBaseballDataRequiredException manualDataRequired) {
-                throw manualDataRequired;
-            }
-            if (cause instanceof DataAccessException dataAccessException) {
-                throw dataAccessException;
-            }
-            if (cause instanceof CannotCreateTransactionException transactionException) {
-                throw transactionException;
-            }
-            if (cause instanceof SQLTransientException || cause instanceof SQLRecoverableException) {
-                throw new TransientDataAccessResourceException("Home database read temporarily unavailable", cause);
-            }
-            if (cause instanceof SQLException) {
-                throw new IllegalStateException("Home database read failed", cause);
             }
         }
     }

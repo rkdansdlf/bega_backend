@@ -1,20 +1,13 @@
 package com.example.homepage;
 
-import com.example.kbo.validation.ManualBaseballDataRequiredException;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
-import org.springframework.dao.TransientDataAccessResourceException;
-import org.springframework.stereotype.Component;
-import org.springframework.transaction.CannotCreateTransactionException;
+import static com.example.homepage.HomeReadFailures.rethrowRequiredDataOrDatabaseFailure;
 
-import java.sql.SQLException;
-import java.sql.SQLRecoverableException;
-import java.sql.SQLTransientException;
+import lombok.extern.slf4j.Slf4j;
+
 import java.time.LocalDate;
 import java.time.Year;
 import java.util.List;
 
-@Component
 @Slf4j
 public class HomeRankingSnapshotResolver {
 
@@ -188,26 +181,6 @@ public class HomeRankingSnapshotResolver {
             return LocalDate.of(targetYear, month, day);
         } catch (RuntimeException ex) {
             return null;
-        }
-    }
-
-    private void rethrowRequiredDataOrDatabaseFailure(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof ManualBaseballDataRequiredException manualDataRequired) {
-                throw manualDataRequired;
-            }
-            if (cause instanceof DataAccessException dataAccessException) {
-                throw dataAccessException;
-            }
-            if (cause instanceof CannotCreateTransactionException transactionException) {
-                throw transactionException;
-            }
-            if (cause instanceof SQLTransientException || cause instanceof SQLRecoverableException) {
-                throw new TransientDataAccessResourceException("Home database read temporarily unavailable", cause);
-            }
-            if (cause instanceof SQLException) {
-                throw new IllegalStateException("Home database read failed", cause);
-            }
         }
     }
 }

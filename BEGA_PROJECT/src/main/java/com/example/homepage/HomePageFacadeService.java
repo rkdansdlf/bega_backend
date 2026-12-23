@@ -1,5 +1,7 @@
 package com.example.homepage;
 
+import static com.example.homepage.HomeReadFailures.rethrowRequiredDataOrDatabaseFailure;
+
 import com.example.cheerboard.dto.PostSummaryRes;
 import com.example.cheerboard.service.CheerService;
 import com.example.kbo.validation.ManualBaseballDataOverrideService;
@@ -552,10 +554,6 @@ public class HomePageFacadeService {
 
     private void cancelSections(SectionTask<?>... tasks) {
         homeSectionExecutor.cancelSections(tasks);
-    }
-
-    private void rethrowRequiredDataOrDatabaseFailure(Throwable failure) {
-        homeSectionExecutor.rethrowRequiredDataOrDatabaseFailure(failure);
     }
 
     SectionResult<LeagueStartDatesDto> awaitLeagueStartDates(
