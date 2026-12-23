@@ -106,10 +106,35 @@ class CookieMutationOriginValidatorTest {
     }
 
     @Test
-    void acceptsAllowedRefererEvenWhenOriginIsDisallowed() {
+    void rejectsDisallowedOriginEvenWhenRefererIsAllowed() {
         when(allowedOriginResolver.resolve()).thenReturn(List.of("https://www.begabaseball.xyz"));
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/logout");
         request.addHeader("Origin", "https://evil.example");
+        request.addHeader("Referer", "https://www.begabaseball.xyz/mypage");
+
+        assertThatThrownBy(() -> validator.validate(request, "INVALID_LOGOUT_ORIGIN"))
+                .isInstanceOf(ForbiddenBusinessException.class);
+    }
+
+    @Test
+    void rejectsOpaqueOrMalformedOriginEvenWhenRefererIsAllowed() {
+        when(allowedOriginResolver.resolve()).thenReturn(List.of("https://www.begabaseball.xyz"));
+        for (String origin : List.of("null", "not a uri")) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/logout");
+            request.addHeader("Origin", origin);
+            request.addHeader("Referer", "https://www.begabaseball.xyz/mypage");
+
+            assertThatThrownBy(() -> validator.validate(request, "INVALID_LOGOUT_ORIGIN"))
+                    .as(origin)
+                    .isInstanceOf(ForbiddenBusinessException.class);
+        }
+    }
+
+    @Test
+    void fallsBackToRefererWhenOriginIsBlank() {
+        when(allowedOriginResolver.resolve()).thenReturn(List.of("https://www.begabaseball.xyz"));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/logout");
+        request.addHeader("Origin", "  ");
         request.addHeader("Referer", "https://www.begabaseball.xyz/mypage");
 
         assertThatCode(() -> validator.validate(request, "INVALID_LOGOUT_ORIGIN"))

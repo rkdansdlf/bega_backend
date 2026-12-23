@@ -139,6 +139,7 @@ public class JWTFilter extends OncePerRequestFilter {
         // - Bearer 전용 인증: Authorization 헤더는 스크립트가 명시적으로 넣어야 해서 CSRF 대상이 아니다.
         //   브라우저는 상태 변경 요청에 Origin 을 보내므로, Origin/Referer 가 둘 다 없으면 브라우저가 아닌
         //   클라이언트(모바일 앱, 서버 간 호출)로 보고 통과시킨다. 둘 중 하나라도 있으면 허용 목록과 대조한다.
+        // - 대조 대상: Origin 이 있으면 Origin 만 본다. Referer 는 Origin 이 없을 때만 대신 쓴다.
         String method = request.getMethod();
         if (!method.equals("GET") && !method.equals("HEAD") && !method.equals("OPTIONS")) {
             String referer = request.getHeader("Referer");
@@ -147,10 +148,8 @@ public class JWTFilter extends OncePerRequestFilter {
             boolean nonBrowserBearerRequest = !tokenFromCookie && isBlank(referer) && isBlank(origin);
 
             if (!nonBrowserBearerRequest) {
-                String refererOrigin = extractOrigin(referer);
-                String originValue = extractOrigin(origin);
-
-                boolean isAllowed = isAllowedOrigin(refererOrigin) || isAllowedOrigin(originValue);
+                boolean isAllowed = isAllowedOrigin(
+                        CookieMutationOriginValidator.resolveRequestOrigin(origin, referer));
 
                 if (!isAllowed) {
                     recordInvalidOrigin();
@@ -302,10 +301,6 @@ public class JWTFilter extends OncePerRequestFilter {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
-    }
-
-    private String extractOrigin(String headerValue) {
-        return CookieMutationOriginValidator.extractOrigin(headerValue);
     }
 
     private boolean isAllowedOrigin(String origin) {
