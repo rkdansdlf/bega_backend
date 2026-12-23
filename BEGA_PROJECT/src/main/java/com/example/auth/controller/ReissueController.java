@@ -1,5 +1,6 @@
 package com.example.auth.controller;
 
+import com.example.auth.security.CookieMutationOriginValidator;
 import com.example.auth.service.AuthSessionMetadataResolver;
 import com.example.auth.service.AuthSessionService;
 import com.example.auth.service.AuthSecurityMonitoringService;
@@ -11,14 +12,11 @@ import com.example.common.dto.ApiResponse;
 import com.example.common.exception.ForbiddenBusinessException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import java.net.URI;
 import java.util.List;
-import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.PatternMatchUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -65,10 +63,11 @@ public class ReissueController {
             return;
         }
 
-        String origin = extractOrigin(originHeader);
-        String refererOrigin = extractOrigin(refererHeader);
+        // Origin 이 있으면 Origin 만 판정한다. Referer 는 Origin 이 없을 때만 대신 쓴다.
+        String requestOrigin = CookieMutationOriginValidator.extractOrigin(
+                isBlank(originHeader) ? refererHeader : originHeader);
         List<String> allowedOrigins = allowedOriginResolver.resolve();
-        if (isAllowedOrigin(origin, allowedOrigins) || isAllowedOrigin(refererOrigin, allowedOrigins)) {
+        if (CookieMutationOriginValidator.isAllowedOrigin(requestOrigin, allowedOrigins)) {
             return;
         }
 
@@ -77,66 +76,6 @@ public class ReissueController {
         throw new ForbiddenBusinessException(
                 "INVALID_REISSUE_ORIGIN",
                 "허용되지 않은 출처의 토큰 재발급 요청입니다.");
-    }
-
-    private boolean isAllowedOrigin(String origin, List<String> allowedOrigins) {
-        if (isBlank(origin)) {
-            return false;
-        }
-        for (String allowed : allowedOrigins) {
-            if (matchesOriginPattern(origin, allowed)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean matchesOriginPattern(String origin, String pattern) {
-        if (isBlank(pattern)) {
-            return false;
-        }
-        if (origin.equals(pattern)) {
-            return true;
-        }
-        if (PatternMatchUtils.simpleMatch(pattern, origin)) {
-            return true;
-        }
-
-        try {
-            URI originUri = URI.create(origin);
-            URI patternUri = URI.create(pattern.replace(":*", ""));
-            if (pattern.endsWith(":*")) {
-                return Objects.equals(originUri.getScheme(), patternUri.getScheme())
-                        && Objects.equals(originUri.getHost(), patternUri.getHost());
-            }
-            return Objects.equals(originUri.getScheme(), patternUri.getScheme())
-                    && Objects.equals(originUri.getHost(), patternUri.getHost())
-                    && originUri.getPort() == patternUri.getPort();
-        } catch (IllegalArgumentException exception) {
-            return false;
-        }
-    }
-
-    private String extractOrigin(String headerValue) {
-        if (isBlank(headerValue)) {
-            return null;
-        }
-
-        try {
-            URI uri = URI.create(headerValue);
-            String scheme = uri.getScheme();
-            String host = uri.getHost();
-            int port = uri.getPort();
-            if (scheme == null || host == null) {
-                return null;
-            }
-            if (port == -1) {
-                return String.format("%s://%s", scheme, host);
-            }
-            return String.format("%s://%s:%d", scheme, host, port);
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
     }
 
     private boolean isBlank(String value) {
