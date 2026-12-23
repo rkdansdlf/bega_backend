@@ -126,6 +126,48 @@ class JWTFilterCsrfOriginTest {
     }
 
     @Test
+    @DisplayName("Origin 이 있으면 허용된 Referer 가 함께 와도 Origin 으로만 판정해 403")
+    void disallowedOrNullOrigin_withAllowedReferer_isForbidden() throws Exception {
+        int rejected = 0;
+        for (boolean cookieAuth : List.of(true, false)) {
+            for (String origin : List.of(EVIL_ORIGIN, "null", "not a uri")) {
+                SecurityContextHolder.clearContext();
+                MockHttpServletRequest request = post();
+                if (cookieAuth) {
+                    request.setCookies(new Cookie("Authorization", validToken()));
+                } else {
+                    request.addHeader("Authorization", "Bearer " + validToken());
+                }
+                request.addHeader("Origin", origin);
+                request.addHeader("Referer", ALLOWED_ORIGIN + "/mypage");
+
+                Result result = run(request);
+                rejected++;
+
+                String label = (cookieAuth ? "cookie " : "bearer ") + origin;
+                assertThat(result.response.getStatus()).as(label).isEqualTo(403);
+                assertThat(result.chainInvoked()).as(label).isFalse();
+                assertThat(SecurityContextHolder.getContext().getAuthentication()).as(label).isNull();
+            }
+        }
+        Mockito.verify(securityMonitoringService, Mockito.times(rejected)).recordInvalidOrigin();
+    }
+
+    @Test
+    @DisplayName("Origin 이 비어 있으면 Referer 로 판정한다")
+    void cookieAuth_blankOriginWithAllowedReferer_isAuthenticated() throws Exception {
+        MockHttpServletRequest request = post();
+        request.setCookies(new Cookie("Authorization", validToken()));
+        request.addHeader("Origin", "  ");
+        request.addHeader("Referer", ALLOWED_ORIGIN + "/mypage");
+
+        Result result = run(request);
+
+        assertThat(result.chainInvoked()).isTrue();
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNotNull();
+    }
+
+    @Test
     @DisplayName("쿠키 인증 + 조회(GET) 요청은 Origin 이 없어도 인증된다")
     void cookieAuth_safeMethodWithoutOrigin_isAuthenticated() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/mypage");

@@ -18,13 +18,22 @@ public class CookieMutationOriginValidator {
     private final AllowedOriginResolver allowedOriginResolver;
 
     public void validate(HttpServletRequest request, String errorCode) {
-        String origin = extractOrigin(request != null ? request.getHeader("Origin") : null);
-        String refererOrigin = extractOrigin(request != null ? request.getHeader("Referer") : null);
+        String requestOrigin = resolveRequestOrigin(
+                request != null ? request.getHeader("Origin") : null,
+                request != null ? request.getHeader("Referer") : null);
         List<String> allowedOrigins = allowedOriginResolver.resolve();
-        if (isAllowedOrigin(origin, allowedOrigins) || isAllowedOrigin(refererOrigin, allowedOrigins)) {
+        if (isAllowedOrigin(requestOrigin, allowedOrigins)) {
             return;
         }
         throw new ForbiddenBusinessException(errorCode, "허용되지 않은 출처의 쿠키 인증 요청입니다.");
+    }
+
+    /**
+     * 판정할 출처를 고른다. Origin 이 있으면 Origin 만 쓰고({@code null} 문자열이나 깨진 값도 포함),
+     * Referer 는 Origin 이 없거나 비어 있을 때만 대신 쓴다.
+     */
+    public static String resolveRequestOrigin(String originHeader, String refererHeader) {
+        return extractOrigin(StringUtils.hasText(originHeader) ? originHeader : refererHeader);
     }
 
     public static boolean isAllowedOrigin(String origin, List<String> allowedOrigins) {
