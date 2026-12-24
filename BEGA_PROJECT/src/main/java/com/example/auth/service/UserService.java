@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -31,35 +33,21 @@ import com.example.auth.dto.UserDto;
 import com.example.auth.dto.SignupDto;
 import com.example.mypage.dto.UserProfileDto;
 import com.example.auth.entity.UserEntity;
-import com.example.kbo.entity.TeamEntity;
-import com.example.auth.entity.Role;
 import com.example.auth.util.JWTUtil;
 import com.example.auth.util.AccountStatusUtil;
-import com.example.auth.util.HandleNormalizer;
-import com.example.auth.util.LogMaskingUtil;
 import com.example.auth.util.PasswordEncoderPolicy;
 import com.example.auth.repository.UserRepository;
 import com.example.auth.repository.UserBlockRepository;
 import com.example.auth.repository.UserFollowRepository;
 import com.example.kbo.repository.TeamRepository;
-import com.example.kbo.util.TeamCodeNormalizer;
 import com.example.auth.repository.RefreshRepository;
 
 import com.example.common.exception.UserNotFoundException;
-import com.example.common.exception.AuthenticationRequiredException;
 import com.example.common.exception.BadRequestBusinessException;
-import com.example.common.exception.DuplicateHandleException;
-import com.example.common.exception.TeamNotFoundException;
-import com.example.common.exception.DuplicateEmailException;
-import com.example.common.exception.DuplicateNameException;
 import com.example.common.exception.InvalidCredentialsException;
 
 import com.example.profile.storage.service.ProfileImageService;
 import com.example.media.service.MediaLinkService;
-import com.example.media.entity.MediaDomain;
-
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.security.access.AccessDeniedException;
 
 @Service
 public class UserService {
@@ -68,17 +56,11 @@ public class UserService {
     private static final Logger log = LoggerFactory.getLogger(UserService.class);
     static final ZoneId DAILY_BONUS_ZONE = ZoneId.of("Asia/Seoul");
     private static final int DAILY_LOGIN_BONUS_POINTS = 5;
-    private static final Pattern HANDLE_PATTERN = Pattern.compile("^@[a-z0-9_]{1,14}$");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     private static final Pattern BCRYPT_HASH_PATTERN = Pattern.compile(
             "^\\$2[aby]\\$(\\d{2})\\$[./A-Za-z0-9]{53}$");
 
     private final UserRepository userRepository;
-    private final TeamRepository teamRepository;
     private final RefreshRepository refreshRepository;
-    private final UserFollowRepository userFollowRepository;
-    private final UserBlockRepository userBlockRepository;
-    private final com.example.auth.repository.UserProviderRepository userProviderRepository;
     private final PasswordEncoder passwordEncoder;
     private final JWTUtil jwtUtil;
 
@@ -103,12 +85,12 @@ public class UserService {
         }
     }
 
-    private final ProfileImageService profileImageService;
-    private final MediaLinkService mediaLinkService;
     private final AccountDeletionService accountDeletionService;
     private final AccountSecurityService accountSecurityService;
     private final AuthSessionService authSessionService;
     private final LoginAttemptService loginAttemptService;
+    private final UserRegistrationService userRegistrationService;
+    private final UserProfileService userProfileService;
     private final MissingLoginEmailCache missingLoginEmailCache = new MissingLoginEmailCache();
 
     // Issue #48: 이메일 회원가입 계정은 인증 완료 전 비밀번호 로그인을 막는다.
@@ -131,22 +113,65 @@ public class UserService {
             AccountSecurityService accountSecurityService,
             AuthSessionService authSessionService,
             LoginAttemptService loginAttemptService) {
+        this(userRepository,
+                teamRepository,
+                refreshRepository,
+                userFollowRepository,
+                userBlockRepository,
+                userProviderRepository,
+                passwordEncoder,
+                jwtUtil,
+                profileImageService,
+                mediaLinkService,
+                accountDeletionService,
+                accountSecurityService,
+                authSessionService,
+                loginAttemptService,
+                null,
+                null);
+    }
+
+    @Autowired
+    public UserService(UserRepository userRepository,
+            TeamRepository teamRepository,
+            RefreshRepository refreshRepository,
+            UserFollowRepository userFollowRepository,
+            UserBlockRepository userBlockRepository,
+            com.example.auth.repository.UserProviderRepository userProviderRepository,
+            PasswordEncoder passwordEncoder,
+            JWTUtil jwtUtil,
+            ProfileImageService profileImageService,
+            MediaLinkService mediaLinkService,
+            AccountDeletionService accountDeletionService,
+            AccountSecurityService accountSecurityService,
+            AuthSessionService authSessionService,
+            LoginAttemptService loginAttemptService,
+            @Nullable UserRegistrationService userRegistrationService,
+            @Nullable UserProfileService userProfileService) {
         this.userRepository = userRepository;
-        this.teamRepository = teamRepository;
         this.refreshRepository = refreshRepository;
-        this.userFollowRepository = userFollowRepository;
-        this.userBlockRepository = userBlockRepository;
-        this.userProviderRepository = userProviderRepository;
         this.passwordEncoder = passwordEncoder;
         this.dummyPasswordHash = passwordEncoder.encode(DUMMY_PASSWORD_HASH_SEED);
         this.dummyBcryptPasswordHashes = DummyBcryptPasswordHashes.VALUE;
         this.jwtUtil = jwtUtil;
-        this.profileImageService = profileImageService;
-        this.mediaLinkService = mediaLinkService;
         this.accountDeletionService = accountDeletionService;
         this.accountSecurityService = accountSecurityService;
         this.authSessionService = authSessionService;
         this.loginAttemptService = loginAttemptService;
+        this.userRegistrationService = userRegistrationService != null
+                ? userRegistrationService
+                : new UserRegistrationService(userRepository, teamRepository, passwordEncoder);
+        this.userProfileService = userProfileService != null
+                ? userProfileService
+                : new UserProfileService(
+                        userRepository,
+                        teamRepository,
+                        userFollowRepository,
+                        userBlockRepository,
+                        userProviderRepository,
+                        profileImageService,
+                        mediaLinkService,
+                        accountSecurityService);
     }
 
     public JWTUtil getJWTUtil() {
@@ -158,17 +183,7 @@ public class UserService {
      */
     @Transactional
     public UserEntity saveUser(@NonNull SignupDto signupDto) {
-        UserDto userDto = Objects.requireNonNull(signupDto.toUserDto());
-        normalizeUserEmail(userDto);
-        this.signUp(userDto);
-
-        return findUserByEmailOrThrow(userDto.getEmail());
-    }
-
-    private void normalizeUserEmail(UserDto userDto) {
-        if (userDto != null && userDto.getEmail() != null) {
-            userDto.setEmail(normalizeEmail(userDto.getEmail()));
-        }
+        return userRegistrationService.saveUser(signupDto, this::evictMissingLoginEmail);
     }
 
     /**
@@ -176,124 +191,28 @@ public class UserService {
      */
     @Transactional
     public void signUp(@NonNull UserDto userDto) {
-        normalizeUserEmail(userDto);
-        // [Security Fix - High #2] 이메일 평문 로깅 방지 (CWE-532)
-        log.info("--- [SignUp] Attempt - Email: {} ---", LogMaskingUtil.maskEmail(userDto.getEmail()));
-
-        Optional<UserEntity> existingUser = userRepository.findByEmail(userDto.getEmail());
-
-        if (existingUser.isPresent()) {
-            handleExistingUser(existingUser.get());
-            return;
-        }
-
-        createNewUser(userDto);
-    }
-
-    /**
-     * 기존 사용자 처리.
-     * 일반 회원가입은 이미 등록된 이메일이면 항상 409(중복)로 거절한다.
-     * 소셜 계정 연동은 인증된 사용자 + OAuth2 검증을 거치는 전용 절차에서만 허용하며,
-     * 비로그인 회원가입 요청으로는 기존 계정의 provider 정보를 절대 변경하지 않는다.
-     */
-    private void handleExistingUser(UserEntity existingUser) {
-        log.warn("Attempted signup with existing account: userId={}", existingUser.getId());
-        throw new DuplicateEmailException(existingUser.getEmail());
-    }
-
-    /**
-     * 신규 사용자 생성
-     */
-    private void createNewUser(@NonNull UserDto userDto) {
-        String handle = validateAndNormalizeHandle(userDto.getHandle());
-        if (userRepository.existsByHandle(handle)) {
-            throw new DuplicateHandleException(handle);
-        }
-
-        String favoriteTeamName = userDto.getFavoriteTeam();
-        String roleKey = getRoleKeyByFavoriteTeam(favoriteTeamName);
-        String teamId = getTeamIdByFavoriteTeamName(favoriteTeamName);
-        TeamEntity team = findTeamById(teamId);
-        String encodedPassword = encodePasswordIfPresent(userDto.getPassword());
-
-        UserEntity user = UserEntity.builder()
-                .name(userDto.getName())
-                .handle(handle)
-                .uniqueId(java.util.UUID.randomUUID())
-                .email(userDto.getEmail())
-                .password(encodedPassword)
-                .favoriteTeam(team)
-                .role(roleKey)
-                // /signup 의 provider/providerId 는 클라이언트 입력이므로 신뢰하지 않는다:
-                // 항상 LOCAL 계정으로 만들고 미인증으로 시작한다(소셜 연결은 OAuth 흐름에서만).
-                .provider("LOCAL")
-                .providerId(null)
-                .emailVerified(false)
-                .build();
-
-        try {
-            userRepository.save(Objects.requireNonNull(user));
-            evictMissingLoginEmail(user.getEmail());
-        } catch (DataIntegrityViolationException ex) {
-            RuntimeException mapped = mapDuplicateUserConstraint(ex, user.getEmail(), handle);
-            if (mapped != null) {
-                throw mapped;
-            }
-            throw ex;
-        }
+        userRegistrationService.signUp(userDto, this::evictMissingLoginEmail);
     }
 
     /**
      * 핸들 유효성 검증 및 정규화
      */
     public String validateAndNormalizeHandle(String handle) {
-        if (handle == null || handle.trim().isEmpty()) {
-            throw new IllegalArgumentException("아이디(@handle)는 필수 입력 항목입니다.");
-        }
-
-        String trimmedHandle = handle.trim();
-        if (!trimmedHandle.startsWith("@")) {
-            trimmedHandle = "@" + trimmedHandle;
-        }
-        trimmedHandle = trimmedHandle.toLowerCase(Locale.ROOT);
-
-        // 정책: 시작은 @, 최대 15자, 영문/숫자/_ 만 허용
-        if (trimmedHandle.length() > 15) {
-            throw new IllegalArgumentException("아이디(@handle)는 최대 15자까지 가능합니다.");
-        }
-
-        if (!HANDLE_PATTERN.matcher(trimmedHandle).matches()) {
-            throw new IllegalArgumentException("아이디(@handle)는 영문, 숫자, 밑줄(_)만 포함할 수 있습니다.");
-        }
-
-        return trimmedHandle;
+        return userRegistrationService.validateAndNormalizeHandle(handle);
     }
 
     @Transactional(readOnly = true)
     public com.example.auth.dto.AvailabilityCheckResponseDto checkHandleAvailability(String handle) {
-        String normalizedHandle = validateAndNormalizeHandle(handle);
-        return new com.example.auth.dto.AvailabilityCheckResponseDto(
-                !userRepository.existsByHandle(normalizedHandle),
-                normalizedHandle);
+        return userRegistrationService.checkHandleAvailability(handle);
     }
 
     @Transactional(readOnly = true)
     public com.example.auth.dto.AvailabilityCheckResponseDto checkEmailAvailability(String email) {
-        String normalizedEmail = validateAndNormalizeEmail(email);
-        return new com.example.auth.dto.AvailabilityCheckResponseDto(
-                !userRepository.existsByEmail(normalizedEmail),
-                normalizedEmail);
+        return userRegistrationService.checkEmailAvailability(email);
     }
 
     public String validateAndNormalizeEmail(String email) {
-        String normalizedEmail = normalizeEmail(email);
-        if (normalizedEmail.isBlank()) {
-            throw new BadRequestBusinessException("EMAIL_REQUIRED", "이메일을 입력해 주세요.");
-        }
-        if (!EMAIL_PATTERN.matcher(normalizedEmail).matches()) {
-            throw new BadRequestBusinessException("EMAIL_INVALID", "유효하지 않은 이메일 형식입니다.");
-        }
-        return normalizedEmail;
+        return userRegistrationService.validateAndNormalizeEmail(email);
     }
 
     /**
@@ -509,77 +428,9 @@ public class UserService {
      */
     @Transactional
     public UserEntity updateProfile(@NonNull Long id, @NonNull UserProfileDto updateDto) {
-        UserEntity user = findUserByIdForUpdate(id);
-
-        updateUserName(user, updateDto.getName());
-        updateProfileImage(user, updateDto.getProfileImageUrl());
-        updateFavoriteTeam(user, updateDto.getFavoriteTeam());
-        updateBio(user, updateDto.getBio());
-
-        return userRepository.save(Objects.requireNonNull(user));
+        return userProfileService.updateProfile(id, updateDto);
     }
 
-    private void updateUserName(UserEntity user, String name) {
-        user.setName(name);
-    }
-
-    private void updateProfileImage(UserEntity user, String imageUrl) {
-        if (imageUrl == null || imageUrl.isEmpty()) {
-            return;
-        }
-
-        String currentPath = profileImageService.normalizeProfileStoragePath(user.getProfileImageUrl());
-        String requestedPath = profileImageService.normalizeProfileStoragePath(imageUrl);
-        if (Objects.equals(currentPath, requestedPath)) {
-            if (MediaDomain.PROFILE.isManagedPath(requestedPath)) {
-                MediaLinkService.ProfileLinkResult linkResult = mediaLinkService.syncProfileLinks(user.getId(), requestedPath);
-                user.setProfileImageUrl(linkResult.profileObjectKey());
-                user.setProfileFeedImageUrl(linkResult.profileFeedObjectKey());
-            } else {
-                user.setProfileImageUrl(requestedPath);
-            }
-            return;
-        }
-        String resolvedCurrentUrl = profileImageService.getProfileImageUrlForUser(user.getId(), user.getProfileImageUrl());
-        if (Objects.equals(resolvedCurrentUrl, imageUrl)) {
-            return;
-        }
-
-        String normalizedPath = profileImageService.normalizeProfileStoragePathForUser(user.getId(), imageUrl);
-        MediaLinkService.ProfileLinkResult linkResult = mediaLinkService.syncProfileLinks(user.getId(), normalizedPath);
-        user.setProfileImageUrl(linkResult.profileObjectKey() != null ? linkResult.profileObjectKey() : normalizedPath);
-        user.setProfileFeedImageUrl(linkResult.profileFeedObjectKey());
-    }
-
-    private void updateBio(UserEntity user, String bio) {
-        // null이거나 빈 문자열이면 업데이트 (삭제 가능)
-        if (bio != null) {
-            String trimmedBio = bio.trim();
-            if (trimmedBio.length() > 500) {
-                trimmedBio = trimmedBio.substring(0, 500);
-            }
-            user.setBio(trimmedBio);
-        }
-    }
-
-    /**
-     * 응원팀 업데이트 (관리자가 아닌 경우에만 팀 확인)
-     */
-    private void updateFavoriteTeam(UserEntity user, String teamId) {
-        if (teamId != null && !teamId.trim().isEmpty()) {
-            String normalizedTeamId = TeamCodeNormalizer.normalize(teamId);
-            TeamEntity team = teamRepository.findByTeamIdAndIsActive(normalizedTeamId, true)
-                    .orElseThrow(() -> new TeamNotFoundException(teamId));
-            user.setFavoriteTeam(team);
-        } else {
-            user.setFavoriteTeam(null);
-        }
-        // 팀 변경 시 role은 변경하지 않음 (ADMIN/USER 유지)
-    }
-
-    /**
-     * 비밀번호 변경 (일반 로그인 사용자만)
-     */
     /**
      * 비밀번호 변경 (소셜 로그인 사용자도 비밀번호 설정 가능)
      */
@@ -621,16 +472,7 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public java.util.List<com.example.mypage.dto.UserProviderDto> getConnectedProviders(Long userId) {
-        return userProviderRepository.findByUserId(userId).stream()
-                .map(provider -> com.example.mypage.dto.UserProviderDto.builder()
-                        .provider(provider.getProvider())
-                        .providerId(provider.getProviderId())
-                        .email(provider.getEmail())
-                        .connectedAt(provider.getConnectedAt() != null
-                                ? java.time.format.DateTimeFormatter.ISO_INSTANT.format(provider.getConnectedAt())
-                                : null)
-                        .build())
-                .collect(java.util.stream.Collectors.toList());
+        return userProfileService.getConnectedProviders(userId);
     }
 
     /**
@@ -638,27 +480,7 @@ public class UserService {
      */
     @Transactional
     public void unlinkProvider(Long userId, String provider) {
-        // 최소 1개의 로그인 방식은 남겨둬야 함 (비밀번호가 있거나, 다른 연동 계정이 있어야 함)
-        UserEntity user = findUserByIdForUpdate(Objects.requireNonNull(userId));
-        boolean hasPassword = user.getPassword() != null && !user.getPassword().startsWith("oauth2_user"); // "oauth2_user"
-                                                                                                           // is
-                                                                                                           // deprecated
-                                                                                                           // but
-                                                                                                           // checking
-                                                                                                           // just in
-                                                                                                           // case
-
-        long linkedCount = userProviderRepository.findByUserId(userId).size();
-
-        if (!hasPassword && linkedCount <= 1) {
-            throw new BadRequestBusinessException(
-                    "LOGIN_METHOD_REQUIRED",
-                    "최소 하나의 로그인 방식(비밀번호 또는 소셜 연동)이 존재해야 합니다.");
-        }
-
-        userProviderRepository.deleteByUserIdAndProvider(userId, provider);
-        accountSecurityService.recordProviderUnlinked(userId, provider);
-        log.info("Unlinked info for user ID: {}, provider: {}", userId, provider);
+        userProfileService.unlinkProvider(userId, provider);
     }
 
     /**
@@ -666,8 +488,7 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public boolean isSocialVerified(Long userId) {
-        return userProviderRepository.findByUserId(userId).stream()
-                .anyMatch(p -> "kakao".equalsIgnoreCase(p.getProvider()) || "naver".equalsIgnoreCase(p.getProvider()));
+        return userProfileService.isSocialVerified(userId);
     }
 
     /**
@@ -776,71 +597,12 @@ public class UserService {
      */
     @Transactional(readOnly = true)
     public com.example.auth.dto.PublicUserProfileDto getPublicUserProfileByHandle(String handle, Long currentUserId) {
-        UserEntity user = findUserByHandleOrThrow(handle);
-        validatePublicProfileAccess(user, currentUserId);
-        return toPublicUserProfile(user);
-    }
-
-    private com.example.auth.dto.PublicUserProfileDto toPublicUserProfile(UserEntity user) {
-        return com.example.auth.dto.PublicUserProfileDto.builder()
-                .name(user.getName())
-                .handle(user.getHandle())
-                .favoriteTeam(user.getFavoriteTeamId())
-                .profileImageUrl(resolvePublicProfileImageUrl(user.getId(), user.getProfileImageUrl()))
-                .bio(user.getBio())
-                .cheerPoints(user.getCheerPoints())
-                .build();
-    }
-
-    private UserEntity findUserByHandleOrThrow(String handle) {
-        return HandleNormalizer.candidates(handle).stream()
-                .map(userRepository::findByHandle)
-                .flatMap(Optional::stream)
-                .findFirst()
-                .orElseThrow(() -> new UserNotFoundException("handle", handle));
+        return userProfileService.getPublicUserProfileByHandle(handle, currentUserId);
     }
 
     @Transactional(readOnly = true)
     public Long getUserIdByHandle(String handle) {
-        return findUserByHandleOrThrow(handle).getId();
-    }
-
-    private void validatePublicProfileAccess(UserEntity target, Long currentUserId) {
-        Long targetUserId = target.getId();
-        if (targetUserId == null) {
-            throw new UserNotFoundException("userId", "null");
-        }
-
-        if (currentUserId != null && currentUserId.equals(targetUserId)) {
-            return;
-        }
-
-        if (currentUserId != null && userBlockRepository.existsBidirectionalBlock(currentUserId, targetUserId)) {
-            throw new AccessDeniedException("차단 관계인 사용자의 프로필은 조회할 수 없습니다.");
-        }
-
-        if (!target.isPrivateAccount()) {
-            return;
-        }
-
-        if (currentUserId != null
-                && userFollowRepository.existsById(new com.example.auth.entity.UserFollow.Id(currentUserId, targetUserId))) {
-            return;
-        }
-
-        throw new AccessDeniedException("비공개 계정의 프로필은 팔로워만 조회할 수 있습니다.");
-    }
-
-    private String resolvePublicProfileImageUrl(Long ownerUserId, String profileImageUrl) {
-        if (profileImageUrl == null || profileImageUrl.isBlank()) {
-            return null;
-        }
-        try {
-            return profileImageService.getProfileImageUrlForUser(ownerUserId, profileImageUrl);
-        } catch (Exception e) {
-            log.warn("Failed to resolve public profile image URL: {}", e.getMessage());
-            return null;
-        }
+        return userProfileService.getUserIdByHandle(handle);
     }
 
     /**
@@ -888,64 +650,10 @@ public class UserService {
         }
     }
 
-    /**
-     * 이메일로 사용자 조회 (로그인용)
-     */
-    private UserEntity findUserByEmailOrThrow(String email) {
-        return userRepository.findByEmail(normalizeEmail(email))
-                .orElseThrow(() -> new InvalidCredentialsException());
-    }
-
     private String normalizeEmail(String email) {
         return Optional.ofNullable(email)
                 .map(value -> value.trim().toLowerCase(Locale.ROOT))
                 .orElse("");
-    }
-
-    private RuntimeException mapDuplicateUserConstraint(
-            DataIntegrityViolationException exception,
-            String email,
-            String handle) {
-        String message = exception.getMostSpecificCause() != null
-                ? exception.getMostSpecificCause().getMessage()
-                : exception.getMessage();
-        if (message == null) {
-            return null;
-        }
-
-        String loweredMessage = message.toLowerCase(Locale.ROOT);
-        if (loweredMessage.contains("uq_users_handle")
-                || loweredMessage.contains(" users(handle)")
-                || loweredMessage.contains(" users (handle)")
-                || loweredMessage.contains(".handle")) {
-            return new DuplicateHandleException(handle);
-        }
-
-        if (loweredMessage.contains("uq_users_email")
-                || loweredMessage.contains(" users(email)")
-                || loweredMessage.contains(" users (email)")
-                || loweredMessage.contains(".email")) {
-            return new DuplicateEmailException(email);
-        }
-
-        return null;
-    }
-
-    /**
-     * 팀 ID로 팀 조회
-     */
-    private TeamEntity findTeamById(String teamId) {
-        if (teamId == null) {
-            return null;
-        }
-
-        log.info("Fetching TeamEntity with ID: {}", teamId);
-        return teamRepository.findById(teamId)
-                .orElseThrow(() -> new TeamNotFoundException(teamId));
-    }
-
-    private String encodePasswordIfPresent(String password) {
-        return password != null ? passwordEncoder.encode(password) : null;
     }
 
     private UserDto convertToUserDto(UserEntity userEntity) {
@@ -962,57 +670,8 @@ public class UserService {
                 .build();
     }
 
-    /**
-     * 일반 회원가입 시 항상 USER 역할 부여 (팀과 무관)
-     */
-    private String getRoleKeyByFavoriteTeam(String teamName) {
-        // 모든 일반 가입자는 ROLE_USER
-        return Role.USER.getKey();
-    }
-
-    private String getTeamIdByFavoriteTeamName(String teamName) {
-        if (teamName == null || "없음".equals(teamName) || teamName.trim().isEmpty()) {
-            return null;
-        }
-
-        return switch (teamName) {
-            case "삼성 라이온즈" -> "SS";
-            case "롯데 자이언츠" -> "LT";
-            case "LG 트윈스" -> "LG";
-            case "두산 베어스" -> "DB";
-            case "키움 히어로즈" -> "KH";
-            case "한화 이글스" -> "HH";
-            case "SSG 랜더스" -> "SSG";
-            case "NC 다이노스" -> "NC";
-            case "KT 위즈" -> "KT";
-            case "기아 타이거즈", "KIA 타이거즈" -> "KIA";
-            default -> null;
-        };
-    }
-
     @Transactional(readOnly = true)
     public String ensureNameAvailable(Long userId, String name) {
-        if (userId == null) {
-            throw new AuthenticationRequiredException("인증이 필요합니다.");
-        }
-
-        String normalizedName = name == null ? "" : name.trim();
-        if (normalizedName.isBlank()) {
-            throw new BadRequestBusinessException("NAME_REQUIRED", "닉네임을 입력해 주세요.");
-        }
-        if (normalizedName.length() < 2) {
-            throw new BadRequestBusinessException("NAME_TOO_SHORT", "닉네임은 최소 2자 이상이어야 합니다.");
-        }
-        if (normalizedName.length() > 20) {
-            throw new BadRequestBusinessException("NAME_TOO_LONG", "닉네임은 20자 이하여야 합니다.");
-        }
-
-        UserEntity target = userRepository.findById(userId).orElseThrow(() -> new UserNotFoundException(userId));
-        Optional<UserEntity> existing = userRepository.findByNameIgnoreCase(normalizedName);
-        if (existing.isPresent() && !existing.get().getId().equals(target.getId())) {
-            throw new DuplicateNameException(normalizedName);
-        }
-
-        return normalizedName;
+        return userRegistrationService.ensureNameAvailable(userId, name);
     }
 }
