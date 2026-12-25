@@ -27,8 +27,7 @@ public class CancelRefundPreviewService {
     @Transactional(readOnly = true)
     public ApplicationCancelPreviewResponse preview(
             Long applicationId,
-            Long userId,
-            CancelReasonType reasonType) {
+            Long userId) {
         PartyApplication application = partyApplicationRepository.findById(applicationId)
                 .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
 
@@ -68,10 +67,27 @@ public class CancelRefundPreviewService {
                     tx.getSettlementStatus());
         }
 
-        CancelReasonType effectiveReason = reasonType != null
-                ? reasonType
-                : CancelReasonType.BUYER_CHANGED_MIND;
-        CancelPolicyService.RefundDecision decision = cancelPolicyService.decide(grossAmount, effectiveReason);
+        // 이미 접수된 환불 요청이 있으면 실제 취소도 그 금액을 그대로 사용한다.
+        if (tx != null && tx.getCancellationRequestedAt() != null
+                && tx.getRequestedRefundAmount() != null
+                && tx.getRequestedFeeAmount() != null
+                && tx.getCancelReasonType() != null
+                && tx.getRefundPolicyApplied() != null) {
+            return new ApplicationCancelPreviewResponse(
+                    application.getId(),
+                    true,
+                    grossAmount,
+                    tx.getRequestedRefundAmount(),
+                    tx.getRequestedFeeAmount(),
+                    tx.getRefundPolicyApplied(),
+                    tx.getPaymentStatus(),
+                    tx.getSettlementStatus());
+        }
+
+        // 신청자 취소는 요청 사유와 무관하게 BUYER_CHANGED_MIND 로 처리된다
+        // (PartyApplicationService.sanitizeApplicantCancelRequest).
+        CancelPolicyService.RefundDecision decision =
+                cancelPolicyService.decide(grossAmount, CancelReasonType.BUYER_CHANGED_MIND);
 
         return new ApplicationCancelPreviewResponse(
                 application.getId(),
