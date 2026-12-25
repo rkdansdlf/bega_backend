@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **333**
+Schemas: **334**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -3456,6 +3456,28 @@ Required properties: `content`, `hasNext`, `hasPrevious`, `page`, `size`, `total
 | `size` | yes | `integer (int32)` | — | — |
 | `totalElements` | yes | `integer (int64)` | — | — |
 | `totalPages` | yes | `integer (int32)` | — | — |
+
+<a id="mateapplicationcancelpreviewresponse"></a>
+## MateApplicationCancelPreviewResponse
+Schema: `{<br>  "properties" : {<br>    "applicationId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "feeCharged" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "grossAmount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "paid" : {<br>      "type" : "boolean"<br>    },<br>    "paymentStatus" : {<br>      "enum" : [ "PAID", "REFUND_REQUESTED", "CANCELED", "REFUND_FAILED" ],<br>      "type" : "string"<br>    },<br>    "refundAmount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "refundPolicyApplied" : {<br>      "type" : "string"<br>    },<br>    "settlementStatus" : {<br>      "enum" : [ "PENDING", "REQUESTED", "COMPLETED", "FAILED", "SKIPPED", "REFUNDED_AFTER_SETTLEMENT" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `applicationId` | no | `integer (int64)` | — | — |
+| `feeCharged` | no | `integer (int32)` | — | — |
+| `grossAmount` | no | `integer (int32)` | — | — |
+| `paid` | no | `boolean` | — | — |
+| `paymentStatus` | no | `string` | — | — |
+| `refundAmount` | no | `integer (int32)` | — | — |
+| `refundPolicyApplied` | no | `string` | — | — |
+| `settlementStatus` | no | `string` | — | — |
+
+#### Property metadata: `paymentStatus`
+- Enum: `PAID`, `REFUND_REQUESTED`, `CANCELED`, `REFUND_FAILED`
+
+#### Property metadata: `settlementStatus`
+- Enum: `PENDING`, `REQUESTED`, `COMPLETED`, `FAILED`, `SKIPPED`, `REFUNDED_AFTER_SETTLEMENT`
 
 <a id="mateapplicationcancelrequest"></a>
 ## MateApplicationCancelRequest
