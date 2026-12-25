@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **282**
-Operations: **307**
+Paths: **283**
+Operations: **308**
 
 ## account-security-controller
 
@@ -1784,6 +1784,20 @@ OK
 
 Media type: `*/*`
 Schema: `object`
+
+## diary-season-report-controller
+
+### GET `/api/diary/season-report`
+- Operation ID: `getSeasonReport`
+- Tags: `diary-season-report-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [DiarySeasonReportDto](openapi-schemas.md#diaryseasonreportdto)
 
 ## dm-controller
 

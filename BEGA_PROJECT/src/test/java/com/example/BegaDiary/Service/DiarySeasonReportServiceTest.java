@@ -1,12 +1,15 @@
 package com.example.BegaDiary.Service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.BegaDiary.Entity.DiarySeasonReportDto;
 import com.example.BegaDiary.Entity.DiaryStatisticsDto;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class DiarySeasonReportServiceTest {
@@ -36,7 +39,7 @@ class DiarySeasonReportServiceTest {
                 .earnedBadges(List.of("승리 요정"))
                 .build();
 
-        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026);
+        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026, true);
 
         assertThat(report.personaTitle()).isEqualTo("직관 불패 승리 요정");
         assertThat(report.winRate()).isEqualTo(80.0);
@@ -60,7 +63,7 @@ class DiarySeasonReportServiceTest {
                 .longestWinStreak(1)
                 .build();
 
-        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026);
+        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026, true);
 
         assertThat(report.personaTitle()).isEqualTo("전국 원정대");
         assertThat(report.personaTagline()).contains("원정 직관 5경기");
@@ -68,6 +71,7 @@ class DiarySeasonReportServiceTest {
 
     @Test
     void handlesEmptyDiaryGracefully() {
+        when(diaryService.getSeasonStatistics(eq(42L), anyInt())).thenReturn(DiaryStatisticsDto.builder().build());
         when(diaryService.getStatistics(42L)).thenReturn(DiaryStatisticsDto.builder().build());
 
         DiarySeasonReportDto report = reportService.buildSeasonReport(42L);
@@ -91,7 +95,7 @@ class DiarySeasonReportServiceTest {
                 .longestWinStreak(3)
                 .build();
 
-        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026);
+        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026, true);
 
         assertThat(report.personaTitle()).isEqualTo("연승 메이커");
         assertThat(report.highlights()).anyMatch(item -> item.contains("3연승"));
@@ -105,8 +109,40 @@ class DiarySeasonReportServiceTest {
                 .luckyDay("-")
                 .build();
 
-        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026);
+        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026, true);
 
         assertThat(report.highlights()).noneMatch(item -> item.contains("상대") || item.contains("요일"));
+    }
+
+    @Test
+    void omitsOpponentAndDayWithoutAnyWin() {
+        DiaryStatisticsDto stats = DiaryStatisticsDto.builder()
+                .totalCount(2)
+                .totalLosses(2)
+                .bestOpponent("두산")
+                .opponentWinRates(Map.of("두산", DiaryStatisticsDto.OpponentStats.builder().losses(2).build()))
+                .luckyDay("토")
+                .dayOfWeekStats(Map.of("토", DiaryStatisticsDto.DayStats.builder().count(2).build()))
+                .build();
+
+        DiarySeasonReportDto report = reportService.buildSeasonReport(stats, 2026, true);
+
+        assertThat(report.bestOpponent()).isNull();
+        assertThat(report.luckyDay()).isNull();
+        assertThat(report.highlights()).noneMatch(item -> item.contains("상대") || item.contains("요일"));
+    }
+
+    @Test
+    void waitsForFirstGameWhenOnlyPastSeasonsHaveRecords() {
+        when(diaryService.getSeasonStatistics(eq(7L), anyInt()))
+                .thenReturn(DiaryStatisticsDto.builder().totalCount(0).build());
+        when(diaryService.getStatistics(7L))
+                .thenReturn(DiaryStatisticsDto.builder().totalCount(12).earnedBadges(List.of("flame")).build());
+
+        DiarySeasonReportDto report = reportService.buildSeasonReport(7L);
+
+        assertThat(report.personaTitle()).isEqualTo("시즌 첫 직관 대기 중");
+        assertThat(report.totalCount()).isZero();
+        assertThat(report.earnedBadges()).containsExactly("flame");
     }
 }

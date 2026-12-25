@@ -24,11 +24,15 @@ public class DiarySeasonReportService {
 
     @Transactional(readOnly = true)
     public DiarySeasonReportDto buildSeasonReport(Long userId) {
-        DiaryStatisticsDto stats = diaryService.getStatistics(userId);
-        return buildSeasonReport(stats, LocalDate.now(SEOUL_ZONE).getYear());
+        int seasonYear = LocalDate.now(SEOUL_ZONE).getYear();
+        DiaryStatisticsDto season = diaryService.getSeasonStatistics(userId, seasonYear);
+        DiaryStatisticsDto lifetime = diaryService.getStatistics(userId);
+        // 배지는 한 번 얻으면 유지되므로 누적 통계를 따른다.
+        season.setEarnedBadges(lifetime.getEarnedBadges());
+        return buildSeasonReport(season, seasonYear, safeInt(lifetime.getTotalCount()) > 0);
     }
 
-    DiarySeasonReportDto buildSeasonReport(DiaryStatisticsDto stats, int seasonYear) {
+    DiarySeasonReportDto buildSeasonReport(DiaryStatisticsDto stats, int seasonYear, boolean hasPastRecords) {
         int totalCount = safeInt(stats != null ? stats.getTotalCount() : null);
         int totalWins = safeInt(stats != null ? stats.getTotalWins() : null);
         int totalLosses = safeInt(stats != null ? stats.getTotalLosses() : null);
@@ -43,14 +47,17 @@ public class DiarySeasonReportService {
         int awayVisits = safeInt(stats != null ? stats.getAwayVisitCount() : null);
         String mostVisitedStadium = stats != null ? stats.getMostVisitedStadium() : null;
         int mostVisitedCount = safeInt(stats != null ? stats.getMostVisitedCount() : null);
-        String bestOpponent = stats != null ? stats.getBestOpponent() : null;
-        String luckyDay = stats != null ? stats.getLuckyDay() : null;
+        String bestOpponent = winningOpponent(stats);
+        String luckyDay = winningDay(stats);
         String happiestMonth = stats != null ? stats.getHappiestMonth() : null;
         List<String> earnedBadges = stats != null && stats.getEarnedBadges() != null
                 ? List.copyOf(stats.getEarnedBadges())
                 : List.of();
 
-        Persona persona = classifyPersona(totalCount, winRate, longestWinStreak, homeVisits, awayVisits);
+        boolean awaitingSeason = totalCount == 0 && hasPastRecords;
+        Persona persona = awaitingSeason
+                ? new Persona("시즌 첫 직관 대기 중", "올해 첫 직관 일기를 남기면 시즌 리포트가 채워집니다.")
+                : classifyPersona(totalCount, winRate, longestWinStreak, homeVisits, awayVisits);
         List<String> highlights = buildHighlights(
                 totalCount,
                 winRate,
@@ -60,7 +67,9 @@ public class DiarySeasonReportService {
                 bestOpponent,
                 luckyDay,
                 happiestMonth);
-        String shareSummaryText = buildShareSummaryText(
+        String shareSummaryText = awaitingSeason
+                ? String.format("[BEGA %d 직관 리포트] 올해 첫 직관을 기다리는 중!", seasonYear)
+                : buildShareSummaryText(
                 seasonYear,
                 persona.title(),
                 totalCount,
@@ -156,10 +165,10 @@ public class DiarySeasonReportService {
         if (longestWinStreak >= 2) {
             items.add(String.format("최장 직관 %d연승 달성", longestWinStreak));
         }
-        if (hasValue(bestOpponent)) {
+        if (StringUtils.hasText(bestOpponent)) {
             items.add(String.format("가장 강했던 상대: %s", bestOpponent));
         }
-        if (hasValue(luckyDay)) {
+        if (StringUtils.hasText(luckyDay)) {
             items.add(String.format("승률이 가장 높은 요일: %s요일", luckyDay));
         }
         if (items.size() < 3 && StringUtils.hasText(happiestMonth)) {
@@ -197,9 +206,23 @@ public class DiarySeasonReportService {
         return sb.toString();
     }
 
-    /** 통계 집계는 값이 없는 상대팀·요일을 "-"로 채운다. */
-    private boolean hasValue(String value) {
-        return StringUtils.hasText(value) && !"-".equals(value);
+    /** 값이 없음을 뜻하는 "-"와, 한 번도 이기지 못한 상대는 제외한다. */
+    private String winningOpponent(DiaryStatisticsDto stats) {
+        String name = stats != null ? stats.getBestOpponent() : null;
+        if (name == null || "-".equals(name)) {
+            return null;
+        }
+        var record = stats.getOpponentWinRates() != null ? stats.getOpponentWinRates().get(name) : null;
+        return record != null && record.getWins() == 0 ? null : name;
+    }
+
+    private String winningDay(DiaryStatisticsDto stats) {
+        String day = stats != null ? stats.getLuckyDay() : null;
+        if (day == null || "-".equals(day)) {
+            return null;
+        }
+        var record = stats.getDayOfWeekStats() != null ? stats.getDayOfWeekStats().get(day) : null;
+        return record != null && record.getWins() == 0 ? null : day;
     }
 
     private int safeInt(Integer value) {

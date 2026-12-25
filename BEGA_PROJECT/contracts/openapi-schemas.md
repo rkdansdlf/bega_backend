@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **333**
+Schemas: **334**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -2505,6 +2505,35 @@ Schema: `{<br>  "properties" : {<br>    "block" : {<br>      "type" : "string"<b
 | `type` | no | `string` | — | — |
 | `unlockedAchievements` | no | `array<[AchievementDto](openapi-schemas.md#achievementdto)>` | — | — |
 | `winningName` | no | `string` | — | — |
+
+<a id="diaryseasonreportdto"></a>
+## DiarySeasonReportDto
+Schema: `{<br>  "properties" : {<br>    "bestOpponent" : {<br>      "type" : "string"<br>    },<br>    "currentWinStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "earnedBadges" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "happiestMonth" : {<br>      "type" : "string"<br>    },<br>    "highlights" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "longestWinStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "luckyDay" : {<br>      "type" : "string"<br>    },<br>    "mostVisitedCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "mostVisitedStadium" : {<br>      "type" : "string"<br>    },<br>    "personaTagline" : {<br>      "type" : "string"<br>    },<br>    "personaTitle" : {<br>      "type" : "string"<br>    },<br>    "seasonYear" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "shareSummaryText" : {<br>      "type" : "string"<br>    },<br>    "totalCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalDraws" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalLosses" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalWins" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "winRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "yearlyCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "yearlyWinRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "yearlyWins" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `bestOpponent` | no | `string` | — | — |
+| `currentWinStreak` | no | `integer (int32)` | — | — |
+| `earnedBadges` | no | `array<string>` | — | — |
+| `happiestMonth` | no | `string` | — | — |
+| `highlights` | no | `array<string>` | — | — |
+| `longestWinStreak` | no | `integer (int32)` | — | — |
+| `luckyDay` | no | `string` | — | — |
+| `mostVisitedCount` | no | `integer (int32)` | — | — |
+| `mostVisitedStadium` | no | `string` | — | — |
+| `personaTagline` | no | `string` | — | — |
+| `personaTitle` | no | `string` | — | — |
+| `seasonYear` | no | `integer (int32)` | — | — |
+| `shareSummaryText` | no | `string` | — | — |
+| `totalCount` | no | `integer (int32)` | — | — |
+| `totalDraws` | no | `integer (int32)` | — | — |
+| `totalLosses` | no | `integer (int32)` | — | — |
+| `totalWins` | no | `integer (int32)` | — | — |
+| `winRate` | no | `number (double)` | — | — |
+| `yearlyCount` | no | `integer (int32)` | — | — |
+| `yearlyWinRate` | no | `number (double)` | — | — |
+| `yearlyWins` | no | `integer (int32)` | — | — |
 
 <a id="diarystatisticsdto"></a>
 ## DiaryStatisticsDto
