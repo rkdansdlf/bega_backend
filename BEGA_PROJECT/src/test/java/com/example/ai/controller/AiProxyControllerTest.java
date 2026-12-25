@@ -630,10 +630,48 @@ class AiProxyControllerTest {
     }
 
     @Test
+    @DisplayName("chat feedback 프록시 성공 (201 Created 반환)")
+    void chatFeedbackSuccess() throws Exception {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String payload = "{\"question\":\"오늘 LG 선발 누구야?\",\"rating\":\"UP\"}";
+        String responseBody = "{\"feedback_id\":42}";
+
+        given(aiProxyService.forwardJson(eq("/ai/chat/feedback"), eq(payload)))
+                .willReturn(new ProxyByteResponse(
+                        HttpStatus.CREATED,
+                        headers,
+                        responseBody.getBytes(StandardCharsets.UTF_8)));
+
+        mockMvc.perform(post("/api/ai/chat/feedback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(content().json(responseBody));
+    }
+
+    @Test
+    @DisplayName("chat feedback 요청 본문이 제한을 초과하면 413을 반환한다")
+    void chatFeedbackPayloadTooLarge() throws Exception {
+        MockMvc limitedMockMvc = mockMvcWithLimits(
+                new AiProxyRequestLimits(16, 4096, 1024 * 1024, 1024 * 1024, 256 * 1024, 128 * 1024));
+
+        limitedMockMvc.perform(post("/api/ai/chat/feedback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"제한을 초과하는 피드백 질문입니다\",\"rating\":\"DOWN\"}"))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(AiProxyRequestLimits.PAYLOAD_TOO_LARGE_CODE));
+
+        verify(aiProxyService, never()).forwardJson(eq("/ai/chat/feedback"), any());
+    }
+
+    @Test
     @DisplayName("AI 프록시 공개 사용자 엔드포인트는 fail-closed rate limit을 사용한다")
     void aiProxyUserEndpointsHaveFailClosedRateLimits() throws Exception {
         assertRateLimit("chatCompletion", new Class<?>[] {String.class}, 60, "ai:chat");
         assertRateLimit("chatStream", new Class<?>[] {String.class, String.class}, 60, "ai:chat");
+        assertRateLimit("chatFeedback", new Class<?>[] {String.class}, 30, "ai:chat_feedback");
         assertRateLimit(
                 "chatVoice",
                 new Class<?>[] {org.springframework.web.multipart.MultipartFile.class},

@@ -70,6 +70,14 @@ public class AiProxyController {
         }
     }
 
+    @PostMapping("/chat/feedback")
+    @RateLimit(limit = 30, window = 60, key = "ai:chat_feedback", failClosed = true)
+    public ResponseEntity<byte[]> chatFeedback(@RequestBody String payload) {
+        requestLimits.validateChatJson(payload);
+        ProxyByteResponse proxyResponse = aiProxyService.forwardJson("/ai/chat/feedback", payload);
+        return toByteResponse(proxyResponse);
+    }
+
     @PostMapping("/chat/voice")
     @RateLimit(limit = 20, window = 60, key = "ai:chat_voice", failClosed = true)
     public ResponseEntity<byte[]> chatVoice(@RequestPart("file") MultipartFile file) {
