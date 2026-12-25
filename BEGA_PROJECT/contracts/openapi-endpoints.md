@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **283**
-Operations: **308**
+Paths: **284**
+Operations: **309**
 
 ## account-security-controller
 
@@ -974,6 +974,24 @@ Schema: [ApiResponseStoredChatMessage](openapi-schemas.md#apiresponsestoredchatm
 
 ### POST `/api/ai/chat/completion`
 - Operation ID: `chatCompletion`
+- Tags: `ai-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: `string`
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/chat/feedback`
+- Operation ID: `chatFeedback`
 - Tags: `ai-proxy-controller`
 - Security: Not specified in OpenAPI
 - Deprecated: no

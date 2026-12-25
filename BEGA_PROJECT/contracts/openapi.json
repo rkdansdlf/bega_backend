@@ -11748,6 +11748,35 @@
         "tags" : [ "ai-chat-persistence-controller" ]
       }
     },
+    "/api/ai/chat/feedback" : {
+      "post" : {
+        "operationId" : "chatFeedback",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-proxy-controller" ]
+      }
+    },
     "/api/ai/chat/sessions" : {
       "get" : {
         "operationId" : "listSessions",
