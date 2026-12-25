@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **334**
+Schemas: **335**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -3486,6 +3486,28 @@ Required properties: `content`, `hasNext`, `hasPrevious`, `page`, `size`, `total
 | `totalElements` | yes | `integer (int64)` | — | — |
 | `totalPages` | yes | `integer (int32)` | — | — |
 
+<a id="mateapplicationcancelpreviewresponse"></a>
+## MateApplicationCancelPreviewResponse
+Schema: `{<br>  "properties" : {<br>    "applicationId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "feeCharged" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "grossAmount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "paid" : {<br>      "type" : "boolean"<br>    },<br>    "paymentStatus" : {<br>      "enum" : [ "PAID", "REFUND_REQUESTED", "CANCELED", "REFUND_FAILED" ],<br>      "type" : "string"<br>    },<br>    "refundAmount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "refundPolicyApplied" : {<br>      "type" : "string"<br>    },<br>    "settlementStatus" : {<br>      "enum" : [ "PENDING", "REQUESTED", "COMPLETED", "FAILED", "SKIPPED", "REFUNDED_AFTER_SETTLEMENT" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `applicationId` | no | `integer (int64)` | — | — |
+| `feeCharged` | no | `integer (int32)` | — | — |
+| `grossAmount` | no | `integer (int32)` | — | — |
+| `paid` | no | `boolean` | — | — |
+| `paymentStatus` | no | `string` | — | — |
+| `refundAmount` | no | `integer (int32)` | — | — |
+| `refundPolicyApplied` | no | `string` | — | — |
+| `settlementStatus` | no | `string` | — | — |
+
+#### Property metadata: `paymentStatus`
+- Enum: `PAID`, `REFUND_REQUESTED`, `CANCELED`, `REFUND_FAILED`
+
+#### Property metadata: `settlementStatus`
+- Enum: `PENDING`, `REQUESTED`, `COMPLETED`, `FAILED`, `SKIPPED`, `REFUNDED_AFTER_SETTLEMENT`
+
 <a id="mateapplicationcancelrequest"></a>
 ## MateApplicationCancelRequest
 Schema: `{<br>  "properties" : {<br>    "cancelMemo" : {<br>      "maxLength" : 500,<br>      "minLength" : 0,<br>      "type" : "string"<br>    },<br>    "cancelReasonType" : {<br>      "enum" : [ "BUYER_CHANGED_MIND", "SELLER_CHANGED_MIND", "SYSTEM", "EVENT_CANCELED", "OTHER" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -4290,7 +4312,7 @@ Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int
 
 <a id="notificationresponse"></a>
 ## NotificationResponse
-Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "isRead" : {<br>      "type" : "boolean"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "relatedId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "title" : {<br>      "type" : "string"<br>    },<br>    "type" : {<br>      "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "isRead" : {<br>      "type" : "boolean"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "relatedId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "title" : {<br>      "type" : "string"<br>    },<br>    "type" : {<br>      "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
@@ -4304,7 +4326,7 @@ Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "dat
 | `type` | no | `string` | — | — |
 
 #### Property metadata: `type`
-- Enum: `APPLICATION_RECEIVED`, `APPLICATION_APPROVED`, `APPLICATION_REJECTED`, `PARTY_EXPIRED`, `PARTY_AUTO_COMPLETED`, `GAME_TOMORROW_REMINDER`, `GAME_DAY_REMINDER`, `HOST_RESPONSE_NUDGE`, `REVIEW_REQUEST`, `PARTY_CANCELLED_HOST_DELETED`, `PARTY_PARTICIPANT_LEFT`, `POST_COMMENT`, `COMMENT_REPLY`, `POST_LIKE`, `POST_REPOST`, `NEW_FOLLOWER`, `FOLLOWING_NEW_POST`, `NEW_DEVICE_LOGIN`, `RANKING_PREDICTION_SETTLED`
+- Enum: `APPLICATION_RECEIVED`, `APPLICATION_APPROVED`, `APPLICATION_REJECTED`, `PARTY_EXPIRED`, `PARTY_AUTO_COMPLETED`, `GAME_TOMORROW_REMINDER`, `GAME_DAY_REMINDER`, `HOST_RESPONSE_NUDGE`, `REVIEW_REQUEST`, `PARTY_CANCELLED_HOST_DELETED`, `PARTY_PARTICIPANT_LEFT`, `POST_COMMENT`, `COMMENT_REPLY`, `POST_LIKE`, `POST_REPOST`, `NEW_FOLLOWER`, `FOLLOWING_NEW_POST`, `NEW_DEVICE_LOGIN`, `RANKING_PREDICTION_SETTLED`, `PREDICTION_DEADLINE_REMINDER`
 
 <a id="oauthemailchallengeconfirmdto"></a>
 ## OAuthEmailChallengeConfirmDto
