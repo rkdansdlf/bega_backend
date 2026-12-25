@@ -1191,6 +1191,25 @@ OK
 Media type: `*/*`
 Schema: `string (byte)`
 
+## application-cancel-preview-controller
+
+### GET `/api/applications/{applicationId}/cancel-preview`
+- Operation ID: `previewCancellation`
+- Tags: `application-cancel-preview-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `applicationId` | path | yes | `integer (int64)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [MateApplicationCancelPreviewResponse](openapi-schemas.md#mateapplicationcancelpreviewresponse)
+
 ## block-controller
 
 ### GET `/api/users/me/blocked`
