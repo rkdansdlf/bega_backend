@@ -5020,6 +5020,41 @@
         "required" : [ "content", "hasNext", "hasPrevious", "page", "size", "totalElements", "totalPages" ],
         "type" : "object"
       },
+      "MateApplicationCancelPreviewResponse" : {
+        "properties" : {
+          "applicationId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "feeCharged" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "grossAmount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paid" : {
+            "type" : "boolean"
+          },
+          "paymentStatus" : {
+            "enum" : [ "PAID", "REFUND_REQUESTED", "CANCELED", "REFUND_FAILED" ],
+            "type" : "string"
+          },
+          "refundAmount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "refundPolicyApplied" : {
+            "type" : "string"
+          },
+          "settlementStatus" : {
+            "enum" : [ "PENDING", "REQUESTED", "COMPLETED", "FAILED", "SKIPPED", "REFUNDED_AFTER_SETTLEMENT" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "MateApplicationCancelRequest" : {
         "properties" : {
           "cancelMemo" : {
@@ -11662,6 +11697,35 @@
         "tags" : [ "ai-chat-persistence-controller" ]
       }
     },
+    "/api/ai/chat/feedback" : {
+      "post" : {
+        "operationId" : "chatFeedback",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-proxy-controller" ]
+      }
+    },
     "/api/ai/chat/sessions" : {
       "get" : {
         "operationId" : "listSessions",
@@ -12559,6 +12623,33 @@
           }
         },
         "tags" : [ "party-application-controller" ]
+      }
+    },
+    "/api/applications/{applicationId}/cancel-preview" : {
+      "get" : {
+        "operationId" : "previewCancellation",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "applicationId",
+          "required" : true,
+          "schema" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MateApplicationCancelPreviewResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "application-cancel-preview-controller" ]
       }
     },
     "/api/applications/{applicationId}/reject" : {

@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **282**
-Operations: **307**
+Paths: **284**
+Operations: **309**
 
 ## account-security-controller
 
@@ -990,6 +990,24 @@ OK
 Media type: `*/*`
 Schema: `string (byte)`
 
+### POST `/api/ai/chat/feedback`
+- Operation ID: `chatFeedback`
+- Tags: `ai-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: `string`
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
 ### POST `/api/ai/chat/stream`
 - Operation ID: `chatStream`
 - Tags: `ai-proxy-controller`
@@ -1172,6 +1190,25 @@ OK
 
 Media type: `*/*`
 Schema: `string (byte)`
+
+## application-cancel-preview-controller
+
+### GET `/api/applications/{applicationId}/cancel-preview`
+- Operation ID: `previewCancellation`
+- Tags: `application-cancel-preview-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `applicationId` | path | yes | `integer (int64)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [MateApplicationCancelPreviewResponse](openapi-schemas.md#mateapplicationcancelpreviewresponse)
 
 ## block-controller
 
