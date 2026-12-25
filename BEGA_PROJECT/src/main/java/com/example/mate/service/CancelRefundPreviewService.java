@@ -85,7 +85,7 @@ public class CancelRefundPreviewService {
         }
 
         // 신청자 취소는 요청 사유와 무관하게 BUYER_CHANGED_MIND 로 처리된다
-        // (PartyApplicationService.sanitizeApplicantCancelRequest).
+        // (PartyApplicationLifecycleService.sanitizeApplicantCancelRequest).
         CancelPolicyService.RefundDecision decision =
                 cancelPolicyService.decide(grossAmount, CancelReasonType.BUYER_CHANGED_MIND);
 
