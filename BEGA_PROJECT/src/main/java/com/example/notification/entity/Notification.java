@@ -77,8 +77,9 @@ public class Notification {
         // 계정 보안 관련 알림
         NEW_DEVICE_LOGIN("새 기기 로그인"),
 
-        // 순위 예측 관련
-        RANKING_PREDICTION_SETTLED("순위 예측 정산 완료");
+        // 순위 예측 및 승부예측 관련
+        RANKING_PREDICTION_SETTLED("순위 예측 정산 완료"),
+        PREDICTION_DEADLINE_REMINDER("승부예측 마감 임박");
 
         private final String description;
 
