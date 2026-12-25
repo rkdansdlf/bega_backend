@@ -10,62 +10,52 @@ import com.example.admin.dto.AdminReportAppealReq;
 import com.example.admin.dto.AdminReportDto;
 import com.example.admin.dto.AdminStatsDto;
 import com.example.admin.dto.AdminUserDto;
-import com.example.admin.entity.AdminNonCanonicalCleanupTrackerEntity;
 import com.example.admin.entity.AuditLog;
 import com.example.admin.repository.AdminNonCanonicalCleanupTrackerRepository;
 import com.example.admin.repository.AuditLogRepository;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.repository.UserRepository;
+import com.example.auth.service.AccountDeletionContentService;
+import com.example.auth.service.AccountDeletionFinalizationService;
 import com.example.cheerboard.domain.CheerPost;
-import com.example.cheerboard.domain.CheerPostReport;
-import com.example.cheerboard.domain.ReportReason;
-import com.example.cheerboard.repo.AdminReportListProjection;
 import com.example.cheerboard.repo.CheerPostAuthorCountProjection;
 import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.repo.CheerReportRepo;
+import com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository;
 import com.example.cheerboard.service.CheerPostService;
-import com.example.auth.service.AccountDeletionFinalizationService;
-import com.example.auth.service.AccountDeletionContentService;
-import com.example.auth.service.AccountDeletionIdentityService;
-import com.example.common.exception.ConflictBusinessException;
 import com.example.mate.entity.Party;
 import com.example.mate.repository.PartyRepository;
 import com.example.media.repository.MediaAssetRepository;
-import com.example.prediction.GameScoreSyncBatchResultDto;
 import com.example.prediction.GameInningScoreRequestDto;
+import com.example.prediction.GameScoreSyncBatchResultDto;
 import com.example.prediction.GameScoreSyncResultDto;
 import com.example.prediction.GameStatusMismatchBatchResultDto;
 import com.example.prediction.GameStatusRepairBatchResultDto;
 import com.example.prediction.PredictionService;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.stats.CacheStats;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import lombok.RequiredArgsConstructor;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.hibernate.Hibernate;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.CacheManager;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
-
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 /**
  * 관리자 서비스
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class AdminService {
 
@@ -73,7 +63,7 @@ public class AdminService {
     private final CheerPostRepo cheerPostRepository;
     private final CheerReportRepo cheerReportRepo;
     private final MediaAssetRepository mediaAssetRepository;
-    private final com.example.cheerboard.retention.ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
+    private final ReportEvidenceMediaRetentionRepository evidenceRetentionRepository;
     private final PartyRepository partyRepository;
     private final CacheManager cacheManager;
     private final AuditLogRepository auditLogRepository;
@@ -84,9 +74,95 @@ public class AdminService {
     private final AccountDeletionFinalizationService deletionFinalizationService;
     private final AccountDeletionContentService accountDeletionContentService;
     private final AdminMateDeletionGuard mateDeletionGuard;
-    private static final Set<String> NON_CANONICAL_TRACKER_STATUSES =
-            Set.of("draft", "requested", "in_progress", "done");
+    private final AdminReportService adminReportService;
+    private final AdminCleanupTrackerService adminCleanupTrackerService;
+
     private static final int POST_COUNT_AUTHOR_BATCH_SIZE = 900;
+
+    public AdminService(
+            UserRepository userRepository,
+            CheerPostRepo cheerPostRepository,
+            CheerReportRepo cheerReportRepo,
+            MediaAssetRepository mediaAssetRepository,
+            ReportEvidenceMediaRetentionRepository evidenceRetentionRepository,
+            PartyRepository partyRepository,
+            CacheManager cacheManager,
+            AuditLogRepository auditLogRepository,
+            AdminNonCanonicalCleanupTrackerRepository nonCanonicalCleanupTrackerRepository,
+            PredictionService predictionService,
+            CheerPostService cheerPostService,
+            AdminUserDeletionPreparationService deletionPreparationService,
+            AccountDeletionFinalizationService deletionFinalizationService,
+            AccountDeletionContentService accountDeletionContentService,
+            AdminMateDeletionGuard mateDeletionGuard) {
+        this(
+                userRepository,
+                cheerPostRepository,
+                cheerReportRepo,
+                mediaAssetRepository,
+                evidenceRetentionRepository,
+                partyRepository,
+                cacheManager,
+                auditLogRepository,
+                nonCanonicalCleanupTrackerRepository,
+                predictionService,
+                cheerPostService,
+                deletionPreparationService,
+                deletionFinalizationService,
+                accountDeletionContentService,
+                mateDeletionGuard,
+                null,
+                null);
+    }
+
+    @Autowired
+    public AdminService(
+            UserRepository userRepository,
+            CheerPostRepo cheerPostRepository,
+            CheerReportRepo cheerReportRepo,
+            MediaAssetRepository mediaAssetRepository,
+            ReportEvidenceMediaRetentionRepository evidenceRetentionRepository,
+            PartyRepository partyRepository,
+            CacheManager cacheManager,
+            AuditLogRepository auditLogRepository,
+            AdminNonCanonicalCleanupTrackerRepository nonCanonicalCleanupTrackerRepository,
+            PredictionService predictionService,
+            CheerPostService cheerPostService,
+            AdminUserDeletionPreparationService deletionPreparationService,
+            AccountDeletionFinalizationService deletionFinalizationService,
+            AccountDeletionContentService accountDeletionContentService,
+            AdminMateDeletionGuard mateDeletionGuard,
+            @Nullable AdminReportService adminReportService,
+            @Nullable AdminCleanupTrackerService adminCleanupTrackerService) {
+        this.userRepository = userRepository;
+        this.cheerPostRepository = cheerPostRepository;
+        this.cheerReportRepo = cheerReportRepo;
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.evidenceRetentionRepository = evidenceRetentionRepository;
+        this.partyRepository = partyRepository;
+        this.cacheManager = cacheManager;
+        this.auditLogRepository = auditLogRepository;
+        this.nonCanonicalCleanupTrackerRepository = nonCanonicalCleanupTrackerRepository;
+        this.predictionService = predictionService;
+        this.cheerPostService = cheerPostService;
+        this.deletionPreparationService = deletionPreparationService;
+        this.deletionFinalizationService = deletionFinalizationService;
+        this.accountDeletionContentService = accountDeletionContentService;
+        this.mateDeletionGuard = mateDeletionGuard;
+        this.adminReportService = adminReportService != null
+                ? adminReportService
+                : new AdminReportService(
+                        userRepository,
+                        cheerPostRepository,
+                        cheerReportRepo,
+                        mediaAssetRepository,
+                        evidenceRetentionRepository,
+                        auditLogRepository,
+                        accountDeletionContentService);
+        this.adminCleanupTrackerService = adminCleanupTrackerService != null
+                ? adminCleanupTrackerService
+                : new AdminCleanupTrackerService(nonCanonicalCleanupTrackerRepository);
+    }
 
     /**
      * 대시보드 통계 조회
@@ -218,7 +294,7 @@ public class AdminService {
 
     /**
      * 응원 게시글 삭제
-     * 
+     *
      * @param postId  삭제할 게시글 ID
      * @param adminId 삭제를 수행하는 관리자 ID (감사 로그용, nullable)
      */
@@ -247,7 +323,7 @@ public class AdminService {
 
     /**
      * 메이트 모임 삭제
-     * 
+     *
      * @param mateId  삭제할 메이트 모임 ID
      * @param adminId 삭제를 수행하는 관리자 ID (감사 로그용, nullable)
      */
@@ -280,9 +356,6 @@ public class AdminService {
         }
     }
 
-    private static final LocalDateTime REPORT_FILTER_MIN_AT = LocalDateTime.of(1970, 1, 1, 0, 0);
-    private static final LocalDateTime REPORT_FILTER_MAX_AT = LocalDateTime.of(9999, 12, 31, 23, 59, 59);
-
     @Transactional(readOnly = true)
     public Page<AdminReportDto> getReports(
             String status,
@@ -291,105 +364,22 @@ public class AdminService {
             LocalDate toDate,
             int page,
             int size) {
-        CheerPostReport.ReportStatus statusFilter = parseReportStatus(status);
-        ReportReason reasonFilter = parseReportReason(reason);
-        // The repository query takes non-null bounds (null timestamp parameters break on PostgreSQL).
-        LocalDateTime fromAt = fromDate != null ? fromDate.atStartOfDay() : REPORT_FILTER_MIN_AT;
-        LocalDateTime toAt = toDate != null ? toDate.plusDays(1).atStartOfDay().minusNanos(1) : REPORT_FILTER_MAX_AT;
-        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.max(size, 1));
-
-        return cheerReportRepo.findForAdmin(statusFilter, reasonFilter, fromAt, toAt, pageable)
-                .map(this::convertToAdminReportListDto);
+        return adminReportService.getReports(status, reason, fromDate, toDate, page, size);
     }
 
     @Transactional(readOnly = true)
     public AdminReportDto getReport(Long reportId) {
-        AdminReportListProjection report = cheerReportRepo.findAdminReportById(reportId)
-                .orElseThrow(() -> new IllegalArgumentException("신고 케이스를 찾을 수 없습니다."));
-        return convertToAdminReportListDto(report);
+        return adminReportService.getReport(reportId);
     }
 
     @Transactional
     public AdminReportDto handleReport(Long reportId, AdminReportActionReq req, Long adminId) {
-        if (req == null || req.action() == null) {
-            throw new IllegalArgumentException("조치(action)는 필수입니다.");
-        }
-
-        LockedReport locked = lockReportOwnerThenReport(reportId);
-        CheerPostReport report = locked.report();
-
-        report.setStatus(CheerPostReport.ReportStatus.RESOLVED);
-        report.setAdminAction(req.action());
-        report.setAdminMemo(req.adminMemo());
-        report.setHandledBy(adminId);
-        report.setHandledAt(LocalDateTime.now());
-
-        if (req.action() == CheerPostReport.AdminAction.TAKE_DOWN) {
-            locked.post().setDeleted(true);
-            cheerPostRepository.save(locked.post());
-        } else if (req.action() == CheerPostReport.AdminAction.RESTORE) {
-            if (locked.post().getPurgeStartedAt() != null) {
-                throw new ConflictBusinessException("POST_PURGE_STARTED", "이미 영구 삭제가 시작된 게시글은 복구할 수 없습니다.");
-            }
-            com.example.cheerboard.service.CheerPurgeCoordination.assertNoStartedPurge(cheerPostRepository, locked.owner().getId());
-            com.example.cheerboard.service.CheerPurgeCoordination.assertNoOwnedReservedAssets(mediaAssetRepository, locked.owner().getId());
-            locked.post().setDeleted(false);
-            cheerPostRepository.save(locked.post());
-        }
-
-        CheerPostReport saved = cheerReportRepo.save(Objects.requireNonNull(report));
-
-        if (adminId != null) {
-            AuditLog.AuditAction auditAction = toAuditAction(req.action());
-            if (auditAction != null) {
-                AuditLog auditLog = AuditLog.builder()
-                        .adminId(adminId)
-                        .targetUserId(locked.owner().getId())
-                        .action(auditAction)
-                        .oldValue(saved.getReason().name())
-                        .newValue(saved.getStatus().name())
-                        .description("신고 케이스 처리 (ID: " + saved.getId() + ", action: " + req.action().name() + ")")
-                        .build();
-                auditLogRepository.save(Objects.requireNonNull(auditLog));
-            }
-        }
-
-        // Media reservation may clear the persistence context before the response is built.
-        Hibernate.initialize(saved.getReporter());
-        anonymizeDeletedOwnerIfCasesAreClosed(locked.owner());
-
-        return Objects.requireNonNull(convertToAdminReportDto(saved));
+        return adminReportService.handleReport(reportId, req, adminId);
     }
 
     @Transactional
     public AdminReportDto requestAppeal(Long reportId, AdminReportAppealReq req, Long userId) {
-        LockedReport locked = lockReportOwnerThenReport(reportId);
-        com.example.cheerboard.service.CheerPurgeCoordination.assertNoStartedPurge(cheerPostRepository, locked.owner().getId());
-        com.example.cheerboard.service.CheerPurgeCoordination.assertNoOwnedReservedAssets(mediaAssetRepository, locked.owner().getId());
-        if (evidenceRetentionRepository.existsUnresolvedDeletionStartedByOwner(locked.owner().getId())) {
-            throw new ConflictBusinessException("EVIDENCE_DELETION_STARTED", "신고 증거 삭제가 시작되어 이의제기를 접수할 수 없습니다. 관리자 검토가 필요합니다.");
-        }
-        CheerPostReport report = locked.report();
-
-        report.setAppealStatus(CheerPostReport.AppealStatus.REQUESTED);
-        report.setAppealReason(req != null ? req.appealReason() : null);
-        report.setAppealCount((report.getAppealCount() == null ? 0 : report.getAppealCount()) + 1);
-
-        CheerPostReport saved = cheerReportRepo.save(Objects.requireNonNull(report));
-
-        if (userId != null) {
-            AuditLog auditLog = AuditLog.builder()
-                    .adminId(userId)
-                    .targetUserId(locked.owner().getId())
-                    .action(AuditLog.AuditAction.WARN_REPEATED_INFRACTION)
-                    .oldValue(saved.getStatus().name())
-                    .newValue(saved.getAppealStatus().name())
-                    .description("신고 케이스 이의제기 등록 (ID: " + saved.getId() + ")")
-                    .build();
-            auditLogRepository.save(Objects.requireNonNull(auditLog));
-        }
-
-        return Objects.requireNonNull(convertToAdminReportDto(saved));
+        return adminReportService.requestAppeal(reportId, req, userId);
     }
 
     @Transactional
@@ -397,93 +387,7 @@ public class AdminService {
             Long reportId,
             AdminReportAppealDecisionReq req,
             Long adminId) {
-        if (req == null || req.decision() == null) {
-            throw new IllegalArgumentException("이의제기 결정은 필수입니다.");
-        }
-
-        LockedReport locked = lockReportOwnerThenReport(reportId);
-        CheerPostReport report = locked.report();
-        CheerPostReport.AppealStatus current = report.getAppealStatus() == null
-                ? CheerPostReport.AppealStatus.NONE
-                : report.getAppealStatus();
-        CheerPostReport.AppealStatus target = CheerPostReport.AppealStatus.valueOf(req.decision().name());
-
-        if (current == CheerPostReport.AppealStatus.NONE) {
-            throw new ConflictBusinessException("APPEAL_NOT_REQUESTED", "접수된 이의제기가 없습니다.");
-        }
-        if (current != target
-                && (current == CheerPostReport.AppealStatus.ACCEPTED
-                    || current == CheerPostReport.AppealStatus.REJECTED)) {
-            throw new ConflictBusinessException("APPEAL_ALREADY_DECIDED", "이미 종결된 이의제기 결정은 변경할 수 없습니다.");
-        }
-
-        CheerPostReport saved = report;
-        if (current != target) {
-            report.setAppealStatus(target);
-            saved = cheerReportRepo.save(Objects.requireNonNull(report));
-            if (adminId != null) {
-                AuditLog auditLog = AuditLog.builder()
-                        .adminId(adminId)
-                        .targetUserId(locked.owner().getId())
-                        .action(AuditLog.AuditAction.DECIDE_REPORT_APPEAL)
-                        .oldValue(current.name())
-                        .newValue(target.name())
-                        .description("신고 이의제기 결정 (ID: " + saved.getId() + ")")
-                        .build();
-                auditLogRepository.save(Objects.requireNonNull(auditLog));
-            }
-        }
-
-        if (target == CheerPostReport.AppealStatus.ACCEPTED
-                || target == CheerPostReport.AppealStatus.REJECTED) {
-            Hibernate.initialize(saved.getReporter());
-            anonymizeDeletedOwnerIfCasesAreClosed(locked.owner());
-        }
-
-        return Objects.requireNonNull(convertToAdminReportDto(saved));
-    }
-
-    private LockedReport lockReportOwnerThenReport(Long reportId) {
-        Long ownerId = cheerReportRepo.findPostAuthorIdByReportId(reportId)
-                .orElseThrow(() -> new IllegalArgumentException("신고 케이스를 찾을 수 없습니다."));
-        if (ownerId == null) {
-            throw new ConflictBusinessException("REPORT_OWNER_MISSING", "신고 게시물 작성자를 확인할 수 없습니다.");
-        }
-        UserEntity owner = userRepository.findByIdForWrite(ownerId)
-                .orElseThrow(() -> new ConflictBusinessException(
-                        "REPORT_OWNER_MISSING", "신고 게시물 작성자 계정을 확인할 수 없습니다."));
-        Long postId = cheerReportRepo.findPostIdByReportId(reportId)
-                .orElseThrow(() -> new IllegalArgumentException("신고 게시물을 찾을 수 없습니다."));
-        CheerPost post = cheerPostRepository.findIncludingDeletedByIdForUpdate(postId)
-                .orElseThrow(() -> new IllegalArgumentException("신고 게시물을 찾을 수 없습니다."));
-        CheerPostReport report = cheerReportRepo.findByIdForWrite(reportId)
-                .orElseThrow(() -> new IllegalArgumentException("신고 케이스를 찾을 수 없습니다."));
-        if (report.getPost() == null || !Objects.equals(postId, report.getPost().getId())
-                || post.getAuthor() == null || !Objects.equals(ownerId, post.getAuthor().getId())) {
-            throw new ConflictBusinessException(
-                    "REPORT_OWNER_CHANGED", "신고 게시물 작성자가 변경되어 다시 확인해야 합니다.");
-        }
-        report.setPost(post);
-        return new LockedReport(report, owner, post);
-    }
-
-    private void anonymizeDeletedOwnerIfCasesAreClosed(UserEntity owner) {
-        if (!AccountDeletionIdentityService.isAnonymizedTombstone(owner)) {
-            return;
-        }
-        cheerReportRepo.flush();
-        Set<Long> openPostIds = cheerReportRepo.findOpenModerationPostIdsByAuthorId(owner.getId());
-        if (openPostIds != null && openPostIds.isEmpty()) {
-            var result = accountDeletionContentService.anonymize(owner.getId());
-            UserEntity currentOwner = userRepository.findByIdForWrite(owner.getId())
-                    .orElseThrow(() -> new IllegalStateException("The account disappeared during content finalization"));
-            currentOwner.setContentAnonymizationRetryAt(result == AccountDeletionContentService.Result.COMPLETED
-                    ? null : java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusMinutes(10));
-            userRepository.save(currentOwner);
-        }
-    }
-
-    private record LockedReport(CheerPostReport report, UserEntity owner, CheerPost post) {
+        return adminReportService.decideReportAppeal(reportId, req, adminId);
     }
 
     /**
@@ -505,110 +409,23 @@ public class AdminService {
                 .build());
     }
 
-    private AdminReportDto convertToAdminReportDto(CheerPostReport report) {
-        String postContent = report.getPost() != null ? report.getPost().getContent() : null;
-        String postPreview = postContent == null ? null
-                : (postContent.length() > 120 ? postContent.substring(0, 120) + "..." : postContent);
-
-        return Objects.requireNonNull(AdminReportDto.builder()
-                .id(report.getId())
-                .postId(report.getPost() != null ? report.getPost().getId() : null)
-                .postPreview(postPreview)
-                .reporterId(report.getReporter() != null ? report.getReporter().getId() : null)
-                .reporterHandle(report.getReporter() != null ? report.getReporter().getHandle() : null)
-                .reason(report.getReason() != null ? report.getReason().name() : null)
-                .description(report.getDescription())
-                .status(report.getStatus() != null ? report.getStatus().name() : null)
-                .adminAction(report.getAdminAction() != null ? report.getAdminAction().name() : null)
-                .adminMemo(report.getAdminMemo())
-                .handledBy(report.getHandledBy())
-                .handledAt(report.getHandledAt())
-                .evidenceUrl(report.getEvidenceUrl())
-                .requestedAction(report.getRequestedAction())
-                .appealStatus(report.getAppealStatus() != null ? report.getAppealStatus().name() : null)
-                .appealReason(report.getAppealReason())
-                .appealCount(report.getAppealCount())
-                .createdAt(report.getCreatedAt())
-                .build());
-    }
-
-    private AdminReportDto convertToAdminReportListDto(AdminReportListProjection report) {
-        String postContent = report.getPostContent();
-        String postPreview = postContent == null ? null
-                : (postContent.length() > 120 ? postContent.substring(0, 120) + "..." : postContent);
-
-        return Objects.requireNonNull(AdminReportDto.builder()
-                .id(report.getId())
-                .postId(report.getPostId())
-                .postPreview(postPreview)
-                .reporterId(report.getReporterId())
-                .reporterHandle(report.getReporterHandle())
-                .reason(report.getReason() != null ? report.getReason().name() : null)
-                .description(report.getDescription())
-                .status(report.getStatus() != null ? report.getStatus().name() : null)
-                .adminAction(report.getAdminAction() != null ? report.getAdminAction().name() : null)
-                .adminMemo(report.getAdminMemo())
-                .handledBy(report.getHandledBy())
-                .handledAt(report.getHandledAt())
-                .evidenceUrl(report.getEvidenceUrl())
-                .requestedAction(report.getRequestedAction())
-                .appealStatus(report.getAppealStatus() != null ? report.getAppealStatus().name() : null)
-                .appealReason(report.getAppealReason())
-                .appealCount(report.getAppealCount())
-                .createdAt(report.getCreatedAt())
-                .build());
-    }
-
-    private CheerPostReport.ReportStatus parseReportStatus(String status) {
-        if (status == null || status.isBlank()) {
-            return null;
-        }
-        try {
-            return CheerPostReport.ReportStatus.valueOf(status.toUpperCase());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("지원하지 않는 신고 상태입니다: " + status);
-        }
-    }
-
-    private ReportReason parseReportReason(String reason) {
-        if (reason == null || reason.isBlank()) {
-            return null;
-        }
-        try {
-            return ReportReason.valueOf(reason.toUpperCase());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("지원하지 않는 신고 사유입니다: " + reason);
-        }
-    }
-
-    private AuditLog.AuditAction toAuditAction(CheerPostReport.AdminAction action) {
-        if (action == null) {
-            return null;
-        }
-        return switch (action) {
-            case TAKE_DOWN -> AuditLog.AuditAction.TAKE_DOWN_REPORT;
-            case DISMISS -> AuditLog.AuditAction.DISMISS_REPORT;
-            case RESTORE -> AuditLog.AuditAction.RESTORE_REPORT;
-            case WARNING, REQUIRE_MODIFICATION -> AuditLog.AuditAction.WARN_REPEATED_INFRACTION;
-        };
-    }
-
     /**
      * 캐시 통계 조회 (관리자 전용)
      */
-    public java.util.Map<String, Object> getCacheStats() {
-        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+    public Map<String, Object> getCacheStats() {
+        Map<String, Object> result = new LinkedHashMap<>();
 
         var cacheNames = cacheManager.getCacheNames();
         for (String cacheName : cacheNames) {
-            if (cacheName == null)
+            if (cacheName == null) {
                 continue;
+            }
             org.springframework.cache.Cache cache = cacheManager.getCache(Objects.requireNonNull(cacheName));
             if (cache != null) {
                 Object nativeCache = cache.getNativeCache();
-                if (nativeCache instanceof com.github.benmanes.caffeine.cache.Cache<?, ?> caffeineCache) {
-                    com.github.benmanes.caffeine.cache.stats.CacheStats stats = caffeineCache.stats();
-                    java.util.Map<String, Object> cacheInfo = new java.util.LinkedHashMap<>();
+                if (nativeCache instanceof Cache<?, ?> caffeineCache) {
+                    CacheStats stats = caffeineCache.stats();
+                    Map<String, Object> cacheInfo = new LinkedHashMap<>();
                     cacheInfo.put("size", caffeineCache.estimatedSize());
                     cacheInfo.put("hitCount", stats.hitCount());
                     cacheInfo.put("missCount", stats.missCount());
@@ -648,9 +465,7 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public List<AdminNonCanonicalCleanupTrackerDto> getNonCanonicalCleanupTrackers() {
-        return nonCanonicalCleanupTrackerRepository.findAllByOrderByUpdatedAtDesc().stream()
-                .map(this::convertToNonCanonicalCleanupTrackerDto)
-                .collect(Collectors.toList());
+        return adminCleanupTrackerService.getNonCanonicalCleanupTrackers();
     }
 
     @Transactional
@@ -660,89 +475,11 @@ public class AdminService {
             AdminNonCanonicalCleanupTrackerUpsertRequest request,
             Long adminId
     ) {
-        LocalDate resolvedEndDate = endDate != null ? endDate : startDate;
-        if (resolvedEndDate.isBefore(startDate)) {
-            throw new IllegalArgumentException("종료일은 시작일보다 빠를 수 없습니다.");
-        }
-
-        LocalDateTime updatedAt = LocalDateTime.now();
-        String normalizedStatus = normalizeCleanupTrackerStatus(request.status());
-        List<String> normalizedGameIds = normalizeCleanupTrackerGameIds(request.gameIds());
-
-        AdminNonCanonicalCleanupTrackerEntity entity = nonCanonicalCleanupTrackerRepository
-                .findByStartDateAndEndDate(startDate, resolvedEndDate)
-                .orElseGet(() -> AdminNonCanonicalCleanupTrackerEntity.builder()
-                        .startDate(startDate)
-                        .endDate(resolvedEndDate)
-                        .status(normalizedStatus)
-                        .updatedAt(updatedAt)
-                        .gameIds(new ArrayList<>())
-                        .build());
-
-        entity.applyUpdate(
-                trimToNull(request.ticketUrl()),
-                trimToNull(request.assignee()),
-                normalizedStatus,
-                trimToNull(request.note()),
-                updatedAt,
-                adminId,
-                normalizedGameIds
-        );
-
-        return convertToNonCanonicalCleanupTrackerDto(nonCanonicalCleanupTrackerRepository.save(entity));
+        return adminCleanupTrackerService.upsertNonCanonicalCleanupTracker(startDate, endDate, request, adminId);
     }
 
     @Transactional
     public void deleteNonCanonicalCleanupTracker(LocalDate startDate, LocalDate endDate) {
-        LocalDate resolvedEndDate = endDate != null ? endDate : startDate;
-        nonCanonicalCleanupTrackerRepository.findByStartDateAndEndDate(startDate, resolvedEndDate)
-                .ifPresent(nonCanonicalCleanupTrackerRepository::delete);
-    }
-
-    private AdminNonCanonicalCleanupTrackerDto convertToNonCanonicalCleanupTrackerDto(
-            AdminNonCanonicalCleanupTrackerEntity entity
-    ) {
-        return new AdminNonCanonicalCleanupTrackerDto(
-                entity.getStartDate(),
-                entity.getEndDate(),
-                entity.getTicketUrl(),
-                entity.getAssignee(),
-                entity.getStatus(),
-                entity.getNote(),
-                entity.getUpdatedAt(),
-                entity.getGameIds() == null ? List.of() : List.copyOf(entity.getGameIds())
-        );
-    }
-
-    private String normalizeCleanupTrackerStatus(String status) {
-        String normalized = trimToNull(status);
-        if (normalized == null) {
-            return "draft";
-        }
-
-        String lowerCase = normalized.toLowerCase(Locale.ROOT);
-        if (!NON_CANONICAL_TRACKER_STATUSES.contains(lowerCase)) {
-            throw new IllegalArgumentException("지원하지 않는 정제 티켓 상태입니다: " + status);
-        }
-        return lowerCase;
-    }
-
-    private List<String> normalizeCleanupTrackerGameIds(List<String> gameIds) {
-        if (gameIds == null) {
-            return List.of();
-        }
-
-        return gameIds.stream()
-                .filter(StringUtils::hasText)
-                .map(String::trim)
-                .distinct()
-                .collect(Collectors.toList());
-    }
-
-    private String trimToNull(String value) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        return value.trim();
+        adminCleanupTrackerService.deleteNonCanonicalCleanupTracker(startDate, endDate);
     }
 }
