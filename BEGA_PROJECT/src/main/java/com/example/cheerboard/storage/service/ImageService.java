@@ -1,14 +1,10 @@
 package com.example.cheerboard.storage.service;
 
 import jakarta.persistence.EntityNotFoundException;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import jakarta.annotation.PreDestroy;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -28,22 +24,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.Cache;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.data.redis.serializer.SerializationException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import static com.example.common.config.CacheConfig.POST_IMAGE_URLS;
-import static com.example.common.config.CacheConfig.SIGNED_URLS;
 
 import org.springframework.cache.CacheManager;
 
@@ -74,7 +66,6 @@ import com.example.media.entity.MediaLinkRole;
 import com.example.media.repository.MediaAssetLinkRepository;
 import com.example.media.repository.MediaAssetRepository;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
@@ -84,20 +75,16 @@ import reactor.core.publisher.Mono;
  * - 썸네일 단일성: 게시글당 1개만 허용
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class ImageService {
 
     private record UploadResult(String path, com.example.common.image.ImageUtil.ProcessedImage info) {
     }
 
-    private static final ObjectMapper CACHE_OBJECT_MAPPER = new ObjectMapper();
-    private static final Duration POST_IMAGE_URL_CACHE_TTL = Duration.ofMinutes(50);
     private static final int DEFAULT_IMAGE_UPLOAD_THREADS =
             Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors()));
     private static final int DEFAULT_IMAGE_UPLOAD_QUEUE_CAPACITY = 64;
     private static final AtomicInteger IMAGE_UPLOAD_THREAD_SEQUENCE = new AtomicInteger();
-    private final Object dirtyImageCacheKey = new Object();
 
     private final PostImageRepository postImageRepo;
     private final CheerPostRepo postRepo;
@@ -107,8 +94,6 @@ public class ImageService {
     private final CurrentUser currentUser;
     // 리팩토링된 컴포넌트들
     private final PermissionValidator permissionValidator;
-    private final CacheManager cacheManager;
-    private final StringRedisTemplate stringRedisTemplate;
     private final com.example.common.image.ImageUtil imageUtil;
     private final com.example.common.image.ImageOptimizationMetricsService metricsService;
     private final PublicVisibilityVerifier publicVisibilityVerifier;
@@ -118,10 +103,109 @@ public class ImageService {
     private final MediaAssetRepository mediaAssetRepository;
     private final MediaAssetLinkRepository mediaAssetLinkRepository;
     private final CheerPostPurgeReferenceGuard purgeReferenceGuard;
-    private final com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService;
+    private final PostImageUrlCacheService postImageUrlCacheService;
+    private final DiaryImageStorageService diaryImageStorageService;
     private volatile ExecutorService imageUploadExecutor;
     private volatile MeterRegistry imageUploadMeterRegistry = Metrics.globalRegistry;
     private volatile boolean imageUploadExecutorMetricsRegistered;
+
+    public ImageService(
+            PostImageRepository postImageRepo,
+            CheerPostRepo postRepo,
+            StorageStrategy storageStrategy,
+            ImageValidator validator,
+            StorageConfig config,
+            CurrentUser currentUser,
+            PermissionValidator permissionValidator,
+            CacheManager cacheManager,
+            StringRedisTemplate stringRedisTemplate,
+            com.example.common.image.ImageUtil imageUtil,
+            com.example.common.image.ImageOptimizationMetricsService metricsService,
+            PublicVisibilityVerifier publicVisibilityVerifier,
+            MediaObjectKeyGuard mediaObjectKeyGuard,
+            CheerIndividualMediaDeletion individualMediaDeletion,
+            PlatformTransactionManager transactionManager,
+            MediaAssetRepository mediaAssetRepository,
+            MediaAssetLinkRepository mediaAssetLinkRepository,
+            CheerPostPurgeReferenceGuard purgeReferenceGuard,
+            com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService) {
+        this(
+                postImageRepo,
+                postRepo,
+                storageStrategy,
+                validator,
+                config,
+                currentUser,
+                permissionValidator,
+                cacheManager,
+                stringRedisTemplate,
+                imageUtil,
+                metricsService,
+                publicVisibilityVerifier,
+                mediaObjectKeyGuard,
+                individualMediaDeletion,
+                transactionManager,
+                mediaAssetRepository,
+                mediaAssetLinkRepository,
+                purgeReferenceGuard,
+                diaryDirectMediaUploadService,
+                null,
+                null);
+    }
+
+    @Autowired
+    public ImageService(
+            PostImageRepository postImageRepo,
+            CheerPostRepo postRepo,
+            StorageStrategy storageStrategy,
+            ImageValidator validator,
+            StorageConfig config,
+            CurrentUser currentUser,
+            PermissionValidator permissionValidator,
+            CacheManager cacheManager,
+            StringRedisTemplate stringRedisTemplate,
+            com.example.common.image.ImageUtil imageUtil,
+            com.example.common.image.ImageOptimizationMetricsService metricsService,
+            PublicVisibilityVerifier publicVisibilityVerifier,
+            MediaObjectKeyGuard mediaObjectKeyGuard,
+            CheerIndividualMediaDeletion individualMediaDeletion,
+            PlatformTransactionManager transactionManager,
+            MediaAssetRepository mediaAssetRepository,
+            MediaAssetLinkRepository mediaAssetLinkRepository,
+            CheerPostPurgeReferenceGuard purgeReferenceGuard,
+            com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService,
+            PostImageUrlCacheService postImageUrlCacheService,
+            DiaryImageStorageService diaryImageStorageService) {
+        this.postImageRepo = postImageRepo;
+        this.postRepo = postRepo;
+        this.storageStrategy = storageStrategy;
+        this.validator = validator;
+        this.config = config;
+        this.currentUser = currentUser;
+        this.permissionValidator = permissionValidator;
+        this.imageUtil = imageUtil;
+        this.metricsService = metricsService;
+        this.publicVisibilityVerifier = publicVisibilityVerifier;
+        this.mediaObjectKeyGuard = mediaObjectKeyGuard;
+        this.individualMediaDeletion = individualMediaDeletion;
+        this.transactionManager = transactionManager;
+        this.mediaAssetRepository = mediaAssetRepository;
+        this.mediaAssetLinkRepository = mediaAssetLinkRepository;
+        this.purgeReferenceGuard = purgeReferenceGuard;
+        this.postImageUrlCacheService = postImageUrlCacheService != null
+                ? postImageUrlCacheService
+                : new PostImageUrlCacheService(cacheManager, stringRedisTemplate);
+        this.diaryImageStorageService = diaryImageStorageService != null
+                ? diaryImageStorageService
+                : new DiaryImageStorageService(
+                        storageStrategy,
+                        validator,
+                        config,
+                        imageUtil,
+                        metricsService,
+                        mediaObjectKeyGuard,
+                        diaryDirectMediaUploadService);
+    }
 
     @PreDestroy
     void shutdownImageUploadExecutor() {
@@ -298,7 +382,7 @@ public class ImageService {
         } catch (NotFoundBusinessException exception) {
             return Collections.emptyList();
         }
-        List<String> cached = getCachedPostImageUrls(postId);
+        List<String> cached = postImageUrlCacheService.getCachedPostImageUrls(postId);
         if (cached != null) {
             return cached;
         }
@@ -316,7 +400,7 @@ public class ImageService {
                 .filter(url -> url != null && !url.isEmpty())
                 .toList();
 
-        cachePostImageUrls(postId, urls);
+        postImageUrlCacheService.cachePostImageUrls(postId, urls);
         log.info("이미지 URL 조회 완료: postId={}, 총 {}개", postId, urls.size());
         return urls;
     }
@@ -353,7 +437,7 @@ public class ImageService {
         List<Long> missingPostIds = new ArrayList<>();
 
         for (Long postId : activePostIds) {
-            List<String> cached = getCachedPostImageUrls(postId);
+            List<String> cached = postImageUrlCacheService.getCachedPostImageUrls(postId);
             if (cached != null) {
                 result.put(postId, cached);
             } else {
@@ -398,171 +482,10 @@ public class ImageService {
         for (Long postId : missingPostIds) {
             List<String> urls = groupedUrls.getOrDefault(postId, Collections.emptyList());
             result.put(postId, urls);
-            cachePostImageUrls(postId, urls);
+            postImageUrlCacheService.cachePostImageUrls(postId, urls);
         }
 
         return result;
-    }
-
-    private List<String> getCachedPostImageUrls(Long postId) {
-        if (postId == null || hasUncommittedImageChange(postId)) {
-            return null;
-        }
-
-        String cacheKey = getPostImageCacheKey(postId);
-        try {
-            String rawValue = stringRedisTemplate.opsForValue().get(cacheKey);
-            if (rawValue == null) {
-                return null;
-            }
-            return parseCachedPostImageUrls(rawValue);
-        } catch (RuntimeException e) {
-            if (isRecoverableCacheReadFailure(e)) {
-                log.warn(
-                        "게시글 이미지 URL 캐시 조회 실패. 캐시 엔트리를 비우고 DB fallback으로 전환합니다: postId={}, reason={}",
-                        postId,
-                        summarizeCacheReadFailure(e));
-            } else {
-                log.warn("게시글 이미지 URL 캐시 조회 실패. 캐시 엔트리를 비우고 DB fallback으로 전환합니다: postId={}",
-                        postId, e);
-            }
-            safeDeletePostImageCache(cacheKey, postId);
-            return null;
-        }
-    }
-
-    private boolean isRecoverableCacheReadFailure(RuntimeException exception) {
-        Throwable current = exception;
-        while (current != null) {
-            if (current instanceof SerializationException
-                    || current instanceof JsonProcessingException
-                    || current instanceof IllegalArgumentException) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
-    }
-
-    private String summarizeCacheReadFailure(RuntimeException exception) {
-        Throwable rootCause = exception;
-        while (rootCause.getCause() != null) {
-            rootCause = rootCause.getCause();
-        }
-
-        String message = rootCause.getMessage();
-        if (!StringUtils.hasText(message)) {
-            message = exception.getClass().getSimpleName();
-        }
-
-        message = message.replaceAll("\\s+", " ").trim();
-        if (message.length() > 220) {
-            return message.substring(0, 220) + "...";
-        }
-        return message;
-    }
-
-    private List<String> parseCachedPostImageUrls(String rawValue) {
-        if (!StringUtils.hasText(rawValue)) {
-            return Collections.emptyList();
-        }
-
-        try {
-            JsonNode payload = CACHE_OBJECT_MAPPER.readTree(rawValue);
-            return extractCachedPostImageUrls(payload);
-        } catch (JsonProcessingException e) {
-            String trimmed = rawValue.trim();
-            if (!trimmed.startsWith("[") && !trimmed.startsWith("{") && !trimmed.startsWith("\"")) {
-                return List.of(trimmed);
-            }
-            throw new IllegalArgumentException("게시글 이미지 URL 캐시 payload를 파싱할 수 없습니다.", e);
-        }
-    }
-
-    private List<String> extractCachedPostImageUrls(JsonNode payload) {
-        if (payload == null || payload.isNull()) {
-            return Collections.emptyList();
-        }
-        if (payload.isTextual()) {
-            return List.of(payload.asText());
-        }
-        if (payload.isObject() && payload.has("urls")) {
-            return extractStringValues(payload.get("urls"));
-        }
-        if (payload.isArray() && payload.size() == 2 && payload.get(0).isTextual() && payload.get(1).isArray()) {
-            return extractStringValues(payload.get(1));
-        }
-        return extractStringValues(payload);
-    }
-
-    private List<String> extractStringValues(JsonNode payload) {
-        if (payload == null || payload.isNull()) {
-            return Collections.emptyList();
-        }
-        if (!payload.isArray()) {
-            throw new IllegalArgumentException("게시글 이미지 URL 캐시 payload가 배열 형식이 아닙니다.");
-        }
-
-        List<String> urls = new ArrayList<>();
-        for (JsonNode value : payload) {
-            if (value == null || value.isNull()) {
-                continue;
-            }
-            if (!value.isTextual()) {
-                throw new IllegalArgumentException("게시글 이미지 URL 캐시 payload에 문자열이 아닌 값이 포함되어 있습니다.");
-            }
-
-            String url = value.asText();
-            if (StringUtils.hasText(url)) {
-                urls.add(url);
-            }
-        }
-        return urls;
-    }
-
-    private void cachePostImageUrls(Long postId, List<String> urls) {
-        if (postId == null || hasUncommittedImageChange(postId)) {
-            return;
-        }
-
-        String cacheKey = getPostImageCacheKey(postId);
-        try {
-            String serializedUrls = CACHE_OBJECT_MAPPER
-                    .writeValueAsString(urls == null ? Collections.emptyList() : urls);
-            stringRedisTemplate.opsForValue().set(cacheKey, serializedUrls, POST_IMAGE_URL_CACHE_TTL);
-        } catch (JsonProcessingException e) {
-            log.warn("게시글 이미지 URL 캐시 직렬화 실패. 캐시를 비우고 요청은 계속 진행합니다: postId={}", postId, e);
-            safeDeletePostImageCache(cacheKey, postId);
-        } catch (RuntimeException e) {
-            log.warn("게시글 이미지 URL 캐시 저장 실패. 요청은 계속 진행합니다: postId={}", postId, e);
-            safeDeletePostImageCache(cacheKey, postId);
-        }
-    }
-
-    private String getPostImageCacheKey(Long postId) {
-        return POST_IMAGE_URLS + "::" + postId;
-    }
-
-    private void safeDeletePostImageCache(String cacheKey, Long postId) {
-        if (!StringUtils.hasText(cacheKey)) {
-            return;
-        }
-        try {
-            stringRedisTemplate.delete(cacheKey);
-        } catch (RuntimeException e) {
-            log.warn("게시글 이미지 URL 캐시 엔트리 삭제 실패: postId={}, key={}", postId, cacheKey, e);
-        }
-    }
-
-    private void safeEvictCacheEntry(Cache cache, Object key, String cacheName) {
-        if (cache == null || key == null) {
-            return;
-        }
-        try {
-            cache.evict(key);
-        } catch (RuntimeException e) {
-            log.warn("캐시 엔트리 무효화 실패: cache={}, key={}", cacheName, key, e);
-        }
     }
 
     /**
@@ -608,7 +531,7 @@ public class ImageService {
 
             // Strict in-transaction eviction (fails closed) plus the after-commit pass; same as account anonymization.
             evictPostImageUrlCache(postId);
-            evictSignedUrlCache(storagePath);
+            postImageUrlCacheService.evictSignedUrlCache(storagePath);
             return null;
         });
     }
@@ -617,62 +540,9 @@ public class ImageService {
      * Drops the cached image URL list for a post whose images were removed outside the normal delete path, such as
      * account anonymization. Without this, the cached signed URLs keep resolving until their cache TTL runs out.
      */
+
     public void evictPostImageUrlCache(Long postId) {
-        Long targetPostId = Objects.requireNonNull(postId);
-        // Deliberately not swallowed: a failed Redis delete must roll back the caller, so the account retry runs again
-        // instead of committing while stale signed URLs can still be served.
-        stringRedisTemplate.delete(getPostImageCacheKey(targetPostId));
-        var cache = cacheManager.getCache(POST_IMAGE_URLS);
-        if (cache != null) {
-            cache.evict(targetPostId);
-        }
-        // Evicted again after commit: the readers' row lock on the post keeps other readers from caching uncommitted
-        // rows, and this flag only stops reads made by this transaction's own thread from caching.
-        invalidatePostImageCacheAtTransactionCompletion(targetPostId);
-    }
-
-    /**
-     * 게시글 이미지 URL 캐시 무효화
-     */
-    private void evictPostImageCache(Long postId) {
-        Long targetPostId = Objects.requireNonNull(postId);
-        safeDeletePostImageCache(getPostImageCacheKey(targetPostId), targetPostId);
-
-        var cache = cacheManager.getCache(POST_IMAGE_URLS);
-        if (cache != null) {
-            cache.evict(targetPostId);
-        }
-        log.debug("이미지 URL 캐시 무효화: postId={}", targetPostId);
-    }
-
-    @SuppressWarnings("unchecked")
-    private boolean hasUncommittedImageChange(Long postId) {
-        Object value = TransactionSynchronizationManager.getResource(dirtyImageCacheKey);
-        return value instanceof java.util.Set<?> dirty && dirty.contains(postId);
-    }
-
-    @SuppressWarnings("unchecked")
-    private void invalidatePostImageCacheAtTransactionCompletion(Long postId) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
-        java.util.Set<Long> dirty = (java.util.Set<Long>) TransactionSynchronizationManager.getResource(dirtyImageCacheKey);
-        if (dirty == null) {
-            dirty = new java.util.HashSet<>();
-            java.util.Set<Long> transactionDirty = dirty;
-            TransactionSynchronizationManager.bindResource(dirtyImageCacheKey, transactionDirty);
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override public void suspend() {
-                    TransactionSynchronizationManager.unbindResource(dirtyImageCacheKey);
-                }
-                @Override public void resume() {
-                    TransactionSynchronizationManager.bindResource(dirtyImageCacheKey, transactionDirty);
-                }
-                @Override public void afterCompletion(int status) {
-                    TransactionSynchronizationManager.unbindResourceIfPossible(dirtyImageCacheKey);
-                    transactionDirty.forEach(ImageService.this::evictPostImageCache);
-                }
-            });
-        }
-        dirty.add(postId);
+        postImageUrlCacheService.evictPostImageUrlCache(postId);
     }
 
     /**
@@ -724,7 +594,7 @@ public class ImageService {
             try {
                 storageStrategy.deleteChecked(config.getCheerBucket(), image.getStoragePath()).block();
                 // 개별 Signed URL 캐시 무효화
-                evictSignedUrlCache(image.getStoragePath());
+                postImageUrlCacheService.evictSignedUrlCache(image.getStoragePath());
             } catch (Exception e) {
                 log.error("스토리지 이미지 삭제 실패: path={}, error={}", image.getStoragePath(), e.getMessage());
                 allSuccess = false;
@@ -732,21 +602,13 @@ public class ImageService {
         }
 
         // 게시글 이미지 목록 캐시 무효화
-        evictPostImageCache(postId);
+        postImageUrlCacheService.evictPostImageCache(postId);
 
         return allSuccess;
     }
 
     /**
      * 개별 Signed URL 캐시 무효화
-     */
-    private void evictSignedUrlCache(String storagePath) {
-        var cache = cacheManager.getCache(SIGNED_URLS);
-        if (cache != null && storagePath != null) {
-            cache.evict(storagePath);
-            log.debug("Signed URL 캐시 무효화: path={}", storagePath);
-        }
-    }
 
     /**
      * 서명 URL 갱신
@@ -873,66 +735,21 @@ public class ImageService {
      * 서명 URL 생성
      */
     private String generateSignedUrl(String storagePath) {
-        var cache = cacheManager.getCache(SIGNED_URLS);
-        if (cache != null && storagePath != null) {
-            String cached = getCachedSignedUrl(cache, storagePath);
-            if (cached != null && !cached.isBlank()) {
-                if (isDuplicatedBucketPrefixUrl(cached)) {
-                    safeEvictCacheEntry(cache, storagePath, SIGNED_URLS);
-                    log.warn("중복 bucket prefix로 생성된 기존 Signed URL 캐시 무효화: path={}", storagePath);
-                } else {
-                    log.info("Signed URL cache hit: path={}", storagePath);
-                    return cached;
-                }
-            }
-            log.info("Signed URL cache miss: path={}", storagePath);
+        String cached = postImageUrlCacheService.getCachedSignedUrl(storagePath, config.getCheerBucket());
+        if (cached != null) {
+            return cached;
         }
         try {
             // Storage strategy handles provider-specific URL generation.
             String url = storageStrategy.getUrl(config.getCheerBucket(), storagePath,
                     config.getSignedUrlTtlSeconds()).block();
 
-            if (cache != null && url != null && !url.isBlank() && storagePath != null) {
-                cacheSignedUrl(cache, storagePath, url);
-            }
+            postImageUrlCacheService.cacheSignedUrl(storagePath, url);
             return url;
         } catch (Exception e) {
             log.error("URL generation failed for path: {}", storagePath, e);
             return null;
         }
-    }
-
-    private String getCachedSignedUrl(Cache cache, String storagePath) {
-        try {
-            return cache.get(storagePath, String.class);
-        } catch (RuntimeException e) {
-            log.warn("Signed URL 캐시 조회 실패. 캐시 엔트리를 비우고 재생성합니다: path={}", storagePath, e);
-            safeEvictCacheEntry(cache, storagePath, SIGNED_URLS);
-            return null;
-        }
-    }
-
-    private void cacheSignedUrl(Cache cache, String storagePath, String url) {
-        try {
-            cache.put(storagePath, url);
-        } catch (RuntimeException e) {
-            log.warn("Signed URL 캐시 저장 실패. 응답은 계속 진행합니다: path={}", storagePath, e);
-            safeEvictCacheEntry(cache, storagePath, SIGNED_URLS);
-        }
-    }
-
-    private boolean isDuplicatedBucketPrefixUrl(String url) {
-        if (url == null || url.isBlank()) {
-            return false;
-        }
-
-        String bucket = config.getCheerBucket();
-        if (bucket == null || bucket.isBlank()) {
-            return false;
-        }
-
-        String duplicatedSegment = "/" + bucket + "/" + bucket + "/";
-        return url.contains(duplicatedSegment);
     }
 
     /**
@@ -997,62 +814,6 @@ public class ImageService {
     /**
      * 다이어리 이미지 업로드 (0개, 1개, 여러 개 모두 처리)
      */
-    @Transactional
-    public Mono<List<String>> uploadDiaryImages(Long userId, Long diaryId, List<MultipartFile> files) {
-        log.info("다이어리 이미지 업로드 시작 (Optimized): userId={}, diaryId={}, 파일 수={}",
-                userId, diaryId, files != null ? files.size() : 0);
-        metricsService.recordRequest("diary");
-        metricsService.recordLegacyEndpoint("diary_images");
-
-        if (files == null || files.isEmpty()) {
-            return Mono.just(List.of());
-        }
-
-        if (files.size() > config.getMaxImagesPerDiary()) {
-            metricsService.recordReject("diary", "too_many_files");
-            return Mono.error(new IllegalArgumentException(
-                    String.format("이미지는 최대 %d개까지 업로드할 수 있습니다.",
-                            config.getMaxImagesPerDiary())));
-        }
-
-        try {
-            for (MultipartFile file : files) {
-                validator.validateFile(file);
-            }
-        } catch (IllegalArgumentException e) {
-            metricsService.recordReject("diary", "invalid_diary_image");
-            return Mono.error(e);
-        }
-
-        // 1. Process and Upload in Parallel using CompletableFuture (matching
-        // uploadPostImages style for consistency)
-        return Mono.fromCallable(() -> {
-            List<CompletableFuture<String>> futures = files.stream()
-                    .map(file -> CompletableFuture.supplyAsync(() -> {
-                        try {
-                            // 이미지 압축 및 WebP 변환
-                            var processed = imageUtil.process(file, "diary");
-
-                            Objects.requireNonNull(diaryId, "diaryId");
-                            return diaryDirectMediaUploadService.upload(Objects.requireNonNull(userId), processed);
-                        } catch (Exception e) {
-                            throw new RuntimeException("다이어리 이미지 업로드 실패: " + file.getOriginalFilename(), e);
-                        }
-                    }, imageUploadExecutor()))
-                    .toList();
-
-            try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-                return futures.stream()
-                        .map(CompletableFuture::join)
-                        .filter(Objects::nonNull)
-                        .toList();
-            } catch (Exception e) {
-                log.error("다이어리 병렬 업로드 중 오류 발생", e);
-                throw new RuntimeException("이미지 업로드 중 오류가 발생했습니다.", e);
-            }
-        });
-    }
 
     private ExecutorService imageUploadExecutor() {
         ExecutorService localExecutor = imageUploadExecutor;
@@ -1122,79 +883,42 @@ public class ImageService {
     /**
      * 다이어리 이미지 삭제 (0개, 1개, 여러 개 모두 처리)
      */
+
+    @Transactional
+    public Mono<List<String>> uploadDiaryImages(Long userId, Long diaryId, List<MultipartFile> files) {
+        return diaryImageStorageService.uploadDiaryImages(userId, diaryId, files, imageUploadExecutor());
+    }
+
     @Transactional
     Mono<Void> deleteDiaryImagesUnchecked(List<String> storagePaths) {
-        return deleteDiaryImages(storagePaths, null, null);
+        return diaryImageStorageService.deleteDiaryImagesUnchecked(storagePaths);
     }
 
     @Deprecated(forRemoval = false)
     public Mono<Void> deleteDiaryImages(List<String> storagePaths) {
-        return deleteDiaryImagesUnchecked(storagePaths);
+        return diaryImageStorageService.deleteDiaryImages(storagePaths);
     }
 
     @Transactional
     public Mono<Void> deleteDiaryImages(List<String> storagePaths, Long ownerUserId, Long diaryId) {
-        log.info("다이어리 이미지 삭제 시작: 총 {}개", storagePaths != null ? storagePaths.size() : 0);
-
-        // 빈 리스트 체크
-        if (storagePaths == null || storagePaths.isEmpty()) {
-            log.debug("삭제할 파일이 없습니다.");
-            return Mono.empty();
-        }
-
-        boolean hasUnverifiedObject = storagePaths.stream().filter(StringUtils::hasText)
-                .anyMatch(path -> !StringUtils.hasText(config.getDiaryBucket()) || isHttpUrl(path.strip())
-                        || !StringUtils.hasText(normalizeDiaryStoragePath(path)));
-        boolean hasLegacyObject = storagePaths.stream()
-                .filter(path -> !mayBeManagedDiaryObject(path))
-                .map(this::normalizeDiaryStoragePath)
-                .filter(StringUtils::hasText)
-                .filter(path -> !isHttpUrl(path))
-                // Normalization can itself change which physical key the storage strategy addresses.
-                .filter(path -> !mayBeManagedDiaryObject(path))
-                // Managed assets are reclaimed only after their links and seat-view references are rechecked.
-                .filter(path -> !MediaDomain.DIARY.isManagedPath(path))
-                .findAny().isPresent();
-        if (hasLegacyObject || hasUnverifiedObject) {
-            return Mono.error(new com.example.common.exception.ConflictBusinessException(
-                    "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "확인이 필요한 이미지가 있어 현재 직관일지를 삭제할 수 없습니다."));
-        }
-        return Mono.empty();
+        return diaryImageStorageService.deleteDiaryImages(storagePaths, ownerUserId, diaryId);
     }
 
-    private boolean mayBeManagedDiaryObject(String pathOrUrl) {
-        if (!StringUtils.hasText(pathOrUrl) || isHttpUrl(pathOrUrl.strip())) return true;
-        String bucket = config.getDiaryBucket();
-        if (!StringUtils.hasText(bucket)) return true;
-        return StorageObjectKey.isWithinResolvedPrefix(bucket, pathOrUrl, "media/diary/");
-    }
-
-    /** Only unambiguous storage keys can establish that a photo reference is unchanged. */
     public boolean sameDiaryStorageObject(String first, String second) {
-        String bucket = config.getDiaryBucket();
-        if (!StringUtils.hasText(bucket) || !StringUtils.hasText(first) || !StringUtils.hasText(second)) return false;
-        try {
-            return com.example.cheerboard.storage.strategy.StorageObjectIdentity.of(bucket, bucket, first)
-                    .equals(com.example.cheerboard.storage.strategy.StorageObjectIdentity.of(bucket, bucket, second));
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return diaryImageStorageService.sameDiaryStorageObject(first, second);
     }
 
-    /**
-     * 다이어리 이미지 Signed URL 생성 (0개, 1개, 여러 개 모두 처리)
-     */
     Mono<List<String>> getDiaryImageSignedUrlsUnchecked(List<String> storagePaths) {
-        return getDiaryImageSignedUrls(storagePaths, null, null);
+        return diaryImageStorageService.getDiaryImageSignedUrlsUnchecked(storagePaths);
     }
 
     @Deprecated(forRemoval = false)
     public Mono<List<String>> getDiaryImageSignedUrls(List<String> storagePaths) {
-        return getDiaryImageSignedUrlsUnchecked(storagePaths);
+        return diaryImageStorageService.getDiaryImageSignedUrls(storagePaths);
     }
 
     public Mono<List<String>> getDiaryImageSignedUrls(List<String> storagePaths, Long ownerUserId, Long diaryId) {
-        return getDiaryImageSignedUrls(storagePaths, ownerUserId, diaryId, config.getSignedUrlTtlSeconds());
+        return diaryImageStorageService.getDiaryImageSignedUrls(storagePaths, ownerUserId, diaryId);
     }
 
     public Mono<List<String>> getDiaryImageSignedUrls(
@@ -1202,36 +926,15 @@ public class ImageService {
             Long ownerUserId,
             Long diaryId,
             int expiresInSeconds) {
-        log.debug("다이어리 이미지 URL 생성 시작: 총 {}개", storagePaths != null ? storagePaths.size() : 0);
-
-        // 빈 리스트 체크
-        if (storagePaths == null || storagePaths.isEmpty()) {
-            log.debug("URL 생성할 파일이 없습니다.");
-            return Mono.just(List.of());
-        }
-
-        List<Mono<String>> urlMonos = storagePaths.stream()
-                .map(path -> resolveDiarySignedUrl(path, ownerUserId, diaryId, expiresInSeconds))
-                .toList();
-
-        return Mono.zip(urlMonos, results -> {
-            List<String> urls = new ArrayList<>();
-            for (Object result : results) {
-                if (result != null && !result.toString().isEmpty()) {
-                    urls.add((String) result);
-                }
-            }
-            log.info("다이어리 이미지 URL 생성 완료: 총 {}개", urls.size());
-            return urls;
-        });
+        return diaryImageStorageService.getDiaryImageSignedUrls(
+                storagePaths, ownerUserId, diaryId, expiresInSeconds);
     }
 
     public Mono<List<String>> getSeatViewImageSignedUrls(
             List<String> storagePaths,
             Long ownerUserId,
             Long seatViewId) {
-        return getSeatViewImageSignedUrls(
-                storagePaths, ownerUserId, seatViewId, config.getSignedUrlTtlSeconds());
+        return diaryImageStorageService.getSeatViewImageSignedUrls(storagePaths, ownerUserId, seatViewId);
     }
 
     public Mono<List<String>> getSeatViewImageSignedUrls(
@@ -1239,42 +942,12 @@ public class ImageService {
             Long ownerUserId,
             Long seatViewId,
             int expiresInSeconds) {
-        if (storagePaths == null || storagePaths.isEmpty()) {
-            return Mono.just(List.of());
-        }
-        List<Mono<String>> urlMonos = storagePaths.stream()
-                .map(path -> {
-                    if (!mediaObjectKeyGuard.canReadSeatViewKey(path, ownerUserId, seatViewId)) {
-                        return Mono.<String>empty();
-                    }
-                    return storageStrategy.getUrl(
-                                    Objects.requireNonNull(config.getDiaryBucket()),
-                                    path,
-                                    expiresInSeconds)
-                            .doOnError(err -> log.error("시야뷰 이미지 URL 생성 실패: path={}, error={}", path, err.getMessage()))
-                            .onErrorResume(err -> Mono.empty());
-                })
-                .toList();
-        return Mono.zip(urlMonos, results -> {
-            List<String> urls = new ArrayList<>();
-            for (Object result : results) {
-                if (result != null && !result.toString().isEmpty()) {
-                    urls.add((String) result);
-                }
-            }
-            return urls;
-        });
+        return diaryImageStorageService.getSeatViewImageSignedUrls(
+                storagePaths, ownerUserId, seatViewId, expiresInSeconds);
     }
 
     public List<String> normalizeDiaryStoragePaths(List<String> storagePaths) {
-        if (storagePaths == null || storagePaths.isEmpty()) {
-            return List.of();
-        }
-
-        return storagePaths.stream()
-                .map(this::normalizeDiaryStoragePath)
-                .filter(StringUtils::hasText)
-                .toList();
+        return diaryImageStorageService.normalizeDiaryStoragePaths(storagePaths);
     }
 
     public List<String> normalizeDiaryStoragePathsForWrite(
@@ -1282,139 +955,20 @@ public class ImageService {
             Long ownerUserId,
             Long diaryId,
             boolean allowLegacy) {
-        List<String> normalizedPaths = normalizeDiaryStoragePaths(storagePaths);
-        for (String path : normalizedPaths) {
-            mediaObjectKeyGuard.requireDiaryWriteKey(path, ownerUserId, diaryId, allowLegacy);
-        }
-        return normalizedPaths;
+        return diaryImageStorageService.normalizeDiaryStoragePathsForWrite(
+                storagePaths, ownerUserId, diaryId, allowLegacy);
     }
 
     public String normalizeDiaryStoragePath(String pathOrUrl) {
-        if (!StringUtils.hasText(pathOrUrl)) {
-            return null;
-        }
-
-        String normalized = pathOrUrl.strip();
-        if (isHttpUrl(normalized)) {
-            String extracted = extractDiaryStoragePathFromUrl(normalized);
-            if (StringUtils.hasText(extracted)) {
-                normalized = extracted;
-            } else {
-                return normalized;
-            }
-        }
-
-        normalized = stripBucketPrefix(normalized, config.getDiaryBucket());
-        if (normalized.startsWith("/")) {
-            normalized = normalized.substring(1);
-        }
-        return normalized;
-    }
-
-    private Mono<String> resolveDiarySignedUrl(
-            String pathOrUrl,
-            Long ownerUserId,
-            Long diaryId,
-            int expiresInSeconds) {
-        if (!StringUtils.hasText(pathOrUrl)) {
-            return Mono.empty();
-        }
-
-        String normalizedPath = normalizeDiaryStoragePath(pathOrUrl);
-        if (!StringUtils.hasText(normalizedPath)) {
-            return Mono.empty();
-        }
-        if (isHttpUrl(normalizedPath)) {
-            return expiresInSeconds == config.getSignedUrlTtlSeconds()
-                    ? Mono.just(normalizedPath)
-                    : Mono.empty();
-        }
-        if (!canReadDiaryKey(normalizedPath, ownerUserId, diaryId)) {
-            log.warn("다이어리 이미지 URL 생성 건너뜀: owner mismatch path={}", normalizedPath);
-            return Mono.empty();
-        }
-
-        return storageStrategy
-                .getUrl(Objects.requireNonNull(config.getDiaryBucket()), normalizedPath, expiresInSeconds)
-                .doOnError(err -> log.error("다이어리 이미지 URL 생성 실패: path={}, error={}",
-                        normalizedPath, err.getMessage()))
-                .onErrorResume(err -> Mono.empty());
-    }
-
-    private String extractDiaryStoragePathFromUrl(String url) {
-        if (!StringUtils.hasText(url)) {
-            return null;
-        }
-
-        int managedIndex = url.indexOf("/media/diary/");
-        if (managedIndex != -1) {
-            return url.substring(managedIndex + 1).split("\\?")[0];
-        }
-
-        int legacyIndex = url.indexOf("/diary/");
-        if (legacyIndex != -1) {
-            return url.substring(legacyIndex + 1).split("\\?")[0];
-        }
-
-        String bucket = config.getDiaryBucket();
-        if (StringUtils.hasText(bucket) && url.contains("/" + bucket + "/")) {
-            String[] parts = url.split("/" + bucket + "/");
-            if (parts.length >= 2) {
-                return parts[parts.length - 1].split("\\?")[0];
-            }
-        }
-        return null;
-    }
-
-    private String stripBucketPrefix(String storagePath, String bucket) {
-        if (!StringUtils.hasText(storagePath) || !StringUtils.hasText(bucket)) {
-            return storagePath;
-        }
-
-        String bucketPrefix = bucket + "/";
-        if (storagePath.startsWith(bucketPrefix)) {
-            return storagePath.substring(bucketPrefix.length());
-        }
-        return storagePath;
-    }
-
-    private boolean isHttpUrl(String value) {
-        return value.startsWith("http://") || value.startsWith("https://");
-    }
-
-    private boolean canReadDiaryKey(String normalizedPath, Long ownerUserId, Long diaryId) {
-        if (ownerUserId == null && diaryId == null) {
-            return true;
-        }
-        return mediaObjectKeyGuard.canReadDiaryKey(normalizedPath, ownerUserId, diaryId);
-    }
-
-    private byte[] downloadDiaryImageBytesUnchecked(String pathOrUrl) {
-        String normalizedPath = normalizeDiaryStoragePath(pathOrUrl);
-        if (!StringUtils.hasText(normalizedPath) || isHttpUrl(normalizedPath)) {
-            throw new IllegalArgumentException("다운로드할 다이어리 이미지 경로가 올바르지 않습니다.");
-        }
-
-        var storedObject = storageStrategy.download(config.getDiaryBucket(), normalizedPath).block();
-        if (storedObject == null || storedObject.bytes() == null || storedObject.bytes().length == 0) {
-            throw new IllegalArgumentException("다이어리 이미지를 읽을 수 없습니다.");
-        }
-        return storedObject.bytes();
+        return diaryImageStorageService.normalizeDiaryStoragePath(pathOrUrl);
     }
 
     @Deprecated(forRemoval = false)
     public byte[] downloadDiaryImageBytes(String pathOrUrl) {
-        return downloadDiaryImageBytesUnchecked(pathOrUrl);
+        return diaryImageStorageService.downloadDiaryImageBytes(pathOrUrl);
     }
 
     public byte[] downloadDiaryImageBytesForUser(String pathOrUrl, Long ownerUserId, Long diaryId) {
-        String normalizedPath = normalizeDiaryStoragePath(pathOrUrl);
-        if (!StringUtils.hasText(normalizedPath) || isHttpUrl(normalizedPath)
-                || !mediaObjectKeyGuard.canReadDiaryKey(normalizedPath, ownerUserId, diaryId)) {
-            throw new BadRequestBusinessException("MEDIA_ASSET_NOT_FOUND", "업로드를 다시 완료한 뒤 저장해주세요.");
-        }
-
-        return downloadDiaryImageBytesUnchecked(normalizedPath);
+        return diaryImageStorageService.downloadDiaryImageBytesForUser(pathOrUrl, ownerUserId, diaryId);
     }
-
 }
