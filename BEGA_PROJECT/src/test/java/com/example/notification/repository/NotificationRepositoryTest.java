@@ -176,6 +176,35 @@ class NotificationRepositoryTest {
         }
     }
 
+    @Test
+    void countUnreadGroupedByTypeCountsOnlyCurrentUsersUnreadNotifications() {
+        notificationRepository.saveAllAndFlush(java.util.List.of(
+                notification(51L, Notification.NotificationType.GAME_DAY_REMINDER, false),
+                notification(51L, Notification.NotificationType.GAME_DAY_REMINDER, false),
+                notification(51L, Notification.NotificationType.POST_COMMENT, false),
+                notification(51L, Notification.NotificationType.PREDICTION_DEADLINE_REMINDER, false),
+                notification(51L, Notification.NotificationType.RANKING_PREDICTION_SETTLED, false),
+                notification(51L, Notification.NotificationType.NEW_DEVICE_LOGIN, false),
+                notification(51L, Notification.NotificationType.APPLICATION_APPROVED, true),
+                notification(52L, Notification.NotificationType.POST_COMMENT, false)));
+        entityManager.flush();
+        entityManager.clear();
+
+        Map<Notification.NotificationType, Long> countsByType = notificationRepository
+                .countUnreadGroupedByType(51L)
+                .stream()
+                .collect(Collectors.toMap(
+                        NotificationRepository.UnreadTypeCount::getType,
+                        NotificationRepository.UnreadTypeCount::getUnreadCount));
+
+        assertThat(countsByType).containsOnly(
+                Map.entry(Notification.NotificationType.GAME_DAY_REMINDER, 2L),
+                Map.entry(Notification.NotificationType.POST_COMMENT, 1L),
+                Map.entry(Notification.NotificationType.PREDICTION_DEADLINE_REMINDER, 1L),
+                Map.entry(Notification.NotificationType.RANKING_PREDICTION_SETTLED, 1L),
+                Map.entry(Notification.NotificationType.NEW_DEVICE_LOGIN, 1L));
+    }
+
     private void await(CountDownLatch latch) {
         try {
             if (!latch.await(10, TimeUnit.SECONDS)) {
@@ -188,9 +217,13 @@ class NotificationRepositoryTest {
     }
 
     private Notification notification(Long userId, boolean isRead) {
+        return notification(userId, Notification.NotificationType.NEW_FOLLOWER, isRead);
+    }
+
+    private Notification notification(Long userId, Notification.NotificationType type, boolean isRead) {
         return Notification.builder()
                 .userId(userId)
-                .type(Notification.NotificationType.NEW_FOLLOWER)
+                .type(type)
                 .title("테스트 알림")
                 .message("회귀 테스트 데이터")
                 .isRead(isRead)

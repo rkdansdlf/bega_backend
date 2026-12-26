@@ -6747,6 +6747,31 @@
         },
         "type" : "object"
       },
+      "NotificationCategorySummaryDto" : {
+        "properties" : {
+          "cheerUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mateUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "predictionUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "securityUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "NotificationResponse" : {
         "properties" : {
           "createdAt" : {
@@ -17334,6 +17359,24 @@
         },
         "summary" : "내 알림을 페이지 단위로 조회합니다.",
         "tags" : [ "notification-controller" ]
+      }
+    },
+    "/api/notifications/my/category-summary" : {
+      "get" : {
+        "operationId" : "getMyCategorySummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NotificationCategorySummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "notification-category-summary-controller" ]
       }
     },
     "/api/notifications/my/unread-count" : {

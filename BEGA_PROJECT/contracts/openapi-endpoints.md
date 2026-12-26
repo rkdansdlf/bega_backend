@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **287**
-Operations: **312**
+Paths: **289**
+Operations: **314**
 
 ## account-security-controller
 
@@ -2676,6 +2676,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseVoid](openapi-schemas.md#apiresponsevoid)
+
+## notification-category-summary-controller
+
+### GET `/api/notifications/my/category-summary`
+- Operation ID: `getMyCategorySummary`
+- Tags: `notification-category-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [NotificationCategorySummaryDto](openapi-schemas.md#notificationcategorysummarydto)
 
 ## notification-controller
 

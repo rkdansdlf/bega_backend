@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **338**
+Schemas: **341**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -4380,6 +4380,19 @@ Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int
 | `rawStatus` | no | `string` | — | — |
 | `reasons` | no | `array<string>` | — | — |
 | `startTime` | no | `string` | — | — |
+
+<a id="notificationcategorysummarydto"></a>
+## NotificationCategorySummaryDto
+Schema: `{<br>  "properties" : {<br>    "cheerUnread" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "mateUnread" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "predictionUnread" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "securityUnread" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalUnread" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `cheerUnread` | no | `integer (int32)` | — | — |
+| `mateUnread` | no | `integer (int32)` | — | — |
+| `predictionUnread` | no | `integer (int32)` | — | — |
+| `securityUnread` | no | `integer (int32)` | — | — |
+| `totalUnread` | no | `integer (int32)` | — | — |
 
 <a id="notificationresponse"></a>
 ## NotificationResponse
