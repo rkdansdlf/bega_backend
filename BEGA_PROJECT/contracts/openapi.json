@@ -546,6 +546,14 @@
         },
         "type" : "object"
       },
+      "AiModerationSafetyCheckRequest" : {
+        "properties" : {
+          "content" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponse" : {
         "properties" : {
           "code" : {
@@ -896,6 +904,29 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/DmMessageResponse"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseDmUnreadSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DmUnreadSummaryDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -2427,6 +2458,25 @@
         },
         "type" : "object"
       },
+      "CheerBattleRecapDto" : {
+        "properties" : {
+          "date" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "games" : {
+            "items" : {
+              "$ref" : "#/components/schemas/GameBattleRecap"
+            },
+            "type" : "array"
+          },
+          "totalVotesAcrossGames" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "CheerBattleStatusRes" : {
         "properties" : {
           "myVote" : {
@@ -3494,6 +3544,32 @@
         },
         "type" : "object"
       },
+      "DmUnreadSummaryDto" : {
+        "properties" : {
+          "latestUnreadHandle" : {
+            "type" : "string"
+          },
+          "latestUnreadPreview" : {
+            "type" : "string"
+          },
+          "latestUnreadRoomId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "latestUnreadSenderName" : {
+            "type" : "string"
+          },
+          "totalRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "unreadRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "EmailVerificationConfirmDto" : {
         "properties" : {
           "token" : {
@@ -3781,6 +3857,60 @@
           },
           "notifyNewPosts" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "GameBattleRecap" : {
+        "properties" : {
+          "awayScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "awayVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "awayVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "battleWinnerTeam" : {
+            "type" : "string"
+          },
+          "gameId" : {
+            "type" : "string"
+          },
+          "gameStatus" : {
+            "type" : "string"
+          },
+          "homeScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "homeVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "homeVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareText" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          },
+          "totalVotes" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -9219,6 +9349,54 @@
         },
         "type" : "object"
       },
+      "StreakDefenseSummaryDto" : {
+        "properties" : {
+          "atRisk" : {
+            "type" : "boolean"
+          },
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "goldenGloveActiveForGame" : {
+            "type" : "boolean"
+          },
+          "goldenGloveCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "magicBatActiveForGame" : {
+            "type" : "boolean"
+          },
+          "magicBatCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "maxStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "nextStreakMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recommendationReason" : {
+            "type" : "string"
+          },
+          "recommendedPowerup" : {
+            "type" : "string"
+          },
+          "scouterCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "winsToNextMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "StreamingResponseBody" : { },
       "TargetUser" : {
         "properties" : {
@@ -12188,6 +12366,62 @@
         "tags" : [ "ai-proxy-controller" ]
       }
     },
+    "/api/ai/moderation/safety-check" : {
+      "post" : {
+        "operationId" : "checkCheerSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/triage" : {
+      "post" : {
+        "operationId" : "triageReportSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
+      }
+    },
     "/api/ai/release-decision/artifacts" : {
       "get" : {
         "operationId" : "releaseDecisionArtifacts",
@@ -14028,6 +14262,33 @@
         "tags" : [ "check-in-record-controller" ]
       }
     },
+    "/api/cheer/battle/recap" : {
+      "get" : {
+        "operationId" : "getBattleRecap",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CheerBattleRecapDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "cheer-battle-recap-controller" ]
+      }
+    },
     "/api/cheer/battle/{gameId}/status" : {
       "get" : {
         "operationId" : "getBattleStatus",
@@ -15487,6 +15748,24 @@
         "tags" : [ "dm-controller" ]
       }
     },
+    "/api/dm/unread-summary" : {
+      "get" : {
+        "operationId" : "getUnreadSummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDmUnreadSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "dm-unread-summary-controller" ]
+      }
+    },
     "/api/franchises" : {
       "get" : {
         "operationId" : "getAllFranchises",
@@ -16495,6 +16774,32 @@
           }
         },
         "tags" : [ "리더보드" ]
+      }
+    },
+    "/api/leaderboard/me/streak-defense" : {
+      "get" : {
+        "operationId" : "getMyStreakDefense",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "gameId",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StreakDefenseSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "streak-defense-controller" ]
       }
     },
     "/api/leaderboard/powerups" : {

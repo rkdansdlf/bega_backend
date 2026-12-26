@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **286**
-Operations: **311**
+Paths: **291**
+Operations: **316**
 
 ## account-security-controller
 
@@ -970,6 +970,44 @@ OK
 Media type: `*/*`
 Schema: [ApiResponseStoredChatMessage](openapi-schemas.md#apiresponsestoredchatmessage)
 
+## ai-moderation-proxy-controller
+
+### POST `/api/ai/moderation/safety-check`
+- Operation ID: `checkCheerSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/moderation/triage`
+- Operation ID: `triageReportSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
 ## ai-proxy-controller
 
 ### POST `/api/ai/chat/completion`
@@ -1523,6 +1561,25 @@ OK
 Media type: `*/*`
 Schema: `{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}`
 
+## cheer-battle-recap-controller
+
+### GET `/api/cheer/battle/recap`
+- Operation ID: `getBattleRecap`
+- Tags: `cheer-battle-recap-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [CheerBattleRecapDto](openapi-schemas.md#cheerbattlerecapdto)
+
 ## client-error-admin-controller
 
 ### GET `/api/admin/client-errors/dashboard`
@@ -1919,6 +1976,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseListDmMessageResponse](openapi-schemas.md#apiresponselistdmmessageresponse)
+
+## dm-unread-summary-controller
+
+### GET `/api/dm/unread-summary`
+- Operation ID: `getUnreadSummary`
+- Tags: `dm-unread-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseDmUnreadSummaryDto](openapi-schemas.md#apiresponsedmunreadsummarydto)
 
 ## follow-controller
 
@@ -3932,6 +4003,25 @@ Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
 
 Media type: `application/json;charset=UTF-8`
 Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
+
+## streak-defense-controller
+
+### GET `/api/leaderboard/me/streak-defense`
+- Operation ID: `getMyStreakDefense`
+- Tags: `streak-defense-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `gameId` | query | no | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [StreakDefenseSummaryDto](openapi-schemas.md#streakdefensesummarydto)
 
 ## team-controller
 
