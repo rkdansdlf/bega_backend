@@ -91,4 +91,32 @@ class AiModerationProxyControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(new String(response.getBody(), StandardCharsets.UTF_8)).contains("HIGH");
     }
+
+    @Test
+    @DisplayName("게시글 상한인 5,000 code point 본문은 이모지가 섞여도 점검한다")
+    void checkCheerSafety_acceptsLongestPost() {
+        when(aiProxyService.forwardJson(
+                eq(AiModerationProxyController.AI_MODERATION_PATH),
+                org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new ProxyByteResponse(HttpStatus.OK, new HttpHeaders(), new byte[0]));
+
+        ResponseEntity<byte[]> response = controller.checkCheerSafety(
+                new AiModerationSafetyCheckRequest("⚾".repeat(2500) + "🔥".repeat(2500)));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    @DisplayName("트리아지는 최장 게시글에 신고 사유 머리말이 붙어도 받는다")
+    void triageReportSafety_acceptsLongestPostWithReasonHeader() {
+        when(aiProxyService.forwardJson(
+                eq(AiModerationProxyController.AI_MODERATION_PATH),
+                org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new ProxyByteResponse(HttpStatus.OK, new HttpHeaders(), new byte[0]));
+
+        ResponseEntity<byte[]> response = controller.triageReportSafety(new AiModerationSafetyCheckRequest(
+                "[신고 사유] INAPPROPRIATE_CONTENT\n[게시물 내용] " + "가".repeat(5000)));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
 }

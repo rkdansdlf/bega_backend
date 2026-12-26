@@ -74,7 +74,9 @@ public class AdminReportService {
     public AdminReportDto getReport(Long reportId) {
         AdminReportListProjection report = cheerReportRepo.findAdminReportById(reportId)
                 .orElseThrow(() -> new IllegalArgumentException("신고 케이스를 찾을 수 없습니다."));
-        return convertToAdminReportListDto(report);
+        AdminReportDto dto = convertToAdminReportListDto(report);
+        dto.setPostContent(report.getPostContent());
+        return dto;
     }
 
     @Transactional

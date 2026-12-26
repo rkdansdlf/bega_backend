@@ -25,7 +25,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AiModerationProxyController {
 
-    static final int MAX_CONTENT_LENGTH = 4000;
+    /** 게시글 본문 상한(5,000 Unicode code point)과 같아야 긴 글도 점검됩니다. */
+    static final int MAX_CONTENT_LENGTH = 5000;
+    /** 트리아지 입력은 본문 앞에 신고 사유 머리말이 붙습니다. */
+    static final int MAX_TRIAGE_CONTENT_LENGTH = MAX_CONTENT_LENGTH + 100;
     static final String AI_MODERATION_PATH = "/moderation/safety-check";
 
     private final AiProxyService aiProxyService;
@@ -35,25 +38,26 @@ public class AiModerationProxyController {
     @RateLimit(limit = 30, window = 60, key = "ai:moderation_safety_check", failClosed = false)
     public ResponseEntity<byte[]> checkCheerSafety(
             @RequestBody(required = false) AiModerationSafetyCheckRequest request) {
-        return forwardSafetyCheck(request);
+        return forwardSafetyCheck(request, MAX_CONTENT_LENGTH);
     }
 
     @PostMapping("/triage")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<byte[]> triageReportSafety(
             @RequestBody(required = false) AiModerationSafetyCheckRequest request) {
-        return forwardSafetyCheck(request);
+        return forwardSafetyCheck(request, MAX_TRIAGE_CONTENT_LENGTH);
     }
 
-    private ResponseEntity<byte[]> forwardSafetyCheck(AiModerationSafetyCheckRequest request) {
+    private ResponseEntity<byte[]> forwardSafetyCheck(
+            AiModerationSafetyCheckRequest request, int maxLength) {
         String content = request == null || request.content() == null
                 ? ""
                 : request.content().trim();
         if (content.isEmpty()) {
             return badRequest("점검할 내용을 입력해 주세요.");
         }
-        if (content.length() > MAX_CONTENT_LENGTH) {
-            return badRequest("점검 가능한 최대 글자 수(" + MAX_CONTENT_LENGTH + "자)를 초과했습니다.");
+        if (content.codePointCount(0, content.length()) > maxLength) {
+            return badRequest("점검 가능한 최대 글자 수(" + maxLength + "자)를 초과했습니다.");
         }
 
         String payload = "{\"content\":\"" + escapeJson(content) + "\"}";

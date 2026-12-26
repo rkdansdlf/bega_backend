@@ -363,6 +363,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "postContent" : {
+            "type" : "string"
+          },
           "postId" : {
             "format" : "int64",
             "type" : "integer"
