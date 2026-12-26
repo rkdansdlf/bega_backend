@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **285**
-Operations: **310**
+Paths: **286**
+Operations: **311**
 
 ## account-security-controller
 
@@ -1522,6 +1522,25 @@ OK
 
 Media type: `*/*`
 Schema: `{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}`
+
+## cheer-battle-recap-controller
+
+### GET `/api/cheer/battle/recap`
+- Operation ID: `getBattleRecap`
+- Tags: `cheer-battle-recap-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [CheerBattleRecapDto](openapi-schemas.md#cheerbattlerecapdto)
 
 ## client-error-admin-controller
 
