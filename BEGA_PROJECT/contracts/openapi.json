@@ -3251,6 +3251,92 @@
         },
         "type" : "object"
       },
+      "DiarySeasonReportDto" : {
+        "properties" : {
+          "bestOpponent" : {
+            "type" : "string"
+          },
+          "currentWinStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "earnedBadges" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "happiestMonth" : {
+            "type" : "string"
+          },
+          "highlights" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "longestWinStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "luckyDay" : {
+            "type" : "string"
+          },
+          "mostVisitedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mostVisitedStadium" : {
+            "type" : "string"
+          },
+          "personaTagline" : {
+            "type" : "string"
+          },
+          "personaTitle" : {
+            "type" : "string"
+          },
+          "seasonYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareSummaryText" : {
+            "type" : "string"
+          },
+          "totalCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalDraws" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalLosses" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalWins" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "winRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "yearlyCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "yearlyWinRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "yearlyWins" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "DiaryStatisticsDto" : {
         "properties" : {
           "awayVisitCount" : {
@@ -6571,7 +6657,7 @@
             "type" : "string"
           },
           "type" : {
-            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED" ],
+            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],
             "type" : "string"
           }
         },
@@ -14949,6 +15035,24 @@
           }
         },
         "tags" : [ "diary-controller" ]
+      }
+    },
+    "/api/diary/season-report" : {
+      "get" : {
+        "operationId" : "getSeasonReport",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DiarySeasonReportDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "diary-season-report-controller" ]
       }
     },
     "/api/diary/seat-views" : {
