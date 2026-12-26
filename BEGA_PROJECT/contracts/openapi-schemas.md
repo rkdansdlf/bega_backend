@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **350**
+Schemas: **352**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -804,6 +804,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [GameStatusRepairBatchResultDto](openapi-schemas.md#gamestatusrepairbatchresultdto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsehomefavoriteteamfocusdto"></a>
+## ApiResponseHomeFavoriteTeamFocusDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/HomeFavoriteTeamFocusDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [HomeFavoriteTeamFocusDto](openapi-schemas.md#homefavoriteteamfocusdto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -3213,6 +3237,25 @@ Schema: `{<br>  "properties" : {<br>    "games" : {<br>      "items" : {<br>    
 | `navigation` | no | [HomeScheduleNavigationDto](openapi-schemas.md#homeschedulenavigationdto) | — | — |
 | `scheduledGamesWindow` | no | `array<[HomePageScheduledGameDto](openapi-schemas.md#homepagescheduledgamedto)>` | — | — |
 | `selectedDate` | no | `string` | — | — |
+
+<a id="homefavoriteteamfocusdto"></a>
+## HomeFavoriteTeamFocusDto
+Schema: `{<br>  "properties" : {<br>    "focusDate" : {<br>      "type" : "string"<br>    },<br>    "focusType" : {<br>      "type" : "string"<br>    },<br>    "game" : {<br>      "$ref" : "#/components/schemas/HomePageGameDto"<br>    },<br>    "hasGameToday" : {<br>      "type" : "boolean"<br>    },<br>    "headline" : {<br>      "type" : "string"<br>    },<br>    "homeGame" : {<br>      "type" : "boolean"<br>    },<br>    "opponentTeamId" : {<br>      "type" : "string"<br>    },<br>    "opponentTeamName" : {<br>      "type" : "string"<br>    },<br>    "teamColor" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    },<br>    "teamName" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `focusDate` | no | `string` | — | — |
+| `focusType` | no | `string` | — | — |
+| `game` | no | [HomePageGameDto](openapi-schemas.md#homepagegamedto) | — | — |
+| `hasGameToday` | no | `boolean` | — | — |
+| `headline` | no | `string` | — | — |
+| `homeGame` | no | `boolean` | — | — |
+| `opponentTeamId` | no | `string` | — | — |
+| `opponentTeamName` | no | `string` | — | — |
+| `teamColor` | no | `string` | — | — |
+| `teamId` | no | `string` | — | — |
+| `teamName` | no | `string` | — | — |
 
 <a id="homepagegamedto"></a>
 ## HomePageGameDto

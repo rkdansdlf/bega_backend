@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **294**
-Operations: **319**
+Paths: **295**
+Operations: **320**
 
 ## account-security-controller
 
@@ -2253,6 +2253,25 @@ OK
 
 Media type: `*/*`
 Schema: [HomeWidgetsResponseDto](openapi-schemas.md#homewidgetsresponsedto)
+
+## home-favorite-team-focus-controller
+
+### GET `/api/home/favorite-team-focus`
+- Operation ID: `getFavoriteTeamFocus`
+- Tags: `home-favorite-team-focus-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseHomeFavoriteTeamFocusDto](openapi-schemas.md#apiresponsehomefavoriteteamfocusdto)
 
 ## home-page-controller
 

@@ -647,6 +647,8 @@ public class SecurityConfig {
                                                 .authenticated()
                                                 .requestMatchers(HttpMethod.DELETE, "/api/parties/*/favorite")
                                                 .authenticated()
+                                                .requestMatchers(HttpMethod.GET, "/api/home/favorite-team-focus")
+                                                .authenticated()
                                                 .requestMatchers(PUBLIC_API_ENDPOINTS).permitAll()
 
                                                 // 8. 나머지 모든 요청은 인증 필요

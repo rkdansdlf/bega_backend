@@ -1061,6 +1061,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseHomeFavoriteTeamFocusDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/HomeFavoriteTeamFocusDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseInitMediaUploadResponse" : {
         "properties" : {
           "code" : {
@@ -4586,6 +4609,44 @@
             "type" : "array"
           },
           "selectedDate" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "HomeFavoriteTeamFocusDto" : {
+        "properties" : {
+          "focusDate" : {
+            "type" : "string"
+          },
+          "focusType" : {
+            "type" : "string"
+          },
+          "game" : {
+            "$ref" : "#/components/schemas/HomePageGameDto"
+          },
+          "hasGameToday" : {
+            "type" : "boolean"
+          },
+          "headline" : {
+            "type" : "string"
+          },
+          "homeGame" : {
+            "type" : "boolean"
+          },
+          "opponentTeamId" : {
+            "type" : "string"
+          },
+          "opponentTeamName" : {
+            "type" : "string"
+          },
+          "teamColor" : {
+            "type" : "string"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
             "type" : "string"
           }
         },
@@ -16286,6 +16347,33 @@
           }
         },
         "tags" : [ "home-controller" ]
+      }
+    },
+    "/api/home/favorite-team-focus" : {
+      "get" : {
+        "operationId" : "getFavoriteTeamFocus",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseHomeFavoriteTeamFocusDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "home-favorite-team-focus-controller" ]
       }
     },
     "/api/home/navigation" : {
