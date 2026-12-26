@@ -345,6 +345,11 @@ public class BegaDiaryService {
         return statistics.getStatistics(userId);
     }
 
+    @Transactional(readOnly = true)
+    public DiaryStatisticsDto getSeasonStatistics(Long userId, int seasonYear) {
+        return statistics.getSeasonStatistics(userId, seasonYear);
+    }
+
     private List<String> normalizeDiaryPhotoPathsForCreate(List<String> photoPaths, Long userId) {
         if (photoPaths == null || photoPaths.isEmpty()) {
             return List.of();
