@@ -31,6 +31,17 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     // 읽지 않은 알림 개수
     Long countByUserIdAndIsReadFalse(Long userId);
 
+    interface UnreadTypeCount {
+        Notification.NotificationType getType();
+        long getUnreadCount();
+    }
+
+    @Query("SELECT n.type AS type, COUNT(n) AS unreadCount "
+            + "FROM Notification n "
+            + "WHERE n.userId = :userId AND n.isRead = false "
+            + "GROUP BY n.type")
+    List<UnreadTypeCount> countUnreadGroupedByType(@Param("userId") Long userId);
+
     // 조회 스냅샷의 ID만 잠가, 응답 ID와 실제 변경 대상을 일치시킨다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT n FROM Notification n "
