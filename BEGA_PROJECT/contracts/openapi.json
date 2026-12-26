@@ -363,6 +363,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "postContent" : {
+            "type" : "string"
+          },
           "postId" : {
             "format" : "int64",
             "type" : "integer"
@@ -541,6 +544,14 @@
             "type" : "integer"
           },
           "role" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "AiModerationSafetyCheckRequest" : {
+        "properties" : {
+          "content" : {
             "type" : "string"
           }
         },
@@ -2047,6 +2058,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseRankingPredictionAccuracyDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RankingPredictionAccuracyDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseReviewPage" : {
         "properties" : {
           "code" : {
@@ -2146,6 +2180,29 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/StoredChatMessage"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseTeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TeamRecommendationFavoriteResponseDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -6709,6 +6766,34 @@
         },
         "type" : "object"
       },
+      "MovementHighlight" : {
+        "properties" : {
+          "contractValue" : {
+            "type" : "string"
+          },
+          "counterpartyTeam" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "movementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "playerName" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "summary" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "NonCanonicalGameDto" : {
         "properties" : {
           "awayScore" : {
@@ -7034,6 +7119,44 @@
           },
           "team" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "OffseasonTeamSummaryDto" : {
+        "properties" : {
+          "faCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "foreignCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "latestMovementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "otherCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recentHighlights" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MovementHighlight"
+            },
+            "type" : "array"
+          },
+          "teamCode" : {
+            "type" : "string"
+          },
+          "totalMovements" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "tradeCount" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -8432,6 +8555,62 @@
         "required" : [ "content" ],
         "type" : "object"
       },
+      "RankingPredictionAccuracyDto" : {
+        "properties" : {
+          "accuracyScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "averageRankError" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "comparisons" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TeamComparison"
+            },
+            "type" : "array"
+          },
+          "exactMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gradeLabel" : {
+            "type" : "string"
+          },
+          "playoffMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankedTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "seasonYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settled" : {
+            "type" : "boolean"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "totalAbsoluteError" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "withinOneRankCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "RankingPredictionCurrentSeasonDto" : {
         "properties" : {
           "seasonYear" : {
@@ -9370,6 +9549,35 @@
         },
         "type" : "object"
       },
+      "TeamComparison" : {
+        "properties" : {
+          "actualRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "exactMatch" : {
+            "type" : "boolean"
+          },
+          "predictedRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankDiff" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "withinOneRank" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "TeamEntity" : {
         "properties" : {
           "activeKboTeam" : {
@@ -9521,6 +9729,55 @@
           }
         },
         "required" : [ "currentRank", "lastSeasonRank", "teamId", "teamName" ],
+        "type" : "object"
+      },
+      "TeamRecommendationFavoriteRequestDto" : {
+        "properties" : {
+          "matchScore" : {
+            "format" : "int32",
+            "maximum" : 1000,
+            "minimum" : 0,
+            "type" : "integer"
+          },
+          "teamCode" : {
+            "maxLength" : 60,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "teamCode" ],
+        "type" : "object"
+      },
+      "TeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "changed" : {
+            "type" : "boolean"
+          },
+          "color" : {
+            "type" : "string"
+          },
+          "previousTeamId" : {
+            "type" : "string"
+          },
+          "shareHeadline" : {
+            "type" : "string"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "stadiumName" : {
+            "type" : "string"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "teamShortName" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "TeamResultDto" : {
@@ -12315,6 +12572,62 @@
           }
         },
         "tags" : [ "ai-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/safety-check" : {
+      "post" : {
+        "operationId" : "checkCheerSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/triage" : {
+      "post" : {
+        "operationId" : "triageReportSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
       }
     },
     "/api/ai/release-decision/artifacts" : {
@@ -16288,6 +16601,32 @@
         "tags" : [ "offseason-controller" ]
       }
     },
+    "/api/kbo/offseason/team-summary" : {
+      "get" : {
+        "operationId" : "getTeamSummary",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "team",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OffseasonTeamSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "offseason-team-summary-controller" ]
+      }
+    },
     "/api/kbo/rankings/snapshot" : {
       "get" : {
         "operationId" : "getRankingSnapshot",
@@ -18502,6 +18841,33 @@
         "tags" : [ "ranking-prediction-controller" ]
       }
     },
+    "/api/predictions/ranking/accuracy" : {
+      "get" : {
+        "operationId" : "getMyAccuracyComparison",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "seasonYear",
+          "required" : false,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseRankingPredictionAccuracyDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ranking-prediction-accuracy-controller" ]
+      }
+    },
     "/api/predictions/ranking/current-season" : {
       "get" : {
         "operationId" : "getCurrentSeason",
@@ -18684,6 +19050,34 @@
           }
         },
         "tags" : [ "profile-image-controller" ]
+      }
+    },
+    "/api/quiz/apply-favorite-team" : {
+      "post" : {
+        "operationId" : "applyFavoriteTeam",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TeamRecommendationFavoriteRequestDto"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTeamRecommendationFavoriteResponseDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "team-recommendation-favorite-controller" ]
       }
     },
     "/api/quiz/result" : {

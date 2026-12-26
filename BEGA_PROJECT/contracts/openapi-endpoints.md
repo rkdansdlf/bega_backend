@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **289**
-Operations: **314**
+Paths: **294**
+Operations: **319**
 
 ## account-security-controller
 
@@ -969,6 +969,44 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseStoredChatMessage](openapi-schemas.md#apiresponsestoredchatmessage)
+
+## ai-moderation-proxy-controller
+
+### POST `/api/ai/moderation/safety-check`
+- Operation ID: `checkCheerSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/moderation/triage`
+- Operation ID: `triageReportSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
 
 ## ai-proxy-controller
 
@@ -2989,6 +3027,25 @@ Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
 Media type: `application/json;charset=UTF-8`
 Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
 
+## offseason-team-summary-controller
+
+### GET `/api/kbo/offseason/team-summary`
+- Operation ID: `getTeamSummary`
+- Tags: `offseason-team-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `team` | query | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [OffseasonTeamSummaryDto](openapi-schemas.md#offseasonteamsummarydto)
+
 ## party-application-controller
 
 ### POST `/api/applications`
@@ -3481,6 +3538,25 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseProfileImageDto](openapi-schemas.md#apiresponseprofileimagedto)
+
+## ranking-prediction-accuracy-controller
+
+### GET `/api/predictions/ranking/accuracy`
+- Operation ID: `getMyAccuracyComparison`
+- Tags: `ranking-prediction-accuracy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `seasonYear` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseRankingPredictionAccuracyDto](openapi-schemas.md#apiresponserankingpredictionaccuracydto)
 
 ## ranking-prediction-controller
 
@@ -4314,6 +4390,26 @@ OK
 
 Media type: `*/*`
 Schema: [TeamHistoryEntity](openapi-schemas.md#teamhistoryentity)
+
+## team-recommendation-favorite-controller
+
+### POST `/api/quiz/apply-favorite-team`
+- Operation ID: `applyFavoriteTeam`
+- Tags: `team-recommendation-favorite-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: [TeamRecommendationFavoriteRequestDto](openapi-schemas.md#teamrecommendationfavoriterequestdto)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseTeamRecommendationFavoriteResponseDto](openapi-schemas.md#apiresponseteamrecommendationfavoriteresponsedto)
 
 ## team-recommendation-test-controller
 

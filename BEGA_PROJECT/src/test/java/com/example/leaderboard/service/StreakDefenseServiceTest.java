@@ -87,6 +87,23 @@ class StreakDefenseServiceTest {
     }
 
     @Test
+    @DisplayName("효과가 없는 스카우터는 보유 중이어도 추천하지 않는다")
+    void doesNotRecommendScouter() {
+        when(leaderboardService.getUserStats(4L)).thenReturn(UserStatsDto.builder()
+                .currentStreak(1)
+                .maxStreak(2)
+                .build());
+        when(powerupService.getUserPowerups(4L)).thenReturn(List.of(
+                PowerupInventoryDto.builder().type("SCOUTER").quantity(3).build()));
+
+        StreakDefenseSummaryDto summary = service.getStreakDefenseSummary(4L, null);
+
+        assertThat(summary.scouterCount()).isEqualTo(3);
+        assertThat(summary.recommendedPowerup()).isNull();
+        assertThat(summary.recommendationReason()).isEqualTo("3연승 마일스톤까지 2승 남았습니다.");
+    }
+
+    @Test
     @DisplayName("20연승 이상 구간에서는 5승 단위 다음 마일스톤을 계산한다")
     void computesNextMilestoneAboveTwenty() {
         assertThat(service.resolveNextMilestone(20)).isEqualTo(25);

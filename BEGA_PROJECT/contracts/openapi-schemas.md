@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **341**
+Schemas: **350**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -185,7 +185,7 @@ Schema: `{<br>  "properties" : {<br>    "appealReason" : {<br>      "maxLength" 
 
 <a id="adminreportdto"></a>
 ## AdminReportDto
-Schema: `{<br>  "properties" : {<br>    "adminAction" : {<br>      "type" : "string"<br>    },<br>    "adminMemo" : {<br>      "type" : "string"<br>    },<br>    "appealCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "appealReason" : {<br>      "type" : "string"<br>    },<br>    "appealStatus" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "description" : {<br>      "type" : "string"<br>    },<br>    "evidenceUrl" : {<br>      "type" : "string"<br>    },<br>    "handledAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "handledBy" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postPreview" : {<br>      "type" : "string"<br>    },<br>    "reason" : {<br>      "type" : "string"<br>    },<br>    "reporterHandle" : {<br>      "type" : "string"<br>    },<br>    "reporterId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "requestedAction" : {<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "adminAction" : {<br>      "type" : "string"<br>    },<br>    "adminMemo" : {<br>      "type" : "string"<br>    },<br>    "appealCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "appealReason" : {<br>      "type" : "string"<br>    },<br>    "appealStatus" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "description" : {<br>      "type" : "string"<br>    },<br>    "evidenceUrl" : {<br>      "type" : "string"<br>    },<br>    "handledAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "handledBy" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postContent" : {<br>      "type" : "string"<br>    },<br>    "postId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "postPreview" : {<br>      "type" : "string"<br>    },<br>    "reason" : {<br>      "type" : "string"<br>    },<br>    "reporterHandle" : {<br>      "type" : "string"<br>    },<br>    "reporterId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "requestedAction" : {<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
@@ -201,6 +201,7 @@ Schema: `{<br>  "properties" : {<br>    "adminAction" : {<br>      "type" : "str
 | `handledAt` | no | `string (date-time)` | — | — |
 | `handledBy` | no | `integer (int64)` | — | — |
 | `id` | no | `integer (int64)` | — | — |
+| `postContent` | no | `string` | — | — |
 | `postId` | no | `integer (int64)` | — | — |
 | `postPreview` | no | `string` | — | — |
 | `reason` | no | `string` | — | — |
@@ -280,6 +281,15 @@ Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "dat
 | `name` | no | `string` | — | — |
 | `postCount` | no | `integer (int64)` | — | — |
 | `role` | no | `string` | — | — |
+
+<a id="aimoderationsafetycheckrequest"></a>
+## AiModerationSafetyCheckRequest
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `content` | no | `string` | — | — |
 
 <a id="apiresponse"></a>
 ## ApiResponse
@@ -1825,6 +1835,30 @@ Includes: `additionalProperties`
 }
 ```
 
+<a id="apiresponserankingpredictionaccuracydto"></a>
+## ApiResponseRankingPredictionAccuracyDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/RankingPredictionAccuracyDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [RankingPredictionAccuracyDto](openapi-schemas.md#rankingpredictionaccuracydto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
 <a id="apiresponsereviewpage"></a>
 ## ApiResponseReviewPage
 Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/ReviewPage"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -1930,6 +1964,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [StoredChatMessage](openapi-schemas.md#storedchatmessage) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponseteamrecommendationfavoriteresponsedto"></a>
+## ApiResponseTeamRecommendationFavoriteResponseDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/TeamRecommendationFavoriteResponseDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [TeamRecommendationFavoriteResponseDto](openapi-schemas.md#teamrecommendationfavoriteresponsedto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -4364,6 +4422,21 @@ Schema: `{<br>  "properties" : {<br>    "domains" : {<br>      "items" : {<br>  
 | `requestedDomains` | no | `array<string>` | — | — |
 | `sampleLimit` | no | `integer (int32)` | — | — |
 
+<a id="movementhighlight"></a>
+## MovementHighlight
+Schema: `{<br>  "properties" : {<br>    "contractValue" : {<br>      "type" : "string"<br>    },<br>    "counterpartyTeam" : {<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "movementDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "playerName" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "summary" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `contractValue` | no | `string` | — | — |
+| `counterpartyTeam` | no | `string` | — | — |
+| `id` | no | `integer (int64)` | — | — |
+| `movementDate` | no | `string (date)` | — | — |
+| `playerName` | no | `string` | — | — |
+| `section` | no | `string` | — | — |
+| `summary` | no | `string` | — | — |
+
 <a id="noncanonicalgamedto"></a>
 ## NonCanonicalGameDto
 Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "type" : "string"<br>    },<br>    "homeScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "rawStatus" : {<br>      "type" : "string"<br>    },<br>    "reasons" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "startTime" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -4515,6 +4588,22 @@ Schema: `{<br>  "properties" : {<br>    "announcedAt" : {<br>      "type" : "str
 | `sourceUrl` | no | `string` | — | — |
 | `summary` | no | `string` | — | — |
 | `team` | no | `string` | — | — |
+
+<a id="offseasonteamsummarydto"></a>
+## OffseasonTeamSummaryDto
+Schema: `{<br>  "properties" : {<br>    "faCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "foreignCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "latestMovementDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "otherCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recentHighlights" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MovementHighlight"<br>      },<br>      "type" : "array"<br>    },<br>    "teamCode" : {<br>      "type" : "string"<br>    },<br>    "totalMovements" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "tradeCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `faCount` | no | `integer (int32)` | — | — |
+| `foreignCount` | no | `integer (int32)` | — | — |
+| `latestMovementDate` | no | `string (date)` | — | — |
+| `otherCount` | no | `integer (int32)` | — | — |
+| `recentHighlights` | no | `array<[MovementHighlight](openapi-schemas.md#movementhighlight)>` | — | — |
+| `teamCode` | no | `string` | — | — |
+| `totalMovements` | no | `integer (int32)` | — | — |
+| `tradeCount` | no | `integer (int32)` | — | — |
 
 <a id="opponentstats"></a>
 ## OpponentStats
@@ -5377,6 +5466,27 @@ Required properties: `content`
 | --- | --- | --- | --- | --- |
 | `content` | yes | `string` | — | minLength=0, maxLength=500 |
 
+<a id="rankingpredictionaccuracydto"></a>
+## RankingPredictionAccuracyDto
+Schema: `{<br>  "properties" : {<br>    "accuracyScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "averageRankError" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "comparisons" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/TeamComparison"<br>      },<br>      "type" : "array"<br>    },<br>    "exactMatchCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "gradeLabel" : {<br>      "type" : "string"<br>    },<br>    "playoffMatchCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "rankedTeams" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "seasonYear" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "settled" : {<br>      "type" : "boolean"<br>    },<br>    "shareSummary" : {<br>      "type" : "string"<br>    },<br>    "totalAbsoluteError" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalTeams" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "withinOneRankCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `accuracyScore` | no | `integer (int32)` | — | — |
+| `averageRankError` | no | `number (double)` | — | — |
+| `comparisons` | no | `array<[TeamComparison](openapi-schemas.md#teamcomparison)>` | — | — |
+| `exactMatchCount` | no | `integer (int32)` | — | — |
+| `gradeLabel` | no | `string` | — | — |
+| `playoffMatchCount` | no | `integer (int32)` | — | — |
+| `rankedTeams` | no | `integer (int32)` | — | — |
+| `seasonYear` | no | `integer (int32)` | — | — |
+| `settled` | no | `boolean` | — | — |
+| `shareSummary` | no | `string` | — | — |
+| `totalAbsoluteError` | no | `integer (int32)` | — | — |
+| `totalTeams` | no | `integer (int32)` | — | — |
+| `withinOneRankCount` | no | `integer (int32)` | — | — |
+
 <a id="rankingpredictioncurrentseasondto"></a>
 ## RankingPredictionCurrentSeasonDto
 Schema: `{<br>  "properties" : {<br>    "seasonYear" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "required" : [ "seasonYear" ],<br>  "type" : "object"<br>}`
@@ -5886,6 +5996,21 @@ Schema: `{<br>  "properties" : {<br>    "favoriteTeam" : {<br>      "type" : "st
 | `name` | no | `string` | — | — |
 | `profileImageUrl` | no | `string` | — | — |
 
+<a id="teamcomparison"></a>
+## TeamComparison
+Schema: `{<br>  "properties" : {<br>    "actualRank" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "exactMatch" : {<br>      "type" : "boolean"<br>    },<br>    "predictedRank" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "rankDiff" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    },<br>    "teamName" : {<br>      "type" : "string"<br>    },<br>    "withinOneRank" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `actualRank` | no | `integer (int32)` | — | — |
+| `exactMatch` | no | `boolean` | — | — |
+| `predictedRank` | no | `integer (int32)` | — | — |
+| `rankDiff` | no | `integer (int32)` | — | — |
+| `teamId` | no | `string` | — | — |
+| `teamName` | no | `string` | — | — |
+| `withinOneRank` | no | `boolean` | — | — |
+
 <a id="teamentity"></a>
 ## TeamEntity
 Schema: `{<br>  "properties" : {<br>    "activeKboTeam" : {<br>      "type" : "boolean"<br>    },<br>    "aliases" : {<br>      "type" : "string"<br>    },<br>    "city" : {<br>      "type" : "string"<br>    },<br>    "color" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "foundedYear" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "franchise" : {<br>      "$ref" : "#/components/schemas/TeamFranchiseEntity"<br>    },<br>    "franchiseId" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "isActive" : {<br>      "type" : "boolean"<br>    },<br>    "stadiumName" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    },<br>    "teamName" : {<br>      "type" : "string"<br>    },<br>    "teamShortName" : {<br>      "type" : "string"<br>    },<br>    "updatedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -5957,6 +6082,34 @@ Required properties: `currentRank`, `lastSeasonRank`, `teamId`, `teamName`
 | `lastSeasonRank` | yes | `{<br>  "format" : "int32",<br>  "type" : [ "integer", "null" ]<br>}` | — | — |
 | `teamId` | yes | `string` | — | — |
 | `teamName` | yes | `string` | — | — |
+
+<a id="teamrecommendationfavoriterequestdto"></a>
+## TeamRecommendationFavoriteRequestDto
+Schema: `{<br>  "properties" : {<br>    "matchScore" : {<br>      "format" : "int32",<br>      "maximum" : 1000,<br>      "minimum" : 0,<br>      "type" : "integer"<br>    },<br>    "teamCode" : {<br>      "maxLength" : 60,<br>      "minLength" : 0,<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "teamCode" ],<br>  "type" : "object"<br>}`
+Required properties: `teamCode`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `matchScore` | no | `integer (int32)` | — | minimum=0, maximum=1000 |
+| `teamCode` | yes | `string` | — | minLength=0, maxLength=60 |
+
+<a id="teamrecommendationfavoriteresponsedto"></a>
+## TeamRecommendationFavoriteResponseDto
+Schema: `{<br>  "properties" : {<br>    "changed" : {<br>      "type" : "boolean"<br>    },<br>    "color" : {<br>      "type" : "string"<br>    },<br>    "previousTeamId" : {<br>      "type" : "string"<br>    },<br>    "shareHeadline" : {<br>      "type" : "string"<br>    },<br>    "shareSummary" : {<br>      "type" : "string"<br>    },<br>    "stadiumName" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    },<br>    "teamName" : {<br>      "type" : "string"<br>    },<br>    "teamShortName" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `changed` | no | `boolean` | — | — |
+| `color` | no | `string` | — | — |
+| `previousTeamId` | no | `string` | — | — |
+| `shareHeadline` | no | `string` | — | — |
+| `shareSummary` | no | `string` | — | — |
+| `stadiumName` | no | `string` | — | — |
+| `teamId` | no | `string` | — | — |
+| `teamName` | no | `string` | — | — |
+| `teamShortName` | no | `string` | — | — |
 
 <a id="teamresultdto"></a>
 ## TeamResultDto
