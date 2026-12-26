@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **292**
-Operations: **317**
+Paths: **293**
+Operations: **318**
 
 ## account-security-controller
 
@@ -3524,6 +3524,25 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseProfileImageDto](openapi-schemas.md#apiresponseprofileimagedto)
+
+## ranking-prediction-accuracy-controller
+
+### GET `/api/predictions/ranking/accuracy`
+- Operation ID: `getMyAccuracyComparison`
+- Tags: `ranking-prediction-accuracy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `seasonYear` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseRankingPredictionAccuracyDto](openapi-schemas.md#apiresponserankingpredictionaccuracydto)
 
 ## ranking-prediction-controller
 
