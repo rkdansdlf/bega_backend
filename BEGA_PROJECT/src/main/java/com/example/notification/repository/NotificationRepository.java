@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Collection;
 import jakarta.persistence.LockModeType;
@@ -15,6 +16,11 @@ import jakarta.persistence.LockModeType;
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
     boolean existsByRelatedIdAndTypeIn(Long relatedId, Collection<Notification.NotificationType> types);
+
+    boolean existsByUserIdAndTypeAndCreatedAtAfter(
+            Long userId,
+            Notification.NotificationType type,
+            LocalDateTime after);
 
     // 사용자별 알림 목록 (최신순) — 페이징 지원
     Page<Notification> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);

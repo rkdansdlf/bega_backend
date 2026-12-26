@@ -36,15 +36,27 @@ class BegaDiaryStatisticsService {
             throw new IllegalArgumentException("User ID cannot be null");
         }
         List<DiaryStatisticsRow> diaries = diaryRepository.findStatisticsRowsByUserIdOrderByDiaryDateDesc(userId);
-        return buildStatistics(userId, diaries);
+        return buildStatistics(userId, diaries, LocalDate.now());
     }
 
-    private DiaryStatisticsDto buildStatistics(Long userId, List<DiaryStatisticsRow> diaries) {
+    /** 해당 연도의 일기만으로 통계를 집계한다. 누적 항목도 그 연도 기준이 된다. */
+    DiaryStatisticsDto getSeasonStatistics(Long userId, int seasonYear) {
+        if (userId == null) {
+            throw new IllegalArgumentException("User ID cannot be null");
+        }
+        List<DiaryStatisticsRow> diaries = diaryRepository.findStatisticsRowsByUserIdOrderByDiaryDateDesc(userId)
+                .stream()
+                .filter(diary -> diary.getDiaryDate() != null && diary.getDiaryDate().getYear() == seasonYear)
+                .toList();
+        return buildStatistics(userId, diaries, LocalDate.of(seasonYear, LocalDate.now().getMonth(), 1));
+    }
+
+    private DiaryStatisticsDto buildStatistics(Long userId, List<DiaryStatisticsRow> diaries, LocalDate today) {
         List<DiaryStatisticsRow> attendedDiaries = diaries.stream()
                 .filter(diary -> diary.getType() == DiaryType.ATTENDED)
                 .toList();
-        int currentYear = LocalDate.now().getYear();
-        int currentMonth = LocalDate.now().getMonthValue();
+        int currentYear = today.getYear();
+        int currentMonth = today.getMonthValue();
         List<DiaryStatisticsRow> currentYearAttendedDiaries = attendedDiaries.stream()
                 .filter(diary -> diary.getDiaryDate() != null)
                 .filter(diary -> diary.getDiaryDate().getYear() == currentYear)
