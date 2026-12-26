@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **337**
+Schemas: **338**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -5797,6 +5797,26 @@ Schema: `{<br>  "properties" : {<br>    "cached" : {<br>      "type" : "boolean"
 
 #### Property metadata: `status`
 - Enum: `COMPLETED`, `CANCELLED`, `ERROR`
+
+<a id="streakdefensesummarydto"></a>
+## StreakDefenseSummaryDto
+Schema: `{<br>  "properties" : {<br>    "atRisk" : {<br>      "type" : "boolean"<br>    },<br>    "currentStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "goldenGloveActiveForGame" : {<br>      "type" : "boolean"<br>    },<br>    "goldenGloveCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "magicBatActiveForGame" : {<br>      "type" : "boolean"<br>    },<br>    "magicBatCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "maxStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "nextStreakMilestone" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recommendationReason" : {<br>      "type" : "string"<br>    },<br>    "recommendedPowerup" : {<br>      "type" : "string"<br>    },<br>    "scouterCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "winsToNextMilestone" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `atRisk` | no | `boolean` | — | — |
+| `currentStreak` | no | `integer (int32)` | — | — |
+| `goldenGloveActiveForGame` | no | `boolean` | — | — |
+| `goldenGloveCount` | no | `integer (int32)` | — | — |
+| `magicBatActiveForGame` | no | `boolean` | — | — |
+| `magicBatCount` | no | `integer (int32)` | — | — |
+| `maxStreak` | no | `integer (int32)` | — | — |
+| `nextStreakMilestone` | no | `integer (int32)` | — | — |
+| `recommendationReason` | no | `string` | — | — |
+| `recommendedPowerup` | no | `string` | — | — |
+| `scouterCount` | no | `integer (int32)` | — | — |
+| `winsToNextMilestone` | no | `integer (int32)` | — | — |
 
 <a id="streamingresponsebody"></a>
 ## StreamingResponseBody

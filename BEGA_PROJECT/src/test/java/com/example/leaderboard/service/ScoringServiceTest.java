@@ -440,30 +440,51 @@ class ScoringServiceTest {
     // ============================================
 
     @Test
-    @DisplayName("활성 골든글러브 사용 성공")
-    void useGoldenGlove_successfulUse() {
+    @DisplayName("해당 경기에 골든글러브가 있으면 틀려도 연승 유지")
+    void processPredictionResult_goldenGlovePreservesStreak() {
         Long userId = 30L;
-        ActivePowerup gg = activePowerupForGame(userId, PowerupType.GOLDEN_GLOVE, "game30");
-        when(activePowerupRepository.findActiveByUserIdAndType(eq(userId), eq(PowerupType.GOLDEN_GLOVE), any(LocalDateTime.class)))
-                .thenReturn(List.of(gg));
-        when(activePowerupRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        UserScore us = userScoreWithStats(userId, 1500, 5, 5, 3, 1500, 5, 5);
+        ActivePowerup glove = activePowerupForGame(userId, PowerupType.GOLDEN_GLOVE, "game30");
+        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(activePowerupRepository.findActiveForGame(userId, "game30")).thenReturn(List.of(glove));
 
-        boolean result = scoringService.useGoldenGlove(userId, "game30");
+        ScoreResultDto result = scoringService.processPredictionResult(userId, 300L, "game30", false, false);
 
-        assertThat(result).isTrue();
-        assertThat(gg.getUsed()).isTrue();
+        assertThat(result.getCorrect()).isFalse();
+        assertThat(result.getCurrentStreak()).isEqualTo(5);
+        assertThat(us.getCurrentStreak()).isEqualTo(5);
+        assertThat(us.getTotalPredictions()).isEqualTo(6);
+        assertThat(glove.getUsed()).isTrue();
+        verify(activePowerupRepository).save(glove);
     }
 
     @Test
-    @DisplayName("활성 골든글러브가 없으면 false")
-    void useGoldenGlove_noneAvailable() {
+    @DisplayName("해당 경기에 골든글러브가 없으면 연승 초기화, 다른 파워업은 소진하지 않음")
+    void processPredictionResult_withoutGoldenGloveResetsStreak() {
         Long userId = 31L;
-        when(activePowerupRepository.findActiveByUserIdAndType(eq(userId), eq(PowerupType.GOLDEN_GLOVE), any(LocalDateTime.class)))
-                .thenReturn(Collections.emptyList());
+        UserScore us = userScoreWithStats(userId, 1500, 5, 5, 3, 1500, 5, 5);
+        ActivePowerup magicBat = activePowerupForGame(userId, PowerupType.MAGIC_BAT, "game31");
+        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(activePowerupRepository.findActiveForGame(userId, "game31")).thenReturn(List.of(magicBat));
 
-        boolean result = scoringService.useGoldenGlove(userId, "game31");
+        ScoreResultDto result = scoringService.processPredictionResult(userId, 301L, "game31", false, false);
 
-        assertThat(result).isFalse();
+        assertThat(result.getCurrentStreak()).isZero();
+        assertThat(us.getCurrentStreak()).isZero();
+        assertThat(magicBat.getUsed()).isFalse();
         verify(activePowerupRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("같은 경기에 골든글러브가 중복 적용돼 있어도 하나만 소진")
+    void useGoldenGlove_consumesOnlyOne() {
+        Long userId = 32L;
+        ActivePowerup first = activePowerupForGame(userId, PowerupType.GOLDEN_GLOVE, "game32");
+        ActivePowerup second = activePowerupForGame(userId, PowerupType.GOLDEN_GLOVE, "game32");
+        when(activePowerupRepository.findActiveForGame(userId, "game32")).thenReturn(List.of(first, second));
+
+        assertThat(scoringService.useGoldenGlove(userId, "game32")).isTrue();
+        assertThat(first.getUsed()).isTrue();
+        assertThat(second.getUsed()).isFalse();
     }
 }
