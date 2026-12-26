@@ -912,6 +912,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseDmUnreadSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DmUnreadSummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseFinalizeMediaUploadResponse" : {
         "properties" : {
           "code" : {
@@ -3489,6 +3512,32 @@
           },
           "senderId" : {
             "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "DmUnreadSummaryDto" : {
+        "properties" : {
+          "latestUnreadHandle" : {
+            "type" : "string"
+          },
+          "latestUnreadPreview" : {
+            "type" : "string"
+          },
+          "latestUnreadRoomId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "latestUnreadSenderName" : {
+            "type" : "string"
+          },
+          "totalRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "unreadRoomCount" : {
+            "format" : "int32",
             "type" : "integer"
           }
         },
@@ -15467,6 +15516,24 @@
           }
         },
         "tags" : [ "dm-controller" ]
+      }
+    },
+    "/api/dm/unread-summary" : {
+      "get" : {
+        "operationId" : "getUnreadSummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDmUnreadSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "dm-unread-summary-controller" ]
       }
     },
     "/api/franchises" : {

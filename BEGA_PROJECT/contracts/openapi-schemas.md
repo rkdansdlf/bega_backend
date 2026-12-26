@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **336**
+Schemas: **338**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -650,6 +650,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [DmMessageResponse](openapi-schemas.md#dmmessageresponse) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsedmunreadsummarydto"></a>
+## ApiResponseDmUnreadSummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/DmUnreadSummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [DmUnreadSummaryDto](openapi-schemas.md#dmunreadsummarydto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -2645,6 +2669,20 @@ Schema: `{<br>  "properties" : {<br>    "clientMessageId" : {<br>      "type" : 
 | `id` | no | `integer (int64)` | — | — |
 | `roomId` | no | `integer (int64)` | — | — |
 | `senderId` | no | `integer (int64)` | — | — |
+
+<a id="dmunreadsummarydto"></a>
+## DmUnreadSummaryDto
+Schema: `{<br>  "properties" : {<br>    "latestUnreadHandle" : {<br>      "type" : "string"<br>    },<br>    "latestUnreadPreview" : {<br>      "type" : "string"<br>    },<br>    "latestUnreadRoomId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "latestUnreadSenderName" : {<br>      "type" : "string"<br>    },<br>    "totalRoomCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "unreadRoomCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `latestUnreadHandle` | no | `string` | — | — |
+| `latestUnreadPreview` | no | `string` | — | — |
+| `latestUnreadRoomId` | no | `integer (int64)` | — | — |
+| `latestUnreadSenderName` | no | `string` | — | — |
+| `totalRoomCount` | no | `integer (int32)` | — | — |
+| `unreadRoomCount` | no | `integer (int32)` | — | — |
 
 <a id="emailverificationconfirmdto"></a>
 ## EmailVerificationConfirmDto

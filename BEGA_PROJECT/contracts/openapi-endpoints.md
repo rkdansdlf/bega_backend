@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **286**
-Operations: **311**
+Paths: **287**
+Operations: **312**
 
 ## account-security-controller
 
@@ -1919,6 +1919,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseListDmMessageResponse](openapi-schemas.md#apiresponselistdmmessageresponse)
+
+## dm-unread-summary-controller
+
+### GET `/api/dm/unread-summary`
+- Operation ID: `getUnreadSummary`
+- Tags: `dm-unread-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseDmUnreadSummaryDto](openapi-schemas.md#apiresponsedmunreadsummarydto)
 
 ## follow-controller
 
