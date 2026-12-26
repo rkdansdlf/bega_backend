@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **343**
+Schemas: **346**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -1939,6 +1939,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [StoredChatMessage](openapi-schemas.md#storedchatmessage) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponseteamrecommendationfavoriteresponsedto"></a>
+## ApiResponseTeamRecommendationFavoriteResponseDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/TeamRecommendationFavoriteResponseDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [TeamRecommendationFavoriteResponseDto](openapi-schemas.md#teamrecommendationfavoriteresponsedto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -5984,6 +6008,34 @@ Required properties: `currentRank`, `lastSeasonRank`, `teamId`, `teamName`
 | `lastSeasonRank` | yes | `{<br>  "format" : "int32",<br>  "type" : [ "integer", "null" ]<br>}` | — | — |
 | `teamId` | yes | `string` | — | — |
 | `teamName` | yes | `string` | — | — |
+
+<a id="teamrecommendationfavoriterequestdto"></a>
+## TeamRecommendationFavoriteRequestDto
+Schema: `{<br>  "properties" : {<br>    "matchScore" : {<br>      "format" : "int32",<br>      "maximum" : 1000,<br>      "minimum" : 0,<br>      "type" : "integer"<br>    },<br>    "teamCode" : {<br>      "maxLength" : 60,<br>      "minLength" : 0,<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "teamCode" ],<br>  "type" : "object"<br>}`
+Required properties: `teamCode`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `matchScore` | no | `integer (int32)` | — | minimum=0, maximum=1000 |
+| `teamCode` | yes | `string` | — | minLength=0, maxLength=60 |
+
+<a id="teamrecommendationfavoriteresponsedto"></a>
+## TeamRecommendationFavoriteResponseDto
+Schema: `{<br>  "properties" : {<br>    "changed" : {<br>      "type" : "boolean"<br>    },<br>    "color" : {<br>      "type" : "string"<br>    },<br>    "previousTeamId" : {<br>      "type" : "string"<br>    },<br>    "shareHeadline" : {<br>      "type" : "string"<br>    },<br>    "shareSummary" : {<br>      "type" : "string"<br>    },<br>    "stadiumName" : {<br>      "type" : "string"<br>    },<br>    "teamId" : {<br>      "type" : "string"<br>    },<br>    "teamName" : {<br>      "type" : "string"<br>    },<br>    "teamShortName" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `changed` | no | `boolean` | — | — |
+| `color` | no | `string` | — | — |
+| `previousTeamId` | no | `string` | — | — |
+| `shareHeadline` | no | `string` | — | — |
+| `shareSummary` | no | `string` | — | — |
+| `stadiumName` | no | `string` | — | — |
+| `teamId` | no | `string` | — | — |
+| `teamName` | no | `string` | — | — |
+| `teamShortName` | no | `string` | — | — |
 
 <a id="teamresultdto"></a>
 ## TeamResultDto
