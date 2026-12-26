@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **337**
+Schemas: **338**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -5803,6 +5803,26 @@ Schema: `{<br>  "properties" : {<br>    "cached" : {<br>      "type" : "boolean"
 #### Property metadata: `status`
 - Enum: `COMPLETED`, `CANCELLED`, `ERROR`
 
+<a id="streakdefensesummarydto"></a>
+## StreakDefenseSummaryDto
+Schema: `{<br>  "properties" : {<br>    "atRisk" : {<br>      "type" : "boolean"<br>    },<br>    "currentStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "goldenGloveActiveForGame" : {<br>      "type" : "boolean"<br>    },<br>    "goldenGloveCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "magicBatActiveForGame" : {<br>      "type" : "boolean"<br>    },<br>    "magicBatCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "maxStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "nextStreakMilestone" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recommendationReason" : {<br>      "type" : "string"<br>    },<br>    "recommendedPowerup" : {<br>      "type" : "string"<br>    },<br>    "scouterCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "winsToNextMilestone" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `atRisk` | no | `boolean` | — | — |
+| `currentStreak` | no | `integer (int32)` | — | — |
+| `goldenGloveActiveForGame` | no | `boolean` | — | — |
+| `goldenGloveCount` | no | `integer (int32)` | — | — |
+| `magicBatActiveForGame` | no | `boolean` | — | — |
+| `magicBatCount` | no | `integer (int32)` | — | — |
+| `maxStreak` | no | `integer (int32)` | — | — |
+| `nextStreakMilestone` | no | `integer (int32)` | — | — |
+| `recommendationReason` | no | `string` | — | — |
+| `recommendedPowerup` | no | `string` | — | — |
+| `scouterCount` | no | `integer (int32)` | — | — |
+| `winsToNextMilestone` | no | `integer (int32)` | — | — |
+
 <a id="streamingresponsebody"></a>
 ## StreamingResponseBody
 Schema: `{ }`
@@ -5937,20 +5957,25 @@ Includes: `additionalProperties`
 
 <a id="ticketinfo"></a>
 ## TicketInfo
-Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "date" : {<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "peopleCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "price" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "reservationNumber" : {<br>      "type" : "string"<br>    },<br>    "row" : {<br>      "type" : "string"<br>    },<br>    "seat" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "time" : {<br>      "type" : "string"<br>    },<br>    "verificationToken" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "autoFilledFields" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "cheeringSide" : {<br>      "type" : "string"<br>    },<br>    "confidence" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "date" : {<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "missingRequiredFields" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "peopleCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "price" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "reservationNumber" : {<br>      "type" : "string"<br>    },<br>    "row" : {<br>      "type" : "string"<br>    },<br>    "seat" : {<br>      "type" : "string"<br>    },<br>    "seatCategory" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "time" : {<br>      "type" : "string"<br>    },<br>    "verificationToken" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
+| `autoFilledFields` | no | `array<string>` | — | — |
 | `awayTeam` | no | `string` | — | — |
+| `cheeringSide` | no | `string` | — | — |
+| `confidence` | no | `number (double)` | — | — |
 | `date` | no | `string` | — | — |
 | `gameId` | no | `integer (int64)` | — | — |
 | `homeTeam` | no | `string` | — | — |
+| `missingRequiredFields` | no | `array<string>` | — | — |
 | `peopleCount` | no | `integer (int32)` | — | — |
 | `price` | no | `integer (int32)` | — | — |
 | `reservationNumber` | no | `string` | — | — |
 | `row` | no | `string` | — | — |
 | `seat` | no | `string` | — | — |
+| `seatCategory` | no | `string` | — | — |
 | `section` | no | `string` | — | — |
 | `stadium` | no | `string` | — | — |
 | `time` | no | `string` | — | — |
