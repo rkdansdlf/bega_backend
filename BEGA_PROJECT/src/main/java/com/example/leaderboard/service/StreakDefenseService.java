@@ -55,9 +55,6 @@ public class StreakDefenseService {
         } else if (!magicBatActive && magicBatCount > 0) {
             recommendedPowerup = PowerupType.MAGIC_BAT.name();
             reason = "보유 중인 매직 배트를 적용해 이번 경기 예측 점수를 2배로 노려보세요.";
-        } else if (scouterCount > 0) {
-            recommendedPowerup = PowerupType.SCOUTER.name();
-            reason = "스카우터로 다른 팬들의 투표 비율을 먼저 확인해 보세요.";
         } else {
             reason = nextMilestone + "연승 마일스톤까지 " + winsToNext + "승 남았습니다.";
         }
