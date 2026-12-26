@@ -2081,6 +2081,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseRankingPredictionAccuracyDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RankingPredictionAccuracyDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseReviewPage" : {
         "properties" : {
           "code" : {
@@ -6870,6 +6893,31 @@
         },
         "type" : "object"
       },
+      "NotificationCategorySummaryDto" : {
+        "properties" : {
+          "cheerUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mateUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "predictionUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "securityUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "NotificationResponse" : {
         "properties" : {
           "createdAt" : {
@@ -8568,6 +8616,62 @@
         "required" : [ "content" ],
         "type" : "object"
       },
+      "RankingPredictionAccuracyDto" : {
+        "properties" : {
+          "accuracyScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "averageRankError" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "comparisons" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TeamComparison"
+            },
+            "type" : "array"
+          },
+          "exactMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gradeLabel" : {
+            "type" : "string"
+          },
+          "playoffMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankedTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "seasonYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settled" : {
+            "type" : "boolean"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "totalAbsoluteError" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "withinOneRankCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "RankingPredictionCurrentSeasonDto" : {
         "properties" : {
           "seasonYear" : {
@@ -9502,6 +9606,35 @@
           },
           "profileImageUrl" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TeamComparison" : {
+        "properties" : {
+          "actualRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "exactMatch" : {
+            "type" : "boolean"
+          },
+          "predictedRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankDiff" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "withinOneRank" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -17655,6 +17788,24 @@
         "tags" : [ "notification-controller" ]
       }
     },
+    "/api/notifications/my/category-summary" : {
+      "get" : {
+        "operationId" : "getMyCategorySummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NotificationCategorySummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "notification-category-summary-controller" ]
+      }
+    },
     "/api/notifications/my/unread-count" : {
       "get" : {
         "operationId" : "getMyUnreadCount",
@@ -18776,6 +18927,33 @@
           }
         },
         "tags" : [ "ranking-prediction-controller" ]
+      }
+    },
+    "/api/predictions/ranking/accuracy" : {
+      "get" : {
+        "operationId" : "getMyAccuracyComparison",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "seasonYear",
+          "required" : false,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseRankingPredictionAccuracyDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ranking-prediction-accuracy-controller" ]
       }
     },
     "/api/predictions/ranking/current-season" : {
