@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **337**
+Schemas: **341**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -659,6 +659,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [DmMessageResponse](openapi-schemas.md#dmmessageresponse) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsedmunreadsummarydto"></a>
+## ApiResponseDmUnreadSummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/DmUnreadSummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [DmUnreadSummaryDto](openapi-schemas.md#dmunreadsummarydto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -2130,6 +2154,17 @@ Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string
 | `stadium` | no | `string` | — | — |
 | `verified` | no | `boolean` | — | — |
 
+<a id="cheerbattlerecapdto"></a>
+## CheerBattleRecapDto
+Schema: `{<br>  "properties" : {<br>    "date" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "games" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/GameBattleRecap"<br>      },<br>      "type" : "array"<br>    },<br>    "totalVotesAcrossGames" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `date` | no | `string (date)` | — | — |
+| `games` | no | `array<[GameBattleRecap](openapi-schemas.md#gamebattlerecap)>` | — | — |
+| `totalVotesAcrossGames` | no | `integer (int32)` | — | — |
+
 <a id="cheerbattlestatusres"></a>
 ## CheerBattleStatusRes
 Schema: `{<br>  "properties" : {<br>    "myVote" : {<br>      "type" : "string"<br>    },<br>    "stats" : {<br>      "additionalProperties" : {<br>        "format" : "int32",<br>        "type" : "integer"<br>      },<br>      "type" : "object"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -2655,6 +2690,20 @@ Schema: `{<br>  "properties" : {<br>    "clientMessageId" : {<br>      "type" : 
 | `roomId` | no | `integer (int64)` | — | — |
 | `senderId` | no | `integer (int64)` | — | — |
 
+<a id="dmunreadsummarydto"></a>
+## DmUnreadSummaryDto
+Schema: `{<br>  "properties" : {<br>    "latestUnreadHandle" : {<br>      "type" : "string"<br>    },<br>    "latestUnreadPreview" : {<br>      "type" : "string"<br>    },<br>    "latestUnreadRoomId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "latestUnreadSenderName" : {<br>      "type" : "string"<br>    },<br>    "totalRoomCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "unreadRoomCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `latestUnreadHandle` | no | `string` | — | — |
+| `latestUnreadPreview` | no | `string` | — | — |
+| `latestUnreadRoomId` | no | `integer (int64)` | — | — |
+| `latestUnreadSenderName` | no | `string` | — | — |
+| `totalRoomCount` | no | `integer (int32)` | — | — |
+| `unreadRoomCount` | no | `integer (int32)` | — | — |
+
 <a id="emailverificationconfirmdto"></a>
 ## EmailVerificationConfirmDto
 Schema: `{<br>  "properties" : {<br>    "token" : {<br>      "maxLength" : 256,<br>      "minLength" : 0,<br>      "type" : "string"<br>    }<br>  },<br>  "required" : [ "token" ],<br>  "type" : "object"<br>}`
@@ -2811,6 +2860,28 @@ Schema: `{<br>  "properties" : {<br>    "followerCount" : {<br>      "format" : 
 | `following` | no | `boolean` | — | — |
 | `followingCount` | no | `integer (int64)` | — | — |
 | `notifyNewPosts` | no | `boolean` | — | — |
+
+<a id="gamebattlerecap"></a>
+## GameBattleRecap
+Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "awayVoteRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "awayVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "battleWinnerTeam" : {<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "type" : "string"<br>    },<br>    "gameStatus" : {<br>      "type" : "string"<br>    },<br>    "homeScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "homeVoteRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "homeVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "shareText" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "totalVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayScore` | no | `integer (int32)` | — | — |
+| `awayTeam` | no | `string` | — | — |
+| `awayVoteRate` | no | `number (double)` | — | — |
+| `awayVotes` | no | `integer (int32)` | — | — |
+| `battleWinnerTeam` | no | `string` | — | — |
+| `gameId` | no | `string` | — | — |
+| `gameStatus` | no | `string` | — | — |
+| `homeScore` | no | `integer (int32)` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `homeVoteRate` | no | `number (double)` | — | — |
+| `homeVotes` | no | `integer (int32)` | — | — |
+| `shareText` | no | `string` | — | — |
+| `stadium` | no | `string` | — | — |
+| `totalVotes` | no | `integer (int32)` | — | — |
 
 <a id="gamedetaildto"></a>
 ## GameDetailDto

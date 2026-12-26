@@ -920,6 +920,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseDmUnreadSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DmUnreadSummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseFinalizeMediaUploadResponse" : {
         "properties" : {
           "code" : {
@@ -2435,6 +2458,25 @@
         },
         "type" : "object"
       },
+      "CheerBattleRecapDto" : {
+        "properties" : {
+          "date" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "games" : {
+            "items" : {
+              "$ref" : "#/components/schemas/GameBattleRecap"
+            },
+            "type" : "array"
+          },
+          "totalVotesAcrossGames" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "CheerBattleStatusRes" : {
         "properties" : {
           "myVote" : {
@@ -3502,6 +3544,32 @@
         },
         "type" : "object"
       },
+      "DmUnreadSummaryDto" : {
+        "properties" : {
+          "latestUnreadHandle" : {
+            "type" : "string"
+          },
+          "latestUnreadPreview" : {
+            "type" : "string"
+          },
+          "latestUnreadRoomId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "latestUnreadSenderName" : {
+            "type" : "string"
+          },
+          "totalRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "unreadRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "EmailVerificationConfirmDto" : {
         "properties" : {
           "token" : {
@@ -3789,6 +3857,60 @@
           },
           "notifyNewPosts" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "GameBattleRecap" : {
+        "properties" : {
+          "awayScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "awayVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "awayVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "battleWinnerTeam" : {
+            "type" : "string"
+          },
+          "gameId" : {
+            "type" : "string"
+          },
+          "gameStatus" : {
+            "type" : "string"
+          },
+          "homeScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "homeVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "homeVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareText" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          },
+          "totalVotes" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -14074,6 +14196,33 @@
         "tags" : [ "check-in-record-controller" ]
       }
     },
+    "/api/cheer/battle/recap" : {
+      "get" : {
+        "operationId" : "getBattleRecap",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CheerBattleRecapDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "cheer-battle-recap-controller" ]
+      }
+    },
     "/api/cheer/battle/{gameId}/status" : {
       "get" : {
         "operationId" : "getBattleStatus",
@@ -15531,6 +15680,24 @@
           }
         },
         "tags" : [ "dm-controller" ]
+      }
+    },
+    "/api/dm/unread-summary" : {
+      "get" : {
+        "operationId" : "getUnreadSummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDmUnreadSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "dm-unread-summary-controller" ]
       }
     },
     "/api/franchises" : {

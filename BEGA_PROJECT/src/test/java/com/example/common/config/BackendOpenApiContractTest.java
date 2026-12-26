@@ -182,6 +182,18 @@ class BackendOpenApiContractTest {
     }
 
     @Test
+    void cheerBattleRecapCanBeReadWithoutAuthenticationThroughSecurityFilterChain() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(true);
+        MockMvc securedMockMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .webAppContextSetup(webApplicationContext)
+                .addFilters(securityFilterChain)
+                .build();
+
+        securedMockMvc.perform(get("/api/cheer/battle/recap").param("date", "2026-07-11"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     @Transactional
     void standaloneSeatViewPostPersistsPendingSubmissionAndLinksOwnedFinalizedAsset() throws Exception {
         String storagePath = "media/seat-view/77/openapi-fixture.webp";

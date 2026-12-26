@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **288**
-Operations: **313**
+Paths: **290**
+Operations: **315**
 
 ## account-security-controller
 
@@ -1561,6 +1561,25 @@ OK
 Media type: `*/*`
 Schema: `{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}`
 
+## cheer-battle-recap-controller
+
+### GET `/api/cheer/battle/recap`
+- Operation ID: `getBattleRecap`
+- Tags: `cheer-battle-recap-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [CheerBattleRecapDto](openapi-schemas.md#cheerbattlerecapdto)
+
 ## client-error-admin-controller
 
 ### GET `/api/admin/client-errors/dashboard`
@@ -1957,6 +1976,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseListDmMessageResponse](openapi-schemas.md#apiresponselistdmmessageresponse)
+
+## dm-unread-summary-controller
+
+### GET `/api/dm/unread-summary`
+- Operation ID: `getUnreadSummary`
+- Tags: `dm-unread-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseDmUnreadSummaryDto](openapi-schemas.md#apiresponsedmunreadsummarydto)
 
 ## follow-controller
 
