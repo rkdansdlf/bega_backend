@@ -2170,6 +2170,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseTeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TeamRecommendationFavoriteResponseDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseUserProfileDto" : {
         "properties" : {
           "code" : {
@@ -9570,6 +9593,55 @@
           }
         },
         "required" : [ "currentRank", "lastSeasonRank", "teamId", "teamName" ],
+        "type" : "object"
+      },
+      "TeamRecommendationFavoriteRequestDto" : {
+        "properties" : {
+          "matchScore" : {
+            "format" : "int32",
+            "maximum" : 1000,
+            "minimum" : 0,
+            "type" : "integer"
+          },
+          "teamCode" : {
+            "maxLength" : 60,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "teamCode" ],
+        "type" : "object"
+      },
+      "TeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "changed" : {
+            "type" : "boolean"
+          },
+          "color" : {
+            "type" : "string"
+          },
+          "previousTeamId" : {
+            "type" : "string"
+          },
+          "shareHeadline" : {
+            "type" : "string"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "stadiumName" : {
+            "type" : "string"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "teamShortName" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "TeamResultDto" : {
@@ -18797,6 +18869,34 @@
           }
         },
         "tags" : [ "profile-image-controller" ]
+      }
+    },
+    "/api/quiz/apply-favorite-team" : {
+      "post" : {
+        "operationId" : "applyFavoriteTeam",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TeamRecommendationFavoriteRequestDto"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTeamRecommendationFavoriteResponseDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "team-recommendation-favorite-controller" ]
       }
     },
     "/api/quiz/result" : {

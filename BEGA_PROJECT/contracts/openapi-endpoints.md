@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **291**
-Operations: **316**
+Paths: **292**
+Operations: **317**
 
 ## account-security-controller
 
@@ -4357,6 +4357,26 @@ OK
 
 Media type: `*/*`
 Schema: [TeamHistoryEntity](openapi-schemas.md#teamhistoryentity)
+
+## team-recommendation-favorite-controller
+
+### POST `/api/quiz/apply-favorite-team`
+- Operation ID: `applyFavoriteTeam`
+- Tags: `team-recommendation-favorite-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: [TeamRecommendationFavoriteRequestDto](openapi-schemas.md#teamrecommendationfavoriterequestdto)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseTeamRecommendationFavoriteResponseDto](openapi-schemas.md#apiresponseteamrecommendationfavoriteresponsedto)
 
 ## team-recommendation-test-controller
 
