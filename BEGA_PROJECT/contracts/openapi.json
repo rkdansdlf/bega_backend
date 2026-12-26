@@ -2450,6 +2450,25 @@
         },
         "type" : "object"
       },
+      "CheerBattleRecapDto" : {
+        "properties" : {
+          "date" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "games" : {
+            "items" : {
+              "$ref" : "#/components/schemas/GameBattleRecap"
+            },
+            "type" : "array"
+          },
+          "totalVotesAcrossGames" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "CheerBattleStatusRes" : {
         "properties" : {
           "myVote" : {
@@ -3830,6 +3849,60 @@
           },
           "notifyNewPosts" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "GameBattleRecap" : {
+        "properties" : {
+          "awayScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "awayVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "awayVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "battleWinnerTeam" : {
+            "type" : "string"
+          },
+          "gameId" : {
+            "type" : "string"
+          },
+          "gameStatus" : {
+            "type" : "string"
+          },
+          "homeScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "homeVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "homeVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareText" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          },
+          "totalVotes" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -14057,6 +14130,33 @@
         },
         "summary" : "사용자별 체크인 기록을 페이지 단위로 조회합니다.",
         "tags" : [ "check-in-record-controller" ]
+      }
+    },
+    "/api/cheer/battle/recap" : {
+      "get" : {
+        "operationId" : "getBattleRecap",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CheerBattleRecapDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "cheer-battle-recap-controller" ]
       }
     },
     "/api/cheer/battle/{gameId}/status" : {

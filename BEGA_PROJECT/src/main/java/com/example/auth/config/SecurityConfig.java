@@ -151,6 +151,7 @@ public class SecurityConfig {
                         "/api/cheer/posts",
                         "/api/cheer/posts/**",
                         "/api/cheer/user/**",
+                        "/api/cheer/battle/recap",
                         "/api/users/profile/*",
                         "/api/diary/games",
                         "/api/diary/seat-views",
