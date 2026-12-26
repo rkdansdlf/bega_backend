@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **341**
+Schemas: **343**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -4374,6 +4374,21 @@ Schema: `{<br>  "properties" : {<br>    "domains" : {<br>      "items" : {<br>  
 | `requestedDomains` | no | `array<string>` | — | — |
 | `sampleLimit` | no | `integer (int32)` | — | — |
 
+<a id="movementhighlight"></a>
+## MovementHighlight
+Schema: `{<br>  "properties" : {<br>    "contractValue" : {<br>      "type" : "string"<br>    },<br>    "counterpartyTeam" : {<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "movementDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "playerName" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "summary" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `contractValue` | no | `string` | — | — |
+| `counterpartyTeam` | no | `string` | — | — |
+| `id` | no | `integer (int64)` | — | — |
+| `movementDate` | no | `string (date)` | — | — |
+| `playerName` | no | `string` | — | — |
+| `section` | no | `string` | — | — |
+| `summary` | no | `string` | — | — |
+
 <a id="noncanonicalgamedto"></a>
 ## NonCanonicalGameDto
 Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "type" : "string"<br>    },<br>    "homeScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "rawStatus" : {<br>      "type" : "string"<br>    },<br>    "reasons" : {<br>      "items" : {<br>        "type" : "string"<br>      },<br>      "type" : "array"<br>    },<br>    "startTime" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -4512,6 +4527,22 @@ Schema: `{<br>  "properties" : {<br>    "announcedAt" : {<br>      "type" : "str
 | `sourceUrl` | no | `string` | — | — |
 | `summary` | no | `string` | — | — |
 | `team` | no | `string` | — | — |
+
+<a id="offseasonteamsummarydto"></a>
+## OffseasonTeamSummaryDto
+Schema: `{<br>  "properties" : {<br>    "faCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "foreignCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "latestMovementDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "otherCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recentHighlights" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MovementHighlight"<br>      },<br>      "type" : "array"<br>    },<br>    "teamCode" : {<br>      "type" : "string"<br>    },<br>    "totalMovements" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "tradeCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `faCount` | no | `integer (int32)` | — | — |
+| `foreignCount` | no | `integer (int32)` | — | — |
+| `latestMovementDate` | no | `string (date)` | — | — |
+| `otherCount` | no | `integer (int32)` | — | — |
+| `recentHighlights` | no | `array<[MovementHighlight](openapi-schemas.md#movementhighlight)>` | — | — |
+| `teamCode` | no | `string` | — | — |
+| `totalMovements` | no | `integer (int32)` | — | — |
+| `tradeCount` | no | `integer (int32)` | — | — |
 
 <a id="opponentstats"></a>
 ## OpponentStats
