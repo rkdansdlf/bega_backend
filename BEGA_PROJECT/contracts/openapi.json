@@ -9370,8 +9370,21 @@
       },
       "TicketInfo" : {
         "properties" : {
+          "autoFilledFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
           "awayTeam" : {
             "type" : "string"
+          },
+          "cheeringSide" : {
+            "type" : "string"
+          },
+          "confidence" : {
+            "format" : "double",
+            "type" : "number"
           },
           "date" : {
             "type" : "string"
@@ -9382,6 +9395,12 @@
           },
           "homeTeam" : {
             "type" : "string"
+          },
+          "missingRequiredFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
           },
           "peopleCount" : {
             "format" : "int32",
@@ -9398,6 +9417,9 @@
             "type" : "string"
           },
           "seat" : {
+            "type" : "string"
+          },
+          "seatCategory" : {
             "type" : "string"
           },
           "section" : {
