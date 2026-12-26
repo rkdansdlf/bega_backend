@@ -546,6 +546,14 @@
         },
         "type" : "object"
       },
+      "AiModerationSafetyCheckRequest" : {
+        "properties" : {
+          "content" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponse" : {
         "properties" : {
           "code" : {
@@ -12290,6 +12298,62 @@
           }
         },
         "tags" : [ "ai-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/safety-check" : {
+      "post" : {
+        "operationId" : "checkCheerSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/triage" : {
+      "post" : {
+        "operationId" : "triageReportSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
       }
     },
     "/api/ai/release-decision/artifacts" : {
