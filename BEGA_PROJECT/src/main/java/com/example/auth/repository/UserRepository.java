@@ -28,6 +28,10 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
   @Query("SELECT u FROM UserEntity u WHERE u.handle = :handle")
   Optional<UserEntity> findByHandleWithFavoriteTeam(@Param("handle") String handle);
 
+  @org.springframework.data.jpa.repository.EntityGraph(attributePaths = { "favoriteTeam" })
+  @Query("SELECT u FROM UserEntity u WHERE u.id = :id")
+  Optional<UserEntity> findByIdWithFavoriteTeam(@Param("id") Long id);
+
   Boolean existsByHandle(String handle);
 
   Optional<UserEntity> findByUniqueId(java.util.UUID uniqueId);
