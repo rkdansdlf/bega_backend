@@ -9161,6 +9161,54 @@
         },
         "type" : "object"
       },
+      "StreakDefenseSummaryDto" : {
+        "properties" : {
+          "atRisk" : {
+            "type" : "boolean"
+          },
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "goldenGloveActiveForGame" : {
+            "type" : "boolean"
+          },
+          "goldenGloveCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "magicBatActiveForGame" : {
+            "type" : "boolean"
+          },
+          "magicBatCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "maxStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "nextStreakMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recommendationReason" : {
+            "type" : "string"
+          },
+          "recommendedPowerup" : {
+            "type" : "string"
+          },
+          "scouterCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "winsToNextMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "StreamingResponseBody" : { },
       "TargetUser" : {
         "properties" : {
@@ -9378,8 +9426,21 @@
       },
       "TicketInfo" : {
         "properties" : {
+          "autoFilledFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
           "awayTeam" : {
             "type" : "string"
+          },
+          "cheeringSide" : {
+            "type" : "string"
+          },
+          "confidence" : {
+            "format" : "double",
+            "type" : "number"
           },
           "date" : {
             "type" : "string"
@@ -9390,6 +9451,12 @@
           },
           "homeTeam" : {
             "type" : "string"
+          },
+          "missingRequiredFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
           },
           "peopleCount" : {
             "format" : "int32",
@@ -9406,6 +9473,9 @@
             "type" : "string"
           },
           "seat" : {
+            "type" : "string"
+          },
+          "seatCategory" : {
             "type" : "string"
           },
           "section" : {
@@ -16445,6 +16515,32 @@
           }
         },
         "tags" : [ "리더보드" ]
+      }
+    },
+    "/api/leaderboard/me/streak-defense" : {
+      "get" : {
+        "operationId" : "getMyStreakDefense",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "gameId",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StreakDefenseSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "streak-defense-controller" ]
       }
     },
     "/api/leaderboard/powerups" : {

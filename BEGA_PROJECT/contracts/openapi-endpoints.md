@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **287**
-Operations: **312**
+Paths: **288**
+Operations: **313**
 
 ## account-security-controller
 
@@ -3951,6 +3951,25 @@ Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
 
 Media type: `application/json;charset=UTF-8`
 Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
+
+## streak-defense-controller
+
+### GET `/api/leaderboard/me/streak-defense`
+- Operation ID: `getMyStreakDefense`
+- Tags: `streak-defense-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `gameId` | query | no | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [StreakDefenseSummaryDto](openapi-schemas.md#streakdefensesummarydto)
 
 ## team-controller
 

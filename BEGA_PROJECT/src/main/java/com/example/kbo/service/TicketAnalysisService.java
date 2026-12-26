@@ -58,6 +58,7 @@ public class TicketAnalysisService {
             log.info("Matched game ID: {}", gameId);
         }
 
+        TicketAutoFillEnricher.enrich(info);
         return Objects.requireNonNull(info);
     }
 
