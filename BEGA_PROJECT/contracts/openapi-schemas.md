@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **338**
+Schemas: **341**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -280,6 +280,15 @@ Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "dat
 | `name` | no | `string` | — | — |
 | `postCount` | no | `integer (int64)` | — | — |
 | `role` | no | `string` | — | — |
+
+<a id="aimoderationsafetycheckrequest"></a>
+## AiModerationSafetyCheckRequest
+Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `content` | no | `string` | — | — |
 
 <a id="apiresponse"></a>
 ## ApiResponse

@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **287**
-Operations: **312**
+Paths: **290**
+Operations: **315**
 
 ## account-security-controller
 
@@ -969,6 +969,44 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseStoredChatMessage](openapi-schemas.md#apiresponsestoredchatmessage)
+
+## ai-moderation-proxy-controller
+
+### POST `/api/ai/moderation/safety-check`
+- Operation ID: `checkCheerSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/moderation/triage`
+- Operation ID: `triageReportSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
 
 ## ai-proxy-controller
 
