@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **290**
-Operations: **315**
+Paths: **291**
+Operations: **316**
 
 ## account-security-controller
 
@@ -3012,6 +3012,25 @@ Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
 
 Media type: `application/json;charset=UTF-8`
 Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
+
+## offseason-team-summary-controller
+
+### GET `/api/kbo/offseason/team-summary`
+- Operation ID: `getTeamSummary`
+- Tags: `offseason-team-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `team` | query | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [OffseasonTeamSummaryDto](openapi-schemas.md#offseasonteamsummarydto)
 
 ## party-application-controller
 

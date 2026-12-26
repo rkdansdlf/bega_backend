@@ -6717,6 +6717,34 @@
         },
         "type" : "object"
       },
+      "MovementHighlight" : {
+        "properties" : {
+          "contractValue" : {
+            "type" : "string"
+          },
+          "counterpartyTeam" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "movementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "playerName" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "summary" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "NonCanonicalGameDto" : {
         "properties" : {
           "awayScore" : {
@@ -7017,6 +7045,44 @@
           },
           "team" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "OffseasonTeamSummaryDto" : {
+        "properties" : {
+          "faCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "foreignCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "latestMovementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "otherCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recentHighlights" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MovementHighlight"
+            },
+            "type" : "array"
+          },
+          "teamCode" : {
+            "type" : "string"
+          },
+          "totalMovements" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "tradeCount" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -16325,6 +16391,32 @@
           }
         },
         "tags" : [ "offseason-controller" ]
+      }
+    },
+    "/api/kbo/offseason/team-summary" : {
+      "get" : {
+        "operationId" : "getTeamSummary",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "team",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OffseasonTeamSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "offseason-team-summary-controller" ]
       }
     },
     "/api/kbo/rankings/snapshot" : {
