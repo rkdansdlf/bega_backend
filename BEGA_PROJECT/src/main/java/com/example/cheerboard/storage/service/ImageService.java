@@ -48,7 +48,6 @@ import com.example.cheerboard.storage.dto.SignedUrlDto;
 import com.example.cheerboard.storage.entity.PostImage;
 import com.example.cheerboard.storage.repository.PostImageRepository;
 import com.example.cheerboard.storage.strategy.StorageStrategy;
-import com.example.cheerboard.storage.strategy.StorageObjectKey;
 import com.example.cheerboard.storage.validator.ImageValidator;
 import com.example.cheerboard.storage.config.StorageConfig;
 import com.example.auth.entity.UserEntity;
@@ -97,7 +96,6 @@ public class ImageService {
     private final com.example.common.image.ImageUtil imageUtil;
     private final com.example.common.image.ImageOptimizationMetricsService metricsService;
     private final PublicVisibilityVerifier publicVisibilityVerifier;
-    private final MediaObjectKeyGuard mediaObjectKeyGuard;
     private final CheerIndividualMediaDeletion individualMediaDeletion;
     private final PlatformTransactionManager transactionManager;
     private final MediaAssetRepository mediaAssetRepository;
@@ -137,20 +135,23 @@ public class ImageService {
                 config,
                 currentUser,
                 permissionValidator,
-                cacheManager,
-                stringRedisTemplate,
                 imageUtil,
                 metricsService,
                 publicVisibilityVerifier,
-                mediaObjectKeyGuard,
                 individualMediaDeletion,
                 transactionManager,
                 mediaAssetRepository,
                 mediaAssetLinkRepository,
                 purgeReferenceGuard,
-                diaryDirectMediaUploadService,
-                null,
-                null);
+                new PostImageUrlCacheService(cacheManager, stringRedisTemplate),
+                new DiaryImageStorageService(
+                        storageStrategy,
+                        validator,
+                        config,
+                        imageUtil,
+                        metricsService,
+                        mediaObjectKeyGuard,
+                        diaryDirectMediaUploadService));
     }
 
     @Autowired
@@ -162,18 +163,14 @@ public class ImageService {
             StorageConfig config,
             CurrentUser currentUser,
             PermissionValidator permissionValidator,
-            CacheManager cacheManager,
-            StringRedisTemplate stringRedisTemplate,
             com.example.common.image.ImageUtil imageUtil,
             com.example.common.image.ImageOptimizationMetricsService metricsService,
             PublicVisibilityVerifier publicVisibilityVerifier,
-            MediaObjectKeyGuard mediaObjectKeyGuard,
             CheerIndividualMediaDeletion individualMediaDeletion,
             PlatformTransactionManager transactionManager,
             MediaAssetRepository mediaAssetRepository,
             MediaAssetLinkRepository mediaAssetLinkRepository,
             CheerPostPurgeReferenceGuard purgeReferenceGuard,
-            com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService,
             PostImageUrlCacheService postImageUrlCacheService,
             DiaryImageStorageService diaryImageStorageService) {
         this.postImageRepo = postImageRepo;
@@ -186,25 +183,13 @@ public class ImageService {
         this.imageUtil = imageUtil;
         this.metricsService = metricsService;
         this.publicVisibilityVerifier = publicVisibilityVerifier;
-        this.mediaObjectKeyGuard = mediaObjectKeyGuard;
         this.individualMediaDeletion = individualMediaDeletion;
         this.transactionManager = transactionManager;
         this.mediaAssetRepository = mediaAssetRepository;
         this.mediaAssetLinkRepository = mediaAssetLinkRepository;
         this.purgeReferenceGuard = purgeReferenceGuard;
-        this.postImageUrlCacheService = postImageUrlCacheService != null
-                ? postImageUrlCacheService
-                : new PostImageUrlCacheService(cacheManager, stringRedisTemplate);
-        this.diaryImageStorageService = diaryImageStorageService != null
-                ? diaryImageStorageService
-                : new DiaryImageStorageService(
-                        storageStrategy,
-                        validator,
-                        config,
-                        imageUtil,
-                        metricsService,
-                        mediaObjectKeyGuard,
-                        diaryDirectMediaUploadService);
+        this.postImageUrlCacheService = Objects.requireNonNull(postImageUrlCacheService, "postImageUrlCacheService");
+        this.diaryImageStorageService = Objects.requireNonNull(diaryImageStorageService, "diaryImageStorageService");
     }
 
     @PreDestroy
@@ -540,7 +525,6 @@ public class ImageService {
      * Drops the cached image URL list for a post whose images were removed outside the normal delete path, such as
      * account anonymization. Without this, the cached signed URLs keep resolving until their cache TTL runs out.
      */
-
     public void evictPostImageUrlCache(Long postId) {
         postImageUrlCacheService.evictPostImageUrlCache(postId);
     }
@@ -608,12 +592,8 @@ public class ImageService {
     }
 
     /**
-     * 개별 Signed URL 캐시 무효화
-
-    /**
      * 서명 URL 갱신
      */
-
     public SignedUrlDto renewSignedUrl(Long imageId) {
         return inImageUrlTransaction(() -> {
             UserEntity me = currentUser.get();
@@ -809,12 +789,6 @@ public class ImageService {
                 .orElseThrow(() -> new NotFoundBusinessException("POST_IMAGE_NOT_FOUND", "이미지를 찾을 수 없습니다."));
     }
 
-    // 다이어리 스토리지
-
-    /**
-     * 다이어리 이미지 업로드 (0개, 1개, 여러 개 모두 처리)
-     */
-
     private ExecutorService imageUploadExecutor() {
         ExecutorService localExecutor = imageUploadExecutor;
         if (localExecutor != null) {
@@ -880,9 +854,7 @@ public class ImageService {
         };
     }
 
-    /**
-     * 다이어리 이미지 삭제 (0개, 1개, 여러 개 모두 처리)
-     */
+    // 다이어리·시야뷰 스토리지: DiaryImageStorageService 로 위임
 
     @Transactional
     public Mono<List<String>> uploadDiaryImages(Long userId, Long diaryId, List<MultipartFile> files) {
