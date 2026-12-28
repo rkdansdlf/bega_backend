@@ -2058,6 +2058,29 @@
         },
         "type" : "object"
       },
+      "ApiResponsePublicProfileActivitySummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PublicProfileActivitySummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponsePublicUserProfileDto" : {
         "properties" : {
           "code" : {
@@ -8575,6 +8598,43 @@
             "type" : "string"
           },
           "userId" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PublicProfileActivitySummaryDto" : {
+        "properties" : {
+          "activityTier" : {
+            "type" : "string"
+          },
+          "cheerPostCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "diaryCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "favoriteTeamId" : {
+            "type" : "string"
+          },
+          "favoriteTeamName" : {
+            "type" : "string"
+          },
+          "handle" : {
+            "type" : "string"
+          },
+          "mateHostedCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "mateJoinedCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalMateCount" : {
             "format" : "int64",
             "type" : "integer"
           }
@@ -20290,6 +20350,32 @@
           }
         },
         "tags" : [ "user-controller" ]
+      }
+    },
+    "/api/users/profile/{handle}/activity-summary" : {
+      "get" : {
+        "operationId" : "getPublicActivitySummary",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "handle",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePublicProfileActivitySummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "public-profile-activity-summary-controller" ]
       }
     },
     "/api/users/profile/{handle}/block" : {

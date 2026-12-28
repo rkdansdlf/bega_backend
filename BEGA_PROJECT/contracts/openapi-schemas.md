@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **352**
+Schemas: **354**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -1820,6 +1820,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [ProfileImageDto](openapi-schemas.md#profileimagedto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsepublicprofileactivitysummarydto"></a>
+## ApiResponsePublicProfileActivitySummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/PublicProfileActivitySummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [PublicProfileActivitySummaryDto](openapi-schemas.md#publicprofileactivitysummarydto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -5484,6 +5508,23 @@ Schema: `{<br>  "properties" : {<br>    "bytes" : {<br>      "format" : "int64",
 | `publicUrl` | no | `string` | — | — |
 | `storagePath` | no | `string` | — | — |
 | `userId` | no | `integer (int64)` | — | — |
+
+<a id="publicprofileactivitysummarydto"></a>
+## PublicProfileActivitySummaryDto
+Schema: `{<br>  "properties" : {<br>    "activityTier" : {<br>      "type" : "string"<br>    },<br>    "cheerPostCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "diaryCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "favoriteTeamId" : {<br>      "type" : "string"<br>    },<br>    "favoriteTeamName" : {<br>      "type" : "string"<br>    },<br>    "handle" : {<br>      "type" : "string"<br>    },<br>    "mateHostedCount" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "mateJoinedCount" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "totalMateCount" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `activityTier` | no | `string` | — | — |
+| `cheerPostCount` | no | `integer (int32)` | — | — |
+| `diaryCount` | no | `integer (int32)` | — | — |
+| `favoriteTeamId` | no | `string` | — | — |
+| `favoriteTeamName` | no | `string` | — | — |
+| `handle` | no | `string` | — | — |
+| `mateHostedCount` | no | `integer (int64)` | — | — |
+| `mateJoinedCount` | no | `integer (int64)` | — | — |
+| `totalMateCount` | no | `integer (int64)` | — | — |
 
 <a id="publicuserprofiledto"></a>
 ## PublicUserProfileDto
