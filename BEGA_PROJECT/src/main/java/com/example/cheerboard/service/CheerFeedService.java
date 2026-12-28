@@ -11,14 +11,11 @@ import com.example.cheerboard.repo.CheerPostRepo;
 import com.example.cheerboard.storage.service.ImageService;
 import com.example.profile.storage.service.ProfileImageService;
 import com.example.auth.entity.UserEntity;
-import com.example.auth.entity.UserBlock;
-import com.example.auth.entity.UserFollow;
 import com.example.auth.service.BlockService;
 import com.example.auth.service.FollowService;
 import com.example.auth.service.PublicVisibilityVerifier;
 import com.example.auth.service.UserService;
 import com.example.kbo.util.TeamCodeNormalizer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -27,17 +24,16 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import static com.example.cheerboard.service.CheerFeedSpecificationBuilder.*;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -50,13 +46,11 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class CheerFeedService {
 
     private static final int DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY = 32;
@@ -79,6 +73,80 @@ public class CheerFeedService {
     private final com.example.cheerboard.repo.CheerBookmarkRepo bookmarkRepo;
     private final CheerMonitoringMetricsService metricsService;
     private final CheerLinkedPostService linkedPostService;
+    private final CheerHotPostService cheerHotPostService;
+
+    public CheerFeedService(
+            CheerPostRepo postRepo,
+            CheerInteractionService interactionService,
+            ImageService imageService,
+            RedisPostService redisPostService,
+            PopularFeedScoringService popularFeedScoringService,
+            FollowService followService,
+            BlockService blockService,
+            PublicVisibilityVerifier publicVisibilityVerifier,
+            UserService userService,
+            PermissionValidator permissionValidator,
+            PostDtoMapper postDtoMapper,
+            ProfileImageService profileImageService,
+            com.example.cheerboard.repo.CheerBookmarkRepo bookmarkRepo,
+            CheerMonitoringMetricsService metricsService,
+            CheerLinkedPostService linkedPostService) {
+        this(
+                postRepo,
+                interactionService,
+                imageService,
+                redisPostService,
+                popularFeedScoringService,
+                followService,
+                blockService,
+                publicVisibilityVerifier,
+                userService,
+                permissionValidator,
+                postDtoMapper,
+                profileImageService,
+                bookmarkRepo,
+                metricsService,
+                linkedPostService,
+                null);
+    }
+
+    @Autowired
+    public CheerFeedService(
+            CheerPostRepo postRepo,
+            CheerInteractionService interactionService,
+            ImageService imageService,
+            RedisPostService redisPostService,
+            PopularFeedScoringService popularFeedScoringService,
+            FollowService followService,
+            BlockService blockService,
+            PublicVisibilityVerifier publicVisibilityVerifier,
+            UserService userService,
+            PermissionValidator permissionValidator,
+            PostDtoMapper postDtoMapper,
+            ProfileImageService profileImageService,
+            com.example.cheerboard.repo.CheerBookmarkRepo bookmarkRepo,
+            CheerMonitoringMetricsService metricsService,
+            CheerLinkedPostService linkedPostService,
+            CheerHotPostService cheerHotPostService) {
+        this.postRepo = postRepo;
+        this.interactionService = interactionService;
+        this.imageService = imageService;
+        this.redisPostService = redisPostService;
+        this.popularFeedScoringService = popularFeedScoringService;
+        this.followService = followService;
+        this.blockService = blockService;
+        this.publicVisibilityVerifier = publicVisibilityVerifier;
+        this.userService = userService;
+        this.permissionValidator = permissionValidator;
+        this.postDtoMapper = postDtoMapper;
+        this.profileImageService = profileImageService;
+        this.bookmarkRepo = bookmarkRepo;
+        this.metricsService = metricsService;
+        this.linkedPostService = linkedPostService;
+        this.cheerHotPostService = cheerHotPostService != null
+                ? cheerHotPostService
+                : new CheerHotPostService(postRepo, redisPostService, popularFeedScoringService, followService);
+    }
 
     private ExecutorService feedEnrichmentExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private volatile Semaphore feedEnrichmentBulkhead = new Semaphore(DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY);
@@ -410,121 +478,8 @@ public class CheerFeedService {
         return postRepo.findAll(spec.and(defaultFeedOrder(cutoffDate)), orderManagedPageable);
     }
 
-    private boolean usesCustomFeedSort(Pageable pageable) {
-        return pageable.getSort().isSorted()
-                && pageable.getSort().stream().anyMatch(order -> !order.getProperty().equals("createdAt"));
-    }
-
-    private Specification<CheerPost> defaultFeedOrder(java.time.Instant cutoffDate) {
-        return (root, query, cb) -> {
-            if (query != null && !Long.class.equals(query.getResultType()) && !long.class.equals(query.getResultType())) {
-                query.orderBy(
-                        cb.asc(cb.selectCase()
-                                .when(
-                                        cb.and(
-                                                cb.equal(root.get("postType"), PostType.NOTICE),
-                                                cb.greaterThan(root.get("createdAt"), cutoffDate)),
-                                        0)
-                                .otherwise(1)),
-                        cb.desc(root.get("createdAt")));
-            }
-            return cb.conjunction();
-        };
-    }
-
-    private Specification<CheerPost> notSimpleRepost() {
-        return (root, query, cb) -> cb.or(
-                cb.isNull(root.get("repostType")),
-                cb.notEqual(root.get("repostType"), CheerPost.RepostType.SIMPLE));
-    }
-
-    private Specification<CheerPost> teamMatches(String normalizedTeamId) {
-        return (root, query, cb) -> normalizedTeamId == null
-                ? cb.conjunction()
-                : cb.equal(root.get("team").get("teamId"), normalizedTeamId);
-    }
-
-    private Specification<CheerPost> postTypeMatches(PostType postType) {
-        return (root, query, cb) -> postType == null
-                ? cb.conjunction()
-                : cb.equal(root.get("postType"), postType);
-    }
-
     private Specification<CheerPost> contentContains(String queryText) {
-        return (root, query, cb) -> {
-            if (queryText == null || queryText.isBlank()) {
-                return cb.conjunction();
-            }
-            String escapedQuery = queryText.trim().toLowerCase(Locale.ROOT)
-                    .replace("!", "!!")
-                    .replace("%", "!%")
-                    .replace("_", "!_");
-            return cb.like(
-                    cb.lower(root.get("content").as(String.class)),
-                    "%" + escapedQuery + "%",
-                    '!');
-        };
-    }
-
-    private Specification<CheerPost> authorHandleMatches(String handle) {
-        return (root, query, cb) -> cb.equal(root.get("author").get("handle"), handle);
-    }
-
-    private Specification<CheerPost> authorIdIn(List<Long> authorIds) {
-        return (root, query, cb) -> authorIds == null || authorIds.isEmpty()
-                ? cb.disjunction()
-                : root.get("author").get("id").in(authorIds);
-    }
-
-    private Specification<CheerPost> followedBy(Long followerId) {
-        return (root, query, cb) -> {
-            var followSubquery = query.subquery(Integer.class);
-            var followRoot = followSubquery.from(UserFollow.class);
-            followSubquery.select(cb.literal(1));
-            followSubquery.where(
-                    cb.equal(followRoot.get("id").get("followerId"), followerId),
-                    cb.equal(followRoot.get("id").get("followingId"), root.get("author").get("id")));
-            return cb.exists(followSubquery);
-        };
-    }
-
-    private Specification<CheerPost> visibleToViewer(UserEntity me) {
-        Long viewerId = me != null ? me.getId() : null;
-        return (root, query, cb) -> {
-            if (viewerId == null) {
-                return cb.equal(root.get("author").get("privateAccount").as(Boolean.class), Boolean.FALSE);
-            }
-
-            var authorId = root.get("author").get("id");
-            var authorPrivate = root.get("author").get("privateAccount").as(Boolean.class);
-
-            var blockSubquery = query.subquery(Integer.class);
-            var blockRoot = blockSubquery.from(UserBlock.class);
-            blockSubquery.select(cb.literal(1));
-            blockSubquery.where(
-                    cb.or(
-                            cb.and(
-                                    cb.equal(blockRoot.get("id").get("blockerId"), viewerId),
-                                    cb.equal(blockRoot.get("id").get("blockedId"), authorId)),
-                            cb.and(
-                                    cb.equal(blockRoot.get("id").get("blockerId"), authorId),
-                                    cb.equal(blockRoot.get("id").get("blockedId"), viewerId))));
-
-            var followSubquery = query.subquery(Integer.class);
-            var followRoot = followSubquery.from(UserFollow.class);
-            followSubquery.select(cb.literal(1));
-            followSubquery.where(
-                    cb.equal(followRoot.get("id").get("followerId"), viewerId),
-                    cb.equal(followRoot.get("id").get("followingId"), authorId));
-
-            return cb.or(
-                    cb.equal(authorId, viewerId),
-                    cb.and(
-                            cb.not(cb.exists(blockSubquery)),
-                            cb.or(
-                                    cb.equal(authorPrivate, Boolean.FALSE),
-                                    cb.exists(followSubquery))));
-        };
+        return CheerFeedSpecificationBuilder.contentContains(queryText);
     }
 
     @Transactional(readOnly = true)
@@ -532,266 +487,37 @@ public class CheerFeedService {
         long startedAtNanos = System.nanoTime();
         PopularFeedAlgorithm algorithm = PopularFeedAlgorithm.from(algorithmRaw);
         try {
-            Page<PostSummaryRes> response = algorithm == PopularFeedAlgorithm.HYBRID
-                    ? getHybridHotPosts(pageable, me)
-                    : getGlobalHotPosts(pageable, algorithm, me);
+            Page<PostSummaryRes> response = cheerHotPostService.getHotPosts(
+                    pageable,
+                    algorithm,
+                    me,
+                    new CheerHotPostService.HotFeedSupport() {
+                        @Override
+                        public List<CheerPost> filterVisiblePosts(List<CheerPost> posts, UserEntity viewer) {
+                            return CheerFeedService.this.filterVisiblePosts(posts, viewer);
+                        }
+
+                        @Override
+                        public List<PostSummaryRes> mapPostSummaries(List<CheerPost> posts, UserEntity viewer) {
+                            return CheerFeedService.this.mapPostSummaries(posts, viewer);
+                        }
+
+                        @Override
+                        public Set<Long> getExcludedUserIds(UserEntity viewer) {
+                            return CheerFeedService.this.getExcludedUserIds(viewer);
+                        }
+
+                        @Override
+                        public Map<Long, Integer> safeGetViewCounts(List<Long> postIds) {
+                            return CheerFeedService.this.safeGetViewCounts(postIds);
+                        }
+                    });
             recordFeedRequest("hot", null, null, algorithm.name(), pageable, me, "success", startedAtNanos);
             return response;
         } catch (RuntimeException ex) {
             recordFeedRequest("hot", null, null, algorithm.name(), pageable, me, "failure", startedAtNanos);
             throw ex;
         }
-    }
-
-    // --- Hot Post Logic ---
-
-    private Page<PostSummaryRes> getGlobalHotPosts(Pageable pageable, PopularFeedAlgorithm algorithm, UserEntity me) {
-        long start = pageable.getOffset();
-        long end = start + pageable.getPageSize() - 1L;
-        long totalElements = redisPostService.getHotListSize(algorithm);
-
-        Set<Long> hotPostIds = redisPostService.getHotPostIds(start, end, algorithm);
-        if (hotPostIds.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
-        }
-
-        List<CheerPost> posts = postRepo.findAllByIdWithGraph(hotPostIds);
-        Map<Long, CheerPost> postMap = posts.stream()
-                .collect(Collectors.toMap(CheerPost::getId, Function.identity()));
-        List<CheerPost> orderedPosts = hotPostIds.stream()
-                .map(postMap::get)
-                .filter(Objects::nonNull)
-                .toList();
-        List<CheerPost> visibleOrderedPosts = me == null ? filterVisiblePosts(orderedPosts, null) : orderedPosts;
-        totalElements = pruneExplicitHotEntries(
-                algorithm,
-                totalElements,
-                missingPostIdsFromPosts(orderedPosts, visibleOrderedPosts));
-
-        Map<Long, Integer> viewCountMap = safeGetViewCounts(visibleOrderedPosts.stream().map(CheerPost::getId).toList());
-        java.time.Instant now = java.time.Instant.now();
-        Map<Long, Boolean> eligibilityMap = visibleOrderedPosts.stream()
-                .collect(Collectors.toMap(
-                        CheerPost::getId,
-                        post -> popularFeedScoringService.isHotEligible(
-                                post,
-                                post.getViews() + viewCountMap.getOrDefault(post.getId(), 0),
-                                now)));
-        totalElements = pruneInvalidHotEntries(
-                algorithm,
-                totalElements,
-                hotPostIds,
-                visibleOrderedPosts,
-                eligibilityMap);
-
-        // 차단 필터링
-        java.util.Set<Long> excludedIds = getExcludedUserIds(me);
-
-        // Redis 순서 유지 정렬
-        List<CheerPost> sortedPosts = visibleOrderedPosts.stream()
-                .filter(post -> !excludedIds.contains(post.getAuthor().getId()))
-                .toList();
-
-        List<CheerPost> eligiblePosts = sortedPosts.stream()
-                .filter(post -> eligibilityMap.getOrDefault(post.getId(), false))
-                .toList();
-
-        List<PostSummaryRes> content = toHotPostSummary(eligiblePosts, me);
-        return new PageImpl<>(Objects.requireNonNull(content), pageable, totalElements);
-    }
-
-    /**
-     * Hybrid hot feed candidate cap.
-     * 개인화(team/follow affinity) 점수가 사용자별로 달라 사전 ZADD로 대체할 수 없는 구조이지만,
-     * 후보 풀이 너무 크면 EntityGraph 적용된 1000건 가량을 매 호출에 in-memory 스코어링 + DB EAGER 조인으로 처리하게 된다.
-     * 일반 사용 시나리오(상위 100~200건 내 노출)를 가정하고 cap을 절반으로 낮춰 worst-case 부하를 완화한다.
-     */
-    private static final int HYBRID_HOT_FEED_CANDIDATE_CAP = 499;
-
-    private Page<PostSummaryRes> getHybridHotPosts(Pageable pageable, UserEntity me) {
-        long start = pageable.getOffset();
-        long end = start + pageable.getPageSize() - 1L;
-        if (start > HYBRID_HOT_FEED_CANDIDATE_CAP) {
-            return new PageImpl<>(
-                    Collections.emptyList(),
-                    pageable,
-                    redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY));
-        }
-
-        long candidateEnd = Math.min(HYBRID_HOT_FEED_CANDIDATE_CAP, end + 200L);
-        Set<Long> candidateIds = redisPostService.getHotPostIds(0, candidateEnd, PopularFeedAlgorithm.TIME_DECAY);
-        long totalElements = redisPostService.getHotListSize(PopularFeedAlgorithm.TIME_DECAY);
-        if (candidateIds.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
-        }
-
-        List<CheerPost> posts = postRepo.findAllByIdWithGraph(candidateIds);
-        Set<Long> excludedIds = getExcludedUserIds(me);
-
-        Map<Long, CheerPost> postMap = posts.stream()
-                .collect(Collectors.toMap(CheerPost::getId, Function.identity()));
-        List<CheerPost> orderedCandidatePosts = candidateIds.stream()
-                .map(postMap::get)
-                .filter(Objects::nonNull)
-                .toList();
-        totalElements = pruneExplicitHotEntries(
-                PopularFeedAlgorithm.TIME_DECAY,
-                totalElements,
-                missingPostIdsFromIds(candidateIds, orderedCandidatePosts));
-        List<CheerPost> visibleCandidatePosts = me == null ? filterVisiblePosts(orderedCandidatePosts, null)
-                : orderedCandidatePosts;
-        totalElements = pruneExplicitHotEntries(
-                PopularFeedAlgorithm.TIME_DECAY,
-                totalElements,
-                missingPostIdsFromPosts(orderedCandidatePosts, visibleCandidatePosts));
-        List<CheerPost> candidatePosts = visibleCandidatePosts.stream()
-                .filter(post -> !excludedIds.contains(post.getAuthor().getId()))
-                .toList();
-
-        if (candidatePosts.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
-        }
-
-        List<Long> candidatePostIds = visibleCandidatePosts.stream().map(CheerPost::getId).toList();
-        Map<Long, Integer> viewCountMap = safeGetViewCounts(candidatePostIds);
-        Set<Long> followingIds = me != null
-                ? new HashSet<>(followService.getFollowingIds(me.getId()))
-                : Collections.emptySet();
-        java.time.Instant now = java.time.Instant.now();
-        Map<Long, Boolean> eligibilityMap = visibleCandidatePosts.stream()
-                .collect(Collectors.toMap(
-                        CheerPost::getId,
-                        post -> popularFeedScoringService.isHotEligible(
-                                post,
-                                post.getViews() + viewCountMap.getOrDefault(post.getId(), 0),
-                                now)));
-        totalElements = pruneInvalidHotEntries(
-                PopularFeedAlgorithm.TIME_DECAY,
-                totalElements,
-                candidateIds,
-                visibleCandidatePosts,
-                eligibilityMap);
-        List<CheerPost> eligibleCandidates = candidatePosts.stream()
-                .filter(post -> eligibilityMap.getOrDefault(post.getId(), false))
-                .toList();
-
-        List<ScoredHotPost> scoredPosts = eligibleCandidates.stream()
-                .map(post -> {
-                    int combinedViews = post.getViews() + viewCountMap.getOrDefault(post.getId(), 0);
-                    double globalScore = popularFeedScoringService.calculateTimeDecayScore(post, combinedViews, now);
-                    double normalizedGlobal = popularFeedScoringService.normalizeGlobalHotScore(globalScore);
-                    double engagementScore = popularFeedScoringService.calculateEngagementRateScore(post,
-                            combinedViews);
-                    double normalizedEngagement = popularFeedScoringService
-                            .normalizeGlobalHotScore(engagementScore * 100);
-                    double teamAffinity = me != null
-                            ? popularFeedScoringService.calculateTeamAffinity(me.getFavoriteTeamId(), post.getTeamId())
-                            : popularFeedScoringService.calculateTeamAffinity(null, post.getTeamId());
-                    double followAffinity = me != null
-                            ? popularFeedScoringService.calculateFollowAffinity(followingIds, post.getAuthor().getId())
-                            : 0.0;
-                    double freshnessBoost = popularFeedScoringService.calculateFreshnessBoost(post.getCreatedAt(), now);
-                    double hybridScore = popularFeedScoringService.calculateHybridScore(
-                            normalizedGlobal, normalizedEngagement, teamAffinity, followAffinity, freshnessBoost);
-                    return new ScoredHotPost(post, hybridScore);
-                })
-                .sorted(Comparator.comparingDouble(ScoredHotPost::score)
-                        .reversed()
-                        .thenComparing(scored -> scored.post().getCreatedAt(), Comparator.reverseOrder()))
-                .toList();
-
-        if (scoredPosts.isEmpty()) {
-            return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
-        }
-
-        int fromIndex = (int) Math.min(start, scoredPosts.size());
-        int toIndex = (int) Math.min(end + 1L, scoredPosts.size());
-        if (fromIndex >= toIndex) { // Handle case where start is beyond size due to filtering
-            return new PageImpl<>(Collections.emptyList(), pageable, totalElements);
-        }
-
-        List<CheerPost> pagedPosts = scoredPosts.subList(fromIndex, toIndex).stream()
-                .map(ScoredHotPost::post)
-                .toList();
-
-        List<PostSummaryRes> content = toHotPostSummary(pagedPosts, me);
-        return new PageImpl<>(Objects.requireNonNull(content), pageable, totalElements);
-    }
-
-    private long pruneInvalidHotEntries(
-            PopularFeedAlgorithm algorithm,
-            long currentTotalElements,
-            Set<Long> requestedIds,
-            List<CheerPost> resolvedPosts,
-            Map<Long, Boolean> eligibilityMap) {
-        LinkedHashSet<Long> invalidIds = new LinkedHashSet<>();
-        Set<Long> resolvedIds = resolvedPosts.stream()
-                .map(CheerPost::getId)
-                .collect(Collectors.toSet());
-
-        requestedIds.stream()
-                .filter(id -> !resolvedIds.contains(id))
-                .forEach(invalidIds::add);
-
-        resolvedPosts.stream()
-                .map(CheerPost::getId)
-                .filter(id -> !eligibilityMap.getOrDefault(id, false))
-                .forEach(invalidIds::add);
-
-        if (invalidIds.isEmpty()) {
-            return currentTotalElements;
-        }
-
-        invalidIds.forEach(redisPostService::removeFromHotList);
-        return redisPostService.getHotListSize(algorithm);
-    }
-
-    private List<Long> missingPostIdsFromPosts(List<CheerPost> requestedPosts, List<CheerPost> resolvedPosts) {
-        if (requestedPosts == null || requestedPosts.isEmpty()) {
-            return Collections.emptyList();
-        }
-        return missingPostIdsFromIds(
-                requestedPosts.stream().map(CheerPost::getId).toList(),
-                resolvedPosts);
-    }
-
-    private List<Long> missingPostIdsFromIds(Set<Long> requestedIds, List<CheerPost> resolvedPosts) {
-        if (requestedIds == null || requestedIds.isEmpty()) {
-            return Collections.emptyList();
-        }
-        return missingPostIdsFromIds(List.copyOf(requestedIds), resolvedPosts);
-    }
-
-    private List<Long> missingPostIdsFromIds(List<Long> requestedIds, List<CheerPost> resolvedPosts) {
-        if (requestedIds == null || requestedIds.isEmpty()) {
-            return Collections.emptyList();
-        }
-        Set<Long> resolvedIds = resolvedPosts == null ? Collections.emptySet() : resolvedPosts.stream()
-                .map(CheerPost::getId)
-                .collect(Collectors.toSet());
-        return requestedIds.stream()
-                .filter(id -> !resolvedIds.contains(id))
-                .toList();
-    }
-
-    private long pruneExplicitHotEntries(
-            PopularFeedAlgorithm algorithm,
-            long currentTotalElements,
-            List<Long> invalidIds) {
-        if (invalidIds == null || invalidIds.isEmpty()) {
-            return currentTotalElements;
-        }
-        invalidIds.stream()
-                .filter(Objects::nonNull)
-                .distinct()
-                .forEach(redisPostService::removeFromHotList);
-        return redisPostService.getHotListSize(algorithm);
-    }
-
-    private List<PostSummaryRes> toHotPostSummary(List<CheerPost> posts, UserEntity me) {
-        if (posts.isEmpty())
-            return Collections.emptyList();
-        return mapPostSummaries(filterVisiblePosts(posts, me), me);
     }
 
     // --- Helpers ---
@@ -1338,8 +1064,5 @@ public class CheerFeedService {
 
     private Set<Long> getRepostedPostIds(UserEntity me, List<Long> postIds) {
         return interactionService.getRepostedPostIds(me.getId(), postIds);
-    }
-
-    private record ScoredHotPost(CheerPost post, double score) {
     }
 }

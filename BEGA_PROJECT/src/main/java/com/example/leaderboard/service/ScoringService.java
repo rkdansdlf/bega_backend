@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 점수 계산 서비스
@@ -81,12 +82,16 @@ public class ScoringService {
         int previousLevel = userScore.getUserLevel();
 
         if (!isCorrect) {
-            // 틀린 예측
-            userScore.recordIncorrectPrediction();
+            // 틀린 예측: 이 경기에 골든 글러브를 걸어뒀으면 연승을 유지한다.
+            if (useGoldenGlove(userId, gameId)) {
+                userScore.recordProtectedIncorrectPrediction();
+            } else {
+                userScore.recordIncorrectPrediction();
+                log.info("User {} prediction incorrect. Streak reset.", userId);
+            }
             userScoreRepository.save(userScore);
 
-            log.info("User {} prediction incorrect. Streak reset.", userId);
-            return ScoreResultDto.incorrect(userId, 0);
+            return ScoreResultDto.incorrect(userId, userScore.getCurrentStreak());
         }
 
         // 맞힌 예측 처리
@@ -315,21 +320,20 @@ public class ScoringService {
 
     /**
      * 골든 글러브 파워업으로 연승 보호
-     * 틀린 예측이지만 연승을 유지
+     * 해당 경기에 적용한 것만 소진한다. 중복 적용돼 있어도 하나만 소진한다.
      */
     @Transactional
     public boolean useGoldenGlove(Long userId, String gameId) {
-        List<ActivePowerup> activePowerups = activePowerupRepository
-                .findActiveByUserIdAndType(userId, UserPowerup.PowerupType.GOLDEN_GLOVE, LocalDateTime.now());
+        Optional<ActivePowerup> goldenGlove = activePowerupRepository.findActiveForGame(userId, gameId).stream()
+                .filter(powerup -> powerup.getPowerupType() == UserPowerup.PowerupType.GOLDEN_GLOVE)
+                .findFirst();
 
-        if (activePowerups.isEmpty()) {
+        if (goldenGlove.isEmpty()) {
             return false;
         }
 
-        // 골든 글러브 사용
-        ActivePowerup goldenGlove = activePowerups.get(0);
-        goldenGlove.markAsUsed();
-        activePowerupRepository.save(goldenGlove);
+        goldenGlove.get().markAsUsed();
+        activePowerupRepository.save(goldenGlove.get());
 
         log.info("User {} used GOLDEN_GLOVE to protect streak for game {}", userId, gameId);
         return true;

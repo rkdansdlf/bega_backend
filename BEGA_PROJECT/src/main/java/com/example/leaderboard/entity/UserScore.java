@@ -181,6 +181,13 @@ public class UserScore {
     }
 
     /**
+     * 골든 글러브로 보호된 틀린 예측 기록 (연승 유지)
+     */
+    public void recordProtectedIncorrectPrediction() {
+        this.totalPredictions = (this.totalPredictions == null ? 0 : this.totalPredictions) + 1;
+    }
+
+    /**
      * 경험치 기반 레벨 계산
      * Level = min(99, floor(sqrt(exp / 100)) + 1)
      */

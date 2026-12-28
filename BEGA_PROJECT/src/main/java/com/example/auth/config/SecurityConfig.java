@@ -151,6 +151,7 @@ public class SecurityConfig {
                         "/api/cheer/posts",
                         "/api/cheer/posts/**",
                         "/api/cheer/user/**",
+                        "/api/cheer/battle/recap",
                         "/api/users/profile/*",
                         "/api/diary/games",
                         "/api/diary/seat-views",
@@ -160,6 +161,7 @@ public class SecurityConfig {
                         "/api/users/profile/*/follow-counts",
                         "/api/users/profile/*/followers",
                         "/api/users/profile/*/following",
+                        "/api/users/profile/*/activity-summary",
                         "/api/leaderboard",
                         "/api/leaderboard/hot-streaks",
                         "/api/leaderboard/recent-scores",
@@ -645,6 +647,8 @@ public class SecurityConfig {
                                                 .requestMatchers(HttpMethod.POST, "/api/parties/*/favorite")
                                                 .authenticated()
                                                 .requestMatchers(HttpMethod.DELETE, "/api/parties/*/favorite")
+                                                .authenticated()
+                                                .requestMatchers(HttpMethod.GET, "/api/home/favorite-team-focus")
                                                 .authenticated()
                                                 .requestMatchers(PUBLIC_API_ENDPOINTS).permitAll()
 

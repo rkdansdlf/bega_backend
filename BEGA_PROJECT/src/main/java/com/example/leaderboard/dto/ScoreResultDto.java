@@ -55,7 +55,7 @@ public class ScoreResultDto {
                 .multiplier(1.0)
                 .bonusScore(0)
                 .totalEarned(0)
-                .currentStreak(0)
+                .currentStreak(currentStreak)
                 .isNewMaxStreak(false)
                 .leveledUp(false)
                 .build();

@@ -39,7 +39,7 @@ public class AiProxyRequestLimits {
             return null;
         }
         Long knownEndpointLimit = switch (requestUri) {
-            case "/api/ai/chat/completion", "/api/ai/chat/stream" -> maxChatJsonBytes;
+            case "/api/ai/chat/completion", "/api/ai/chat/stream", "/api/ai/chat/feedback" -> maxChatJsonBytes;
             case "/api/ai/coach/analyze" -> maxCoachJsonBytes;
             case "/api/ai/chat/voice" -> maxVoiceRequestBytes;
             default -> null;

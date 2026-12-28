@@ -5,18 +5,14 @@ import com.example.common.readonly.ReadOnlyVerificationPolicy;
 import com.example.auth.entity.UserEntity;
 import com.example.auth.service.UserService;
 import com.example.common.exception.AuthenticationRequiredException;
-import com.example.common.exception.BadRequestBusinessException;
 import com.example.kbo.service.TicketVerificationTokenStore;
 import com.example.kbo.util.TicketTeamNormalizer;
 import com.example.mate.dto.PartyApplicationDTO;
 import com.example.mate.entity.CancelReasonType;
 import com.example.mate.entity.Party;
 import com.example.mate.entity.PartyApplication;
-import com.example.mate.entity.PaymentIntent;
-import com.example.mate.entity.PaymentStatus;
 import com.example.mate.exception.DuplicateApplicationException;
 import com.example.mate.exception.InvalidApplicationStatusException;
-import com.example.mate.exception.PartyApplicationNotFoundException;
 import com.example.mate.exception.PartyFullException;
 import com.example.mate.exception.PartyNotFoundException;
 import com.example.mate.repository.PartyApplicationRepository;
@@ -26,33 +22,25 @@ import com.example.mate.repository.PartyReviewRepository;
 import com.example.notification.service.NotificationService;
 import com.example.notification.entity.Notification;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 
 import java.util.Objects;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 
 import java.security.Principal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PartyApplicationService {
-
-    private record LockedApplicationContext(PartyApplication application, PaymentIntent paymentIntent) {}
 
     public record PaymentCreationResult(PartyApplicationDTO.Response response, boolean created) {}
 
@@ -64,9 +52,10 @@ public class PartyApplicationService {
     private final NotificationService notificationService;
     private final UserService userService;
     private final TicketVerificationTokenStore ticketVerificationTokenStore;
-    private final PaymentTransactionService paymentTransactionService;
     private final MatePaymentModeService matePaymentModeService;
     private final ReadOnlyVerificationPolicy readOnlyVerificationPolicy;
+    private final PartyApplicationQueryService queryService;
+    private final PartyApplicationLifecycleService lifecycleService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -76,6 +65,77 @@ public class PartyApplicationService {
 
     @Value("${mate.auth.require-social-verification:true}")
     private boolean requireSocialVerification;
+
+    public PartyApplicationService(
+            PartyApplicationRepository applicationRepository,
+            PartyRepository partyRepository,
+            PaymentIntentRepository paymentIntentRepository,
+            PartyReviewRepository partyReviewRepository,
+            PartyService partyService,
+            NotificationService notificationService,
+            UserService userService,
+            TicketVerificationTokenStore ticketVerificationTokenStore,
+            PaymentTransactionService paymentTransactionService,
+            MatePaymentModeService matePaymentModeService,
+            ReadOnlyVerificationPolicy readOnlyVerificationPolicy) {
+        this(applicationRepository,
+                partyRepository,
+                paymentIntentRepository,
+                partyReviewRepository,
+                partyService,
+                notificationService,
+                userService,
+                ticketVerificationTokenStore,
+                paymentTransactionService,
+                matePaymentModeService,
+                readOnlyVerificationPolicy,
+                null,
+                null);
+    }
+
+    @Autowired
+    public PartyApplicationService(
+            PartyApplicationRepository applicationRepository,
+            PartyRepository partyRepository,
+            PaymentIntentRepository paymentIntentRepository,
+            PartyReviewRepository partyReviewRepository,
+            PartyService partyService,
+            NotificationService notificationService,
+            UserService userService,
+            TicketVerificationTokenStore ticketVerificationTokenStore,
+            PaymentTransactionService paymentTransactionService,
+            MatePaymentModeService matePaymentModeService,
+            ReadOnlyVerificationPolicy readOnlyVerificationPolicy,
+            @Nullable PartyApplicationQueryService queryService,
+            @Nullable PartyApplicationLifecycleService lifecycleService) {
+        this.applicationRepository = applicationRepository;
+        this.partyRepository = partyRepository;
+        this.paymentIntentRepository = paymentIntentRepository;
+        this.partyReviewRepository = partyReviewRepository;
+        this.partyService = partyService;
+        this.notificationService = notificationService;
+        this.userService = userService;
+        this.ticketVerificationTokenStore = ticketVerificationTokenStore;
+        this.matePaymentModeService = matePaymentModeService;
+        this.readOnlyVerificationPolicy = readOnlyVerificationPolicy;
+        this.queryService = queryService != null
+                ? queryService
+                : new PartyApplicationQueryService(
+                        applicationRepository,
+                        partyRepository,
+                        userService,
+                        paymentTransactionService);
+        this.lifecycleService = lifecycleService != null
+                ? lifecycleService
+                : new PartyApplicationLifecycleService(
+                        applicationRepository,
+                        partyRepository,
+                        paymentIntentRepository,
+                        partyService,
+                        notificationService,
+                        userService,
+                        paymentTransactionService);
+    }
 
     /**
      * 신청 생성 (Principal 기반 legacy adapter)
@@ -122,7 +182,7 @@ public class PartyApplicationService {
 
             PartyApplication savedApplication = Objects.requireNonNull(applicationRepository.saveAndFlush(application));
             notifyHostOnApplicationSafely(context.party(), context.applicantName(), savedApplication.getPartyId());
-            return toResponse(savedApplication);
+            return queryService.toResponse(savedApplication);
         } catch (RuntimeException e) {
             log.error("[Application] createApplication failed: partyId={}, userId={}, paymentType={}",
                     request.getPartyId(),
@@ -245,7 +305,7 @@ public class PartyApplicationService {
         PartyApplication applicantIdExisting = resolveExistingPaymentApplication(orderId, paymentKey, applicantId);
         if (applicantIdExisting != null) {
             return new PaymentCreationResult(
-                    toResponse(applicantIdExisting),
+                    queryService.toResponse(applicantIdExisting),
                     false);
         }
 
@@ -258,7 +318,7 @@ public class PartyApplicationService {
                 context.applicantId());
         if (contextExisting != null) {
             return new PaymentCreationResult(
-                    toResponse(contextExisting),
+                    queryService.toResponse(contextExisting),
                     false);
         }
 
@@ -293,14 +353,14 @@ public class PartyApplicationService {
         PartyApplication savedApplication = Objects.requireNonNull(applicationRepository.save(application));
         notifyHostOnApplicationSafely(context.party(), context.applicantName(), savedApplication.getPartyId());
         return new PaymentCreationResult(
-                toResponse(savedApplication),
+                queryService.toResponse(savedApplication),
                 true);
     }
 
     // 파티별 신청 목록 조회
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Principal principal) {
-        return getApplicationsByPartyId(partyId, resolveUserId(principal), defaultApplicationPageable());
+        return getApplicationsByPartyId(partyId, resolveUserId(principal), queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
@@ -310,17 +370,12 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Long userId) {
-        return getApplicationsByPartyId(partyId, userId, defaultApplicationPageable());
+        return getApplicationsByPartyId(partyId, userId, queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApplicationsByPartyId(Long partyId, Long userId, Pageable pageable) {
-        Long requesterId = requireUserId(userId);
-        Party party = requireHostedParty(partyId, requesterId);
-
-        Page<PartyApplication> applications = applicationRepository.findByPartyId(
-                party.getId(), requireBoundedPageable(pageable));
-        return toPageResponse(applications, true);
+        return queryService.getApplicationsByPartyId(partyId, requireUserId(userId), pageable);
     }
 
     // 특정 파티에 대한 내 신청 단건 조회
@@ -331,25 +386,13 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.Response getMyApplicationByPartyId(Long partyId, Long userId) {
-        Long applicantId = requireUserId(userId);
-        PartyApplicationDTO.Response response = applicationRepository.findByPartyIdAndApplicantId(partyId, applicantId)
-                .map(this::toResponse)
-                .orElse(null);
-        paymentTransactionService.enrichResponse(response);
-        return response;
-    }
-
-    // 신청자별 신청 목록 조회
-    @Transactional(readOnly = true)
-    private PartyApplicationDTO.PageResponse getApplicationsByApplicantId(Long applicantId, Pageable pageable) {
-        return toPageResponse(applicationRepository.findByApplicantId(
-                applicantId, requireBoundedPageable(pageable)), false);
+        return queryService.getMyApplicationByPartyId(partyId, requireUserId(userId));
     }
 
     // 내 신청 목록 조회 (Principal 기반)
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getMyApplications(Principal principal) {
-        return getMyApplications(resolveUserId(principal), defaultApplicationPageable());
+        return getMyApplications(resolveUserId(principal), queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
@@ -359,18 +402,18 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getMyApplications(Long userId) {
-        return getMyApplications(userId, defaultApplicationPageable());
+        return getMyApplications(userId, queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getMyApplications(Long userId, Pageable pageable) {
-        return getApplicationsByApplicantId(requireUserId(userId), pageable);
+        return queryService.getApplicationsByApplicantId(requireUserId(userId), pageable);
     }
 
     // 대기중인 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Principal principal) {
-        return getPendingApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
+        return getPendingApplications(partyId, resolveUserId(principal), queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
@@ -380,20 +423,18 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Long userId) {
-        return getPendingApplications(partyId, userId, defaultApplicationPageable());
+        return getPendingApplications(partyId, userId, queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getPendingApplications(Long partyId, Long userId, Pageable pageable) {
-        Party party = requireHostedParty(partyId, requireUserId(userId));
-        return toPageResponse(applicationRepository.findByPartyIdAndIsApprovedFalseAndIsRejectedFalse(
-                party.getId(), requireBoundedPageable(pageable)), false);
+        return queryService.getPendingApplications(partyId, requireUserId(userId), pageable);
     }
 
     // 승인된 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Principal principal) {
-        return getApprovedApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
+        return getApprovedApplications(partyId, resolveUserId(principal), queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
@@ -403,20 +444,18 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Long userId) {
-        return getApprovedApplications(partyId, userId, defaultApplicationPageable());
+        return getApprovedApplications(partyId, userId, queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getApprovedApplications(Long partyId, Long userId, Pageable pageable) {
-        Party party = requireHostedParty(partyId, requireUserId(userId));
-        return toPageResponse(applicationRepository.findByPartyIdAndIsApprovedTrue(
-                party.getId(), requireBoundedPageable(pageable)), false);
+        return queryService.getApprovedApplications(partyId, requireUserId(userId), pageable);
     }
 
     // 거절된 신청 목록 조회 (호스트 전용)
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Principal principal) {
-        return getRejectedApplications(partyId, resolveUserId(principal), defaultApplicationPageable());
+        return getRejectedApplications(partyId, resolveUserId(principal), queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
@@ -426,14 +465,12 @@ public class PartyApplicationService {
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Long userId) {
-        return getRejectedApplications(partyId, userId, defaultApplicationPageable());
+        return getRejectedApplications(partyId, userId, queryService.defaultApplicationPageable());
     }
 
     @Transactional(readOnly = true)
     public PartyApplicationDTO.PageResponse getRejectedApplications(Long partyId, Long userId, Pageable pageable) {
-        Party party = requireHostedParty(partyId, requireUserId(userId));
-        return toPageResponse(applicationRepository.findByPartyIdAndIsRejectedTrue(
-                party.getId(), requireBoundedPageable(pageable)), false);
+        return queryService.getRejectedApplications(partyId, requireUserId(userId), pageable);
     }
 
     // 신청 승인
@@ -446,54 +483,7 @@ public class PartyApplicationService {
     @Transactional
     public PartyApplicationDTO.Response approveApplication(Long applicationId, Long userId) {
         readOnlyVerificationPolicy.requireWritable();
-        Long hostId = requireUserId(userId);
-        PartyApplication observed = requireHostedApplication(applicationId, hostId);
-        UserEntity applicant = userService.findUserByIdForUpdate(observed.getApplicantId());
-        LockedApplicationContext context = requireHostedApplicationForUpdate(applicationId, hostId);
-        PartyApplication application = context.application();
-        if (!Objects.equals(observed.getApplicantId(), application.getApplicantId())) {
-            throw new PartyApplicationNotFoundException(applicationId);
-        }
-        Party lockedParty = partyRepository.findById(application.getPartyId())
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-
-        if (lockedParty.getStatus() != Party.PartyStatus.PENDING
-                && lockedParty.getStatus() != Party.PartyStatus.SELLING) {
-            throw new InvalidApplicationStatusException("모집 중인 파티의 신청만 승인할 수 있습니다.");
-        }
-
-        if (!applicant.isEnabled() || applicant.isPendingDeletion()) {
-            throw new InvalidApplicationStatusException("탈퇴 예정이거나 비활성화된 사용자의 신청은 승인할 수 없습니다.");
-        }
-
-        if (application.getIsApproved()) {
-            throw new InvalidApplicationStatusException("이미 승인된 신청입니다.");
-        }
-
-        if (application.getIsRejected()) {
-            throw new InvalidApplicationStatusException("거절된 신청은 승인할 수 없습니다.");
-        }
-
-        application.setIsApproved(true);
-        application.setApprovedAt(Instant.now());
-
-        // 파티 참여 인원 증가
-        partyService.incrementParticipants(application.getPartyId());
-
-        PartyApplication savedApplication = applicationRepository.save(application);
-        paymentTransactionService.requestSettlementOnApproval(savedApplication);
-
-        // 신청자에게 알림 발송
-        notificationService.createNotification(
-                application.getApplicantId(),
-                Notification.NotificationType.APPLICATION_APPROVED,
-                "참여 승인 완료",
-                "파티 참여 신청이 승인되었습니다!",
-                application.getPartyId());
-
-        PartyApplicationDTO.Response response = toResponse(savedApplication);
-        paymentTransactionService.enrichResponse(response);
-        return response;
+        return lifecycleService.approveApplication(applicationId, requireUserId(userId), entityManager);
     }
 
     // 신청 거절
@@ -506,47 +496,7 @@ public class PartyApplicationService {
     @Transactional
     public PartyApplicationDTO.Response rejectApplication(Long applicationId, Long userId) {
         readOnlyVerificationPolicy.requireWritable();
-        Long hostId = requireUserId(userId);
-        LockedApplicationContext context = requireHostedApplicationForUpdate(applicationId, hostId);
-        PartyApplication application = context.application();
-
-        if (application.getIsApproved()) {
-            throw new InvalidApplicationStatusException("승인된 신청은 거절할 수 없습니다.");
-        }
-
-        if (application.getIsRejected()) {
-            throw new InvalidApplicationStatusException("이미 거절된 신청입니다.");
-        }
-
-        if (Boolean.TRUE.equals(application.getIsPaid())) {
-            PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService.processCancellation(
-                    application,
-                    PartyApplicationDTO.CancelRequest.builder()
-                            .cancelReasonType(CancelReasonType.SELLER_CHANGED_MIND)
-                            .cancelMemo("호스트 신청 거절")
-                            .build());
-            if (cancelResponse == null || cancelResponse.getPaymentStatus() != PaymentStatus.CANCELED) {
-                throw new InvalidApplicationStatusException("환불 완료를 확인할 수 없어 신청을 거절하지 않았습니다.");
-            }
-            markIntentCanceled(context.paymentIntent());
-            application.setIsPaid(false);
-        }
-
-        application.setIsRejected(true);
-        application.setRejectedAt(Instant.now());
-
-        PartyApplication savedApplication = applicationRepository.save(application);
-        // 신청자에게 알림 발송
-        notificationService.createNotification(
-                application.getApplicantId(),
-                Notification.NotificationType.APPLICATION_REJECTED,
-                "참여 신청 거절",
-                "파티 참여 신청이 거절되었습니다.",
-                application.getPartyId());
-
-        PartyApplicationDTO.Response response = toResponse(savedApplication);
-        paymentTransactionService.enrichResponse(response);
-        return response;
+        return lifecycleService.rejectApplication(applicationId, requireUserId(userId), entityManager);
     }
 
     // 신청 취소 (신청자가 취소) — Principal 기반
@@ -579,188 +529,13 @@ public class PartyApplicationService {
             Long userId,
             PartyApplicationDTO.CancelRequest cancelRequest) {
         readOnlyVerificationPolicy.requireWritable();
-        Long applicantId = requireUserId(userId);
-        LockedApplicationContext context = requireApplicantApplicationForUpdate(applicationId, applicantId);
-        PartyApplication application = context.application();
-        PartyApplicationDTO.CancelRequest applicantCancelRequest = sanitizeApplicantCancelRequest(cancelRequest);
-
-        // 거절된 신청은 취소 불필요
-        if (application.getIsRejected()) {
-            throw new InvalidApplicationStatusException("이미 거절된 신청입니다.");
-        }
-
-        Party party = partyRepository.findById(java.util.Objects.requireNonNull(application.getPartyId()))
-                .orElseThrow(() -> new PartyNotFoundException(application.getPartyId()));
-        boolean verifiedCancellationAlreadyPersisted = Boolean.TRUE.equals(application.getIsPaid())
-                && paymentTransactionService.isVerifiedCancellationFor(application);
-
-        // 승인 전: 자유롭게 취소 가능
-        if (!application.getIsApproved()) {
-            PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService
-                    .processCancellation(application, applicantCancelRequest);
-            requireCompletedPaidCancellation(application, cancelResponse);
-            markIntentCanceled(context.paymentIntent());
-            applicationRepository.delete(application);
-            return Objects.requireNonNull(cancelResponse);
-        }
-
-        // 승인 후: 경기 D-1까지만 취소 가능
-        LocalDate today = LocalDate.now();
-        long daysUntilGame = ChronoUnit.DAYS.between(today, party.getGameDate());
-
-        if (daysUntilGame < 1 && !verifiedCancellationAlreadyPersisted) {
-            throw new InvalidApplicationStatusException("경기 하루 전부터는 취소할 수 없습니다.");
-        }
-
-        // 체크인 이후에는 취소 불가
-        if (!verifiedCancellationAlreadyPersisted && (party.getStatus() == Party.PartyStatus.CHECKED_IN ||
-                party.getStatus() == Party.PartyStatus.COMPLETED)) {
-            throw new InvalidApplicationStatusException("체크인 이후에는 참여를 취소할 수 없습니다.");
-        }
-
-        PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService.processCancellation(
-                application,
-                applicantCancelRequest);
-        requireCompletedPaidCancellation(application, cancelResponse);
-        markIntentCanceled(context.paymentIntent());
-
-        // 승인된 신청 취소 시 참여 인원 감소
-        partyService.decrementParticipants(application.getPartyId());
-
-        // 신청 삭제
-        applicationRepository.delete(application);
-        return Objects.requireNonNull(cancelResponse);
-    }
-
-    private PartyApplicationDTO.CancelRequest sanitizeApplicantCancelRequest(
-            PartyApplicationDTO.CancelRequest request) {
-        return PartyApplicationDTO.CancelRequest.builder()
-                .cancelReasonType(CancelReasonType.BUYER_CHANGED_MIND)
-                .cancelMemo(request != null ? request.getCancelMemo() : null)
-                .build();
+        return lifecycleService.cancelApplication(
+                applicationId, requireUserId(userId), cancelRequest, entityManager);
     }
 
     @Transactional(readOnly = true)
     public PartyApplication getApplicationEntity(Long applicationId) {
-        // Trusted internal use only. User-facing flows must use owner-scoped helpers.
-        return Objects.requireNonNull(applicationRepository.findById(java.util.Objects.requireNonNull(applicationId))
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId)));
-    }
-
-    private Party requireHostedParty(Long partyId, Long hostId) {
-        return partyRepository.findByIdAndHostId(java.util.Objects.requireNonNull(partyId), hostId)
-                .orElseThrow(() -> new PartyNotFoundException(partyId));
-    }
-
-    private PartyApplication requireHostedApplication(Long applicationId, Long hostId) {
-        return applicationRepository.findByIdAndPartyHostId(java.util.Objects.requireNonNull(applicationId), hostId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-    }
-
-    private LockedApplicationContext requireHostedApplicationForUpdate(Long applicationId, Long hostId) {
-        Long requiredApplicationId = java.util.Objects.requireNonNull(applicationId);
-        PartyApplication candidate = applicationRepository.findByIdAndPartyHostId(requiredApplicationId, hostId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-        Long partyId = java.util.Objects.requireNonNull(candidate.getPartyId());
-        PaymentIntent paymentIntent = lockLinkedIntent(candidate);
-
-        partyRepository.findByIdForUpdate(partyId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-
-        PartyApplication locked = applicationRepository.findByIdAndPartyHostIdForUpdate(requiredApplicationId, hostId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-        entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
-        if (!partyId.equals(locked.getPartyId())) {
-            throw new PartyApplicationNotFoundException(applicationId);
-        }
-        requireApplicationIdentityUnchanged(candidate, locked, applicationId);
-        return new LockedApplicationContext(locked, paymentIntent);
-    }
-
-    private PartyApplication requireApplicantApplication(Long applicationId, Long applicantId) {
-        return applicationRepository.findByIdAndApplicantId(java.util.Objects.requireNonNull(applicationId), applicantId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-    }
-
-    private LockedApplicationContext requireApplicantApplicationForUpdate(Long applicationId, Long applicantId) {
-        Long requiredApplicationId = java.util.Objects.requireNonNull(applicationId);
-        PartyApplication candidate = applicationRepository.findByIdAndApplicantId(requiredApplicationId, applicantId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-        Long partyId = java.util.Objects.requireNonNull(candidate.getPartyId());
-        PaymentIntent paymentIntent = lockLinkedIntent(candidate);
-
-        partyRepository.findByIdForUpdate(partyId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-
-        PartyApplication locked = applicationRepository.findByIdAndApplicantIdForUpdate(
-                        requiredApplicationId, applicantId)
-                .orElseThrow(() -> new PartyApplicationNotFoundException(applicationId));
-        entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
-        if (!partyId.equals(locked.getPartyId())) {
-            throw new PartyApplicationNotFoundException(applicationId);
-        }
-        requireApplicationIdentityUnchanged(candidate, locked, applicationId);
-        return new LockedApplicationContext(locked, paymentIntent);
-    }
-
-    private PaymentIntent lockLinkedIntent(PartyApplication application) {
-        String orderId = application.getOrderId();
-        if (orderId == null || orderId.isBlank()) {
-            return null;
-        }
-        PaymentIntent observed = paymentIntentRepository.findByOrderId(orderId).orElse(null);
-        if (observed == null) {
-            return null;
-        }
-        if (!Objects.equals(observed.getApplicantId(), application.getApplicantId())
-                || !Objects.equals(observed.getPartyId(), application.getPartyId())) {
-            throw new InvalidApplicationStatusException("결제 요청과 신청 소유자가 일치하지 않습니다.");
-        }
-        PaymentIntent locked = paymentIntentRepository
-                .findByOrderIdAndApplicantIdForUpdate(orderId, application.getApplicantId())
-                .orElseThrow(() -> new InvalidApplicationStatusException("연결된 결제 요청을 잠글 수 없습니다."));
-        entityManager.refresh(locked, LockModeType.PESSIMISTIC_WRITE);
-        if (!Objects.equals(locked.getApplicantId(), application.getApplicantId())
-                || !Objects.equals(locked.getPartyId(), application.getPartyId())
-                || !Objects.equals(locked.getOrderId(), orderId)) {
-            throw new InvalidApplicationStatusException("결제 요청과 신청 정보가 일치하지 않습니다.");
-        }
-        if (Boolean.TRUE.equals(application.getIsPaid())
-                && (!Objects.equals(locked.getPaymentKey(), application.getPaymentKey())
-                        || !Objects.equals(locked.getExpectedAmount(), application.getDepositAmount()))) {
-            throw new InvalidApplicationStatusException("결제 금액 또는 결제 키가 신청 정보와 일치하지 않습니다.");
-        }
-        return locked;
-    }
-
-    private void requireApplicationIdentityUnchanged(
-            PartyApplication candidate,
-            PartyApplication locked,
-            Long applicationId) {
-        if (!Objects.equals(candidate.getPartyId(), locked.getPartyId())
-                || !Objects.equals(candidate.getApplicantId(), locked.getApplicantId())
-                || !Objects.equals(candidate.getOrderId(), locked.getOrderId())
-                || !Objects.equals(candidate.getPaymentKey(), locked.getPaymentKey())) {
-            throw new PartyApplicationNotFoundException(applicationId);
-        }
-    }
-
-    private void requireCompletedPaidCancellation(
-            PartyApplication application,
-            PartyApplicationDTO.CancelResponse response) {
-        if (Boolean.TRUE.equals(application.getIsPaid())
-                && (response == null || response.getPaymentStatus() != PaymentStatus.CANCELED)) {
-            throw new InvalidApplicationStatusException("환불 완료를 확인할 수 없어 신청을 취소하지 않았습니다.");
-        }
-    }
-
-    private void markIntentCanceled(PaymentIntent paymentIntent) {
-        if (paymentIntent == null) {
-            return;
-        }
-        paymentIntent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-        paymentIntent.setCanceledAt(Instant.now());
-        paymentIntentRepository.save(paymentIntent);
+        return queryService.getApplicationEntity(applicationId);
     }
 
     private ApplicationCreationContext prepareCreationContext(
@@ -770,7 +545,7 @@ public class PartyApplicationService {
         requireUserId(applicantId);
         MateContentPolicyValidator.validateApplicationMessage(request.getMessage());
 
-        Long partyId = java.util.Objects.requireNonNull(request.getPartyId());
+        Long partyId = Objects.requireNonNull(request.getPartyId());
         Party party = partyRepository.findByIdForUpdate(partyId)
                 .orElseThrow(() -> new PartyNotFoundException(partyId));
         validatePartyStatusForApplication(party, request.getPaymentType(), confirmedPaymentType);
@@ -1006,58 +781,6 @@ public class PartyApplicationService {
         return userId;
     }
 
-    private PartyApplicationDTO.Response toResponse(PartyApplication application) {
-        PartyApplicationDTO.Response response = Objects.requireNonNull(PartyApplicationDTO.Response.from(application));
-        if (application.getApplicantId() != null) {
-            response.setApplicantHandle(resolveUserHandle(application.getApplicantId()));
-        }
-        return response;
-    }
-
-    private Pageable defaultApplicationPageable() {
-        return PageRequest.of(0, 30, Sort.by(Sort.Order.desc("id")));
-    }
-
-    private Pageable requireBoundedPageable(Pageable pageable) {
-        if (pageable == null || pageable.isUnpaged()
-                || pageable.getPageNumber() < 0
-                || pageable.getPageSize() < 1
-                || pageable.getPageSize() > 100) {
-            throw new BadRequestBusinessException("INVALID_APPLICATION_PAGE", "page는 0 이상, size는 1~100 범위여야 합니다.");
-        }
-        return PageRequest.of(
-                pageable.getPageNumber(),
-                pageable.getPageSize(),
-                Sort.by(Sort.Order.desc("id")));
-    }
-
-    private PartyApplicationDTO.PageResponse toPageResponse(
-            Page<PartyApplication> applicationPage,
-            boolean enrichPayments) {
-        List<PartyApplicationDTO.Response> responses = applicationPage.getContent().stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
-        if (enrichPayments) {
-            paymentTransactionService.enrichResponses(responses);
-        }
-        return PartyApplicationDTO.PageResponse.builder()
-                .content(responses)
-                .number(applicationPage.getNumber())
-                .size(applicationPage.getSize())
-                .totalElements(applicationPage.getTotalElements())
-                .totalPages(applicationPage.getTotalPages())
-                .last(applicationPage.isLast())
-                .build();
-    }
-
-    private String resolveUserHandle(Long userId) {
-        if (userId == null) {
-            return null;
-        }
-        return userService.findUserById(userId).getHandle();
-    }
-
-    // Verify that ticket information matches the party's game details
     /**
      * 서버 사이드 배지 결정.
      * - 티켓 인증 성공 → VERIFIED

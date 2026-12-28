@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **282**
-Operations: **307**
+Paths: **296**
+Operations: **321**
 
 ## account-security-controller
 
@@ -970,10 +970,66 @@ OK
 Media type: `*/*`
 Schema: [ApiResponseStoredChatMessage](openapi-schemas.md#apiresponsestoredchatmessage)
 
+## ai-moderation-proxy-controller
+
+### POST `/api/ai/moderation/safety-check`
+- Operation ID: `checkCheerSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/moderation/triage`
+- Operation ID: `triageReportSafety`
+- Tags: `ai-moderation-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **no**
+
+Media type: `application/json`
+Schema: [AiModerationSafetyCheckRequest](openapi-schemas.md#aimoderationsafetycheckrequest)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
 ## ai-proxy-controller
 
 ### POST `/api/ai/chat/completion`
 - Operation ID: `chatCompletion`
+- Tags: `ai-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: `string`
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
+
+### POST `/api/ai/chat/feedback`
+- Operation ID: `chatFeedback`
 - Tags: `ai-proxy-controller`
 - Security: Not specified in OpenAPI
 - Deprecated: no
@@ -1172,6 +1228,25 @@ OK
 
 Media type: `*/*`
 Schema: `string (byte)`
+
+## application-cancel-preview-controller
+
+### GET `/api/applications/{applicationId}/cancel-preview`
+- Operation ID: `previewCancellation`
+- Tags: `application-cancel-preview-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `applicationId` | path | yes | `integer (int64)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [MateApplicationCancelPreviewResponse](openapi-schemas.md#mateapplicationcancelpreviewresponse)
 
 ## block-controller
 
@@ -1486,6 +1561,25 @@ OK
 Media type: `*/*`
 Schema: `{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}`
 
+## cheer-battle-recap-controller
+
+### GET `/api/cheer/battle/recap`
+- Operation ID: `getBattleRecap`
+- Tags: `cheer-battle-recap-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [CheerBattleRecapDto](openapi-schemas.md#cheerbattlerecapdto)
+
 ## client-error-admin-controller
 
 ### GET `/api/admin/client-errors/dashboard`
@@ -1785,6 +1879,20 @@ OK
 Media type: `*/*`
 Schema: `object`
 
+## diary-season-report-controller
+
+### GET `/api/diary/season-report`
+- Operation ID: `getSeasonReport`
+- Tags: `diary-season-report-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [DiarySeasonReportDto](openapi-schemas.md#diaryseasonreportdto)
+
 ## dm-controller
 
 ### POST `/api/dm/messages`
@@ -1868,6 +1976,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseListDmMessageResponse](openapi-schemas.md#apiresponselistdmmessageresponse)
+
+## dm-unread-summary-controller
+
+### GET `/api/dm/unread-summary`
+- Operation ID: `getUnreadSummary`
+- Tags: `dm-unread-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseDmUnreadSummaryDto](openapi-schemas.md#apiresponsedmunreadsummarydto)
 
 ## follow-controller
 
@@ -2131,6 +2253,25 @@ OK
 
 Media type: `*/*`
 Schema: [HomeWidgetsResponseDto](openapi-schemas.md#homewidgetsresponsedto)
+
+## home-favorite-team-focus-controller
+
+### GET `/api/home/favorite-team-focus`
+- Operation ID: `getFavoriteTeamFocus`
+- Tags: `home-favorite-team-focus-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `date` | query | no | `string (date)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseHomeFavoriteTeamFocusDto](openapi-schemas.md#apiresponsehomefavoriteteamfocusdto)
 
 ## home-page-controller
 
@@ -2593,6 +2734,20 @@ OK
 Media type: `*/*`
 Schema: [ApiResponseVoid](openapi-schemas.md#apiresponsevoid)
 
+## notification-category-summary-controller
+
+### GET `/api/notifications/my/category-summary`
+- Operation ID: `getMyCategorySummary`
+- Tags: `notification-category-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [NotificationCategorySummaryDto](openapi-schemas.md#notificationcategorysummarydto)
+
 ## notification-controller
 
 ### POST `/api/notifications/mark-all-read`
@@ -2890,6 +3045,25 @@ Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
 
 Media type: `application/json;charset=UTF-8`
 Schema: [ApiResponseMapStringLong](openapi-schemas.md#apiresponsemapstringlong)
+
+## offseason-team-summary-controller
+
+### GET `/api/kbo/offseason/team-summary`
+- Operation ID: `getTeamSummary`
+- Tags: `offseason-team-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `team` | query | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [OffseasonTeamSummaryDto](openapi-schemas.md#offseasonteamsummarydto)
 
 ## party-application-controller
 
@@ -3384,6 +3558,44 @@ OK
 Media type: `*/*`
 Schema: [ApiResponseProfileImageDto](openapi-schemas.md#apiresponseprofileimagedto)
 
+## public-profile-activity-summary-controller
+
+### GET `/api/users/profile/{handle}/activity-summary`
+- Operation ID: `getPublicActivitySummary`
+- Tags: `public-profile-activity-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `handle` | path | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponsePublicProfileActivitySummaryDto](openapi-schemas.md#apiresponsepublicprofileactivitysummarydto)
+
+## ranking-prediction-accuracy-controller
+
+### GET `/api/predictions/ranking/accuracy`
+- Operation ID: `getMyAccuracyComparison`
+- Tags: `ranking-prediction-accuracy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `seasonYear` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseRankingPredictionAccuracyDto](openapi-schemas.md#apiresponserankingpredictionaccuracydto)
+
 ## ranking-prediction-controller
 
 ### GET `/api/predictions/ranking`
@@ -3863,6 +4075,25 @@ Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
 Media type: `application/json;charset=UTF-8`
 Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
 
+## streak-defense-controller
+
+### GET `/api/leaderboard/me/streak-defense`
+- Operation ID: `getMyStreakDefense`
+- Tags: `streak-defense-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `gameId` | query | no | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [StreakDefenseSummaryDto](openapi-schemas.md#streakdefensesummarydto)
+
 ## team-controller
 
 ### GET `/api/teams`
@@ -4197,6 +4428,26 @@ OK
 
 Media type: `*/*`
 Schema: [TeamHistoryEntity](openapi-schemas.md#teamhistoryentity)
+
+## team-recommendation-favorite-controller
+
+### POST `/api/quiz/apply-favorite-team`
+- Operation ID: `applyFavoriteTeam`
+- Tags: `team-recommendation-favorite-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Request body
+Required: **yes**
+
+Media type: `application/json`
+Schema: [TeamRecommendationFavoriteRequestDto](openapi-schemas.md#teamrecommendationfavoriterequestdto)
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseTeamRecommendationFavoriteResponseDto](openapi-schemas.md#apiresponseteamrecommendationfavoriteresponsedto)
 
 ## team-recommendation-test-controller
 

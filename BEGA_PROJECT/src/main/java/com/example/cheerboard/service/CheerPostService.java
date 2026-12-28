@@ -1,7 +1,6 @@
 package com.example.cheerboard.service;
 
 import com.example.cheerboard.domain.CheerPost;
-import com.example.cheerboard.domain.CheerPostRepost;
 import com.example.cheerboard.domain.PostType;
 import com.example.cheerboard.dto.CreatePostReq;
 import com.example.cheerboard.dto.PostDetailRes;
@@ -19,9 +18,6 @@ import com.example.auth.entity.UserEntity;
 import com.example.auth.repository.UserRepository;
 import com.example.auth.service.BlockService;
 import com.example.auth.service.FollowService;
-import com.example.common.exception.RepostNotAllowedException;
-import com.example.common.exception.RepostSelfNotAllowedException;
-import com.example.common.exception.RepostTargetNotFoundException;
 import com.example.common.exception.BadRequestBusinessException;
 import com.example.common.service.AIModerationService;
 import com.example.kbo.repository.TeamRepository;
@@ -32,9 +28,8 @@ import com.example.media.service.MediaLinkService;
 import com.example.media.service.CheerMediaPurgeReservation;
 import com.example.notification.service.NotificationService;
 import jakarta.persistence.EntityManager;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,26 +47,9 @@ import java.util.Optional;
 import java.util.function.Consumer;
 
 import static com.example.cheerboard.service.CheerServiceConstants.GLOBAL_TEAM_ID;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_CANCEL_NOT_ALLOWED_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_CANCEL_NOT_ALLOWED_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_ALLOWED_BLOCKED_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_ALLOWED_PRIVATE_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_ALLOWED_BLOCKED_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_ALLOWED_PRIVATE_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_ALLOWED_SELF_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_A_REPOST_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_NOT_A_REPOST_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_QUOTE_NOT_ALLOWED_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_QUOTE_NOT_ALLOWED_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_CYCLE_DETECTED_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_CYCLE_DETECTED_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_TARGET_NOT_FOUND_ERROR;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_TARGET_NOT_FOUND_CODE;
-import static com.example.cheerboard.service.CheerServiceConstants.REPOST_SELF_NOT_ALLOWED_CODE;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class CheerPostService {
 
     private final CheerPostRepo postRepo;
@@ -94,6 +72,125 @@ public class CheerPostService {
     private final CheerLinkedPostService linkedPostService;
     private final CheerPostTransactionBoundary transactionBoundary;
     private final CheerMediaPurgeReservation mediaPurgeReservation;
+    private final CheerPostDeletionService deletionService;
+    private final CheerPostRepostService repostService;
+
+    public CheerPostService(
+            CheerPostRepo postRepo,
+            CheerPostRepostRepo repostRepo,
+            TeamRepository teamRepo,
+            UserRepository userRepo,
+            NotificationService notificationService,
+            ImageService imageService,
+            PostImageRepository postImageRepository,
+            FollowService followService,
+            BlockService blockService,
+            PermissionValidator permissionValidator,
+            PostDtoMapper postDtoMapper,
+            AIModerationService moderationService,
+            RedisPostService redisPostService,
+            PopularFeedScoringService popularFeedScoringService,
+            EntityManager entityManager,
+            MediaLinkService mediaLinkService,
+            StorageConfig storageConfig,
+            CheerLinkedPostService linkedPostService,
+            CheerPostTransactionBoundary transactionBoundary,
+            CheerMediaPurgeReservation mediaPurgeReservation) {
+        this(
+                postRepo,
+                repostRepo,
+                teamRepo,
+                userRepo,
+                notificationService,
+                imageService,
+                postImageRepository,
+                followService,
+                blockService,
+                permissionValidator,
+                postDtoMapper,
+                moderationService,
+                redisPostService,
+                popularFeedScoringService,
+                entityManager,
+                mediaLinkService,
+                storageConfig,
+                linkedPostService,
+                transactionBoundary,
+                mediaPurgeReservation,
+                null,
+                null);
+    }
+
+    @Autowired
+    public CheerPostService(
+            CheerPostRepo postRepo,
+            CheerPostRepostRepo repostRepo,
+            TeamRepository teamRepo,
+            UserRepository userRepo,
+            NotificationService notificationService,
+            ImageService imageService,
+            PostImageRepository postImageRepository,
+            FollowService followService,
+            BlockService blockService,
+            PermissionValidator permissionValidator,
+            PostDtoMapper postDtoMapper,
+            AIModerationService moderationService,
+            RedisPostService redisPostService,
+            PopularFeedScoringService popularFeedScoringService,
+            EntityManager entityManager,
+            MediaLinkService mediaLinkService,
+            StorageConfig storageConfig,
+            CheerLinkedPostService linkedPostService,
+            CheerPostTransactionBoundary transactionBoundary,
+            CheerMediaPurgeReservation mediaPurgeReservation,
+            CheerPostDeletionService deletionService,
+            CheerPostRepostService repostService) {
+        this.postRepo = postRepo;
+        this.repostRepo = repostRepo;
+        this.teamRepo = teamRepo;
+        this.userRepo = userRepo;
+        this.notificationService = notificationService;
+        this.imageService = imageService;
+        this.postImageRepository = postImageRepository;
+        this.followService = followService;
+        this.blockService = blockService;
+        this.permissionValidator = permissionValidator;
+        this.postDtoMapper = postDtoMapper;
+        this.moderationService = moderationService;
+        this.redisPostService = redisPostService;
+        this.popularFeedScoringService = popularFeedScoringService;
+        this.entityManager = entityManager;
+        this.mediaLinkService = mediaLinkService;
+        this.storageConfig = storageConfig;
+        this.linkedPostService = linkedPostService;
+        this.transactionBoundary = transactionBoundary;
+        this.mediaPurgeReservation = mediaPurgeReservation;
+        this.deletionService = deletionService != null
+                ? deletionService
+                : new CheerPostDeletionService(
+                        postRepo,
+                        repostRepo,
+                        userRepo,
+                        imageService,
+                        postImageRepository,
+                        permissionValidator,
+                        redisPostService,
+                        mediaLinkService,
+                        transactionBoundary,
+                        mediaPurgeReservation);
+        this.repostService = repostService != null
+                ? repostService
+                : new CheerPostRepostService(
+                        postRepo,
+                        repostRepo,
+                        userRepo,
+                        notificationService,
+                        blockService,
+                        moderationService,
+                        entityManager,
+                        transactionBoundary,
+                        this.deletionService);
+    }
 
     @Transactional
     public CheerPostCreationOutcome createPost(CreatePostReq req, UserEntity me) {
@@ -259,304 +356,32 @@ public class CheerPostService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deletePost(Long id, UserEntity me) {
-        Long postId = Objects.requireNonNull(id);
-        transactionBoundary.inWriteTransaction(() -> {
-            CheerPost post = findPostByIdForWrite(postId);
-            permissionValidator.validateOwnerOrAdmin(me, post.getAuthor(), "게시글 삭제");
-            markPostDeleted(post);
-            return null;
-        });
-        invalidateDeletedPostCaches(postId);
-        cleanupSoftDeletedPost(postId);
+        deletionService.deletePost(id, me, this::updateHotScore);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deletePostByAdmin(Long id, Consumer<CheerPost> auditAction) {
-        Long postId = Objects.requireNonNull(id);
-        transactionBoundary.inWriteTransaction(() -> {
-            CheerPost post = postRepo.findByIdForWrite(postId)
-                    .orElseThrow(() -> new IllegalArgumentException("게시글을 찾을 수 없습니다."));
-            markPostDeleted(post);
-            if (auditAction != null) {
-                auditAction.accept(post);
-            }
-            return null;
-        });
-        invalidateDeletedPostCaches(postId);
-        cleanupSoftDeletedPost(postId);
-    }
-
-    private void markPostDeleted(CheerPost post) {
-        Objects.requireNonNull(post.getId());
-        post.setDeleted(true);
-        postRepo.saveAndFlush(post);
-        if (post.isRepost()) {
-            releaseRepostCount(post);
-        }
-    }
-
-    /**
-     * A soft-deleted repost stops counting toward its original, so the count and the "reposted" tracking row
-     * drop in the same transaction as the soft delete. The later purge then only removes the row.
-     */
-    private void releaseRepostCount(CheerPost repost) {
-        // Read the original's id from the row instead of through the lazy association: a soft-deleted original is
-        // hidden by @SQLRestriction, and initializing the proxy would fail and roll back this delete.
-        Long originalId = postRepo.findRepostOfIdById(repost.getId()).orElse(null);
-        if (originalId == null) {
-            return;
-        }
-        if (repost.isSimpleRepost()) {
-            repostRepo.deleteByPostIdAndUserId(originalId, repost.getAuthor().getId());
-        }
-        postRepo.decrementRepostCount(originalId);
-        postRepo.findById(originalId).ifPresent(original -> {
-            original.setRepostCount(readRepostCount(originalId));
-            updateHotScore(original);
-        });
-    }
-
-    private void invalidateDeletedPostCaches(Long id) {
-        try {
-            redisPostService.cacheHotStatus(id, false);
-            redisPostService.removeFromHotList(id);
-        } catch (RuntimeException ex) {
-            log.warn("게시글 삭제 후 hot cache 무효화 실패. 스토리지 정리는 계속 진행합니다: postId={}", id, ex);
-        }
+        deletionService.deletePostByAdmin(id, auditAction, this::updateHotScore);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean cleanupSoftDeletedPost(Long postId) {
-        Long id = Objects.requireNonNull(postId);
-        String token = java.util.UUID.randomUUID().toString();
-        Integer claimed;
-        try {
-            claimed = transactionBoundary.inWriteTransaction(() -> {
-                Long authorId = postRepo.findPurgeAuthorId(id).orElse(null);
-                if (authorId == null) return 0;
-                java.util.Set<Long> ownerIds = new java.util.TreeSet<>(mediaPurgeReservation.ownerIds(id));
-                ownerIds.add(authorId);
-                for (Long ownerId : ownerIds) {
-                    if (userRepo.findByIdForWrite(ownerId).isEmpty()) {
-                        throw new IllegalStateException("Post media owner no longer exists");
-                    }
-                }
-                java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
-                int acquired = postRepo.claimPurge(id, token, now, now.plusMinutes(15));
-                if (acquired != 1) return 0;
-                if (!ownerIds.containsAll(mediaPurgeReservation.ownerIds(id))) {
-                    throw new IllegalStateException("Post media ownership changed during purge claim");
-                }
-                mediaPurgeReservation.reserve(id, postImageRepository.findByPostIdOrderByCreatedAtAsc(id).stream()
-                        .map(PostImage::getStoragePath).toList());
-                return 1;
-            });
-        } catch (RuntimeException ex) {
-            log.warn("게시글 정리 claim 실패. Soft Delete 상태를 유지하고 재시도합니다: postId={}", id, ex);
-            deferUnclaimedPurge(id);
-            return false;
-        }
-        if (claimed == null || claimed != 1) return false;
-        // Re-check report history before the irreversible storage delete. A report filed after the claim must keep
-        // its evidence media, so the storage objects are left alone.
-        Boolean evidenceIntact = transactionBoundary.inWriteTransaction(() ->
-                postRepo.lockClaimedPurge(id, token).isPresent() && !postRepo.existsReportByPostId(id));
-        if (!Boolean.TRUE.equals(evidenceIntact)) {
-            log.error("게시글 삭제 전 신고 이력 재확인 실패. 이미지 저장소를 건드리지 않습니다: postId={}", id);
-            releasePurgeForRetry(id, token);
-            return false;
-        }
-        boolean storageClean;
-        try {
-            storageClean = imageService.deleteImagesByPostId(id);
-        } catch (RuntimeException ex) {
-            log.error("게시글 이미지 정리 조회/삭제 실패. Soft Delete 및 이미지 경로를 보존하고 재시도합니다: postId={}", id, ex);
-            releasePurgeForRetry(id, token);
-            return false;
-        }
-        if (!storageClean) {
-            log.warn("게시글 삭제 중 일부 이미지 삭제 실패. Soft Delete 상태 유지 및 스케줄러 위임: postId={}", id);
-            releasePurgeForRetry(id, token);
-            return false;
-        }
-
-        try {
-            Boolean completed = transactionBoundary.inWriteTransaction(() -> {
-                if (postRepo.lockClaimedPurge(id, token).isEmpty()) return false;
-                mediaPurgeReservation.finish(id, postImageRepository.findByPostIdOrderByCreatedAtAsc(id).stream()
-                        .map(PostImage::getStoragePath).toList());
-                mediaLinkService.unlinkEntity(MediaDomain.CHEER, id);
-                postImageRepository.deleteByPostId(id);
-                // 0 rows: a report was filed after the claim, so the post must stay. Throwing rolls this transaction back.
-                if (postRepo.hardDeleteById(id) != 1) {
-                    throw new IllegalStateException("Post with report history cannot be hard deleted: postId=" + id);
-                }
-                return true;
-            });
-            return Boolean.TRUE.equals(completed);
-        } catch (RuntimeException ex) {
-            log.error("스토리지 정리 후 DB 삭제 트랜잭션 실패. 경로를 보존하고 스케줄러 재시도에 위임합니다: postId={}", id, ex);
-            releasePurgeForRetry(id, token);
-            return false;
-        }
-    }
-
-    private void deferUnclaimedPurge(Long id) {
-        try {
-            transactionBoundary.inWriteTransaction(() -> {
-                java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
-                return postRepo.deferUnclaimedPurge(id, now, now.plusMinutes(10));
-            });
-        } catch (RuntimeException ex) {
-            log.warn("게시글 정리 실패 지연 예약에 실패했습니다: postId={}", id, ex);
-        }
-    }
-
-    private void releasePurgeForRetry(Long id, String token) {
-        try {
-            transactionBoundary.inWriteTransaction(() -> postRepo.releasePurgeForRetry(
-                    id, token, java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).plusMinutes(10)));
-        } catch (RuntimeException ex) {
-            log.warn("게시글 정리 재시도 예약 실패; 임대 만료 후 다시 시도합니다: postId={}", id, ex);
-        }
+        return deletionService.cleanupSoftDeletedPost(postId);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RepostToggleResponse toggleRepost(Long postId, UserEntity me) {
-        try {
-            return transactionBoundary.inWriteTransaction(() -> toggleRepostInTransaction(postId, me));
-        } catch (DataIntegrityViolationException ex) {
-            if (CheerRepostConstraintDetector.isDuplicateViolation(ex)) {
-                return transactionBoundary.inReadOnlyTransaction(() -> {
-                    UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-                    CheerPost original = resolveRepostActionTarget(author, postId, false);
-                    return getSimpleRepostState(author, original);
-                });
-            }
-            if (isDeletedAuthorReference(ex)) {
-                transactionBoundary.inReadOnlyTransaction(() -> {
-                    UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-                    CheerAuthorWriteGuard.ensureAuthorRecordStillExists(author, userRepo);
-                    return null;
-                });
-            }
-            throw ex;
-        }
-    }
-
-    private RepostToggleResponse toggleRepostInTransaction(Long postId, UserEntity me) {
-        UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-        CheerPost original = resolveRepostActionTarget(author, postId, false);
-
-        Optional<CheerPost> existing = postRepo.findByAuthorAndRepostOfAndRepostType(
-                author, original, CheerPost.RepostType.SIMPLE);
-
-        if (existing.isPresent()) {
-            Optional<CheerPost> locked = postRepo.findByIdForWrite(existing.get().getId());
-            if (locked.isEmpty()) {
-                // Purged between the lookup and the lock: the repost is already gone, so report the unreposted state.
-                return new RepostToggleResponse(false, readRepostCount(original.getId()));
-            }
-            if (postRepo.existsReportByPostId(locked.get().getId())) {
-                markPostDeleted(locked.get());
-                return new RepostToggleResponse(false, readRepostCount(original.getId()));
-            }
-            postRepo.delete(locked.get());
-            repostRepo.deleteByPostIdAndUserId(original.getId(), author.getId());
-            postRepo.decrementRepostCount(original.getId());
-            updateHotScore(original);
-            return new RepostToggleResponse(false, readRepostCount(original.getId()));
-        }
-
-        CheerPost repost = CheerPost.builder()
-                .author(author)
-                .team(original.getTeam())
-                .repostOf(original)
-                .repostType(CheerPost.RepostType.SIMPLE)
-                .shareMode(CheerPost.ShareMode.INTERNAL_REPOST)
-                .content("")
-                .postType(PostType.NORMAL)
-                .build();
-        postRepo.save(Objects.requireNonNull(repost));
-        createRepostTracking(original, author);
-        postRepo.incrementRepostCount(original.getId());
-        sendRepostNotification(author, original, "리포스트 알림");
-        updateHotScore(original);
-        return new RepostToggleResponse(true, readRepostCount(original.getId()));
+        return repostService.toggleRepost(postId, me, this::updateHotScore);
     }
 
     @Transactional
     public CheerPost createQuoteRepost(Long originalPostId, QuoteRepostReq req, UserEntity me) {
-        UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-        CheerPost original = resolveRepostActionTarget(author, originalPostId, true);
-
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
-        if (!modResult.isAllowed()) {
-            log.warn("Post moderation blocked on quote repost. source={}, riskLevel={}, category={}, reason={}",
-                    modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
-            throw new IllegalArgumentException("부적절한 내용이 포함되어 리포스트를 작성할 수 없습니다.");
-        }
-
-        try {
-            CheerPost quoteRepost = CheerPost.builder()
-                    .author(author)
-                    .team(original.getTeam())
-                    .repostOf(original)
-                    .repostType(CheerPost.RepostType.QUOTE)
-                    .shareMode(CheerPost.ShareMode.INTERNAL_QUOTE)
-                    .content(sanitizePostContent(req.content()))
-                    .postType(PostType.NORMAL)
-                    .build();
-            postRepo.save(Objects.requireNonNull(quoteRepost));
-            postRepo.incrementRepostCount(original.getId());
-            int updatedRepostCount = readRepostCount(original.getId());
-            original.setRepostCount(updatedRepostCount);
-
-            updateHotScore(original);
-            sendRepostNotification(author, original, "인용 리포스트");
-
-            return Objects.requireNonNull(quoteRepost);
-        } catch (DataIntegrityViolationException ex) {
-            if (isDeletedAuthorReference(ex)) {
-                CheerAuthorWriteGuard.ensureAuthorRecordStillExists(author, userRepo);
-            }
-            throw ex;
-        }
+        return repostService.createQuoteRepost(originalPostId, req, me, this::sanitizePostContent, this::updateHotScore);
     }
 
     @Transactional
     public RepostToggleResponse cancelRepost(Long repostId, UserEntity me) {
-        UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-
-        try {
-            CheerPost repost = findPostById(repostId);
-            validateRepostCancelRequest(author, repost);
-            findPostByIdForWrite(repost.getId());
-
-            CheerPost original = requireRepostTarget(repost);
-            if (postRepo.existsReportByPostId(repost.getId())) {
-                markPostDeleted(repost);
-                return new RepostToggleResponse(false, original == null ? 0 : readRepostCount(original.getId()));
-            }
-            postRepo.delete(repost);
-
-            if (original != null && original.getId() != null) {
-                if (repost.isSimpleRepost()) {
-                    repostRepo.deleteByPostIdAndUserId(original.getId(), author.getId());
-                }
-                postRepo.decrementRepostCount(original.getId());
-                int updatedRepostCount = readRepostCount(original.getId());
-                original.setRepostCount(updatedRepostCount);
-                updateHotScore(original);
-            }
-
-            return new RepostToggleResponse(false, original == null ? 0 : readRepostCount(original.getId()));
-        } catch (DataIntegrityViolationException ex) {
-            if (isDeletedAuthorReference(ex)) {
-                CheerAuthorWriteGuard.ensureAuthorRecordStillExists(author, userRepo);
-            }
-            throw ex;
-        }
+        return repostService.cancelRepost(repostId, me, this::updateHotScore);
     }
 
     @Transactional
@@ -576,57 +401,6 @@ public class CheerPostService {
     private CheerPost findPostByIdForWrite(Long postId) {
         return postRepo.findByIdForWrite(Objects.requireNonNull(postId))
                 .orElseThrow(() -> new java.util.NoSuchElementException("게시글을 찾을 수 없습니다: " + postId));
-    }
-
-    private CheerPost findPostForRepost(Long postId) {
-        try {
-            return findPostById(postId);
-        } catch (java.util.NoSuchElementException ex) {
-            throw new RepostTargetNotFoundException(REPOST_TARGET_NOT_FOUND_CODE, REPOST_TARGET_NOT_FOUND_ERROR);
-        }
-    }
-
-    private CheerPost resolveRepostActionTarget(UserEntity actor, Long postId, boolean isQuote) {
-        CheerPost target = findPostForRepost(postId);
-        CheerPost resolvedTarget = isQuote ? target : resolveRepostRootPost(target);
-        validateRepostPolicy(actor, target, resolvedTarget, isQuote);
-        return resolvedTarget;
-    }
-
-    private void validateRepostPolicy(UserEntity actor, CheerPost originalTarget, CheerPost resolvedTarget,
-            boolean isQuote) {
-        if (actor.getId().equals(originalTarget.getAuthor().getId())) {
-            throw new RepostSelfNotAllowedException(REPOST_SELF_NOT_ALLOWED_CODE, REPOST_NOT_ALLOWED_SELF_ERROR);
-        }
-
-        if (isQuote && originalTarget.isRepost()) {
-            throw new RepostNotAllowedException(REPOST_QUOTE_NOT_ALLOWED_CODE, REPOST_QUOTE_NOT_ALLOWED_ERROR);
-        }
-        validateRepostTargetPolicy(actor, resolvedTarget);
-    }
-
-    private boolean isDeletedAuthorReference(DataIntegrityViolationException ex) {
-        String message = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : ex.getMessage();
-        if (message == null)
-            return false;
-        String lower = message.toLowerCase();
-        if (!lower.contains("foreign key") || lower.contains("null value in column"))
-            return false;
-        boolean hasAuthorColumn = lower.contains("author_id") || lower.contains("user_id");
-        return hasAuthorColumn && (lower.contains("users") || lower.contains("cheer_post"));
-    }
-
-    private RepostToggleResponse getSimpleRepostState(UserEntity author, CheerPost original) {
-        boolean isCurrentlyReposted = repostRepo.existsByPostIdAndUserId(original.getId(), author.getId()) ||
-                postRepo
-                        .findByAuthorAndRepostOfAndRepostType(author, original, CheerPost.RepostType.SIMPLE)
-                        .isPresent();
-        return new RepostToggleResponse(isCurrentlyReposted, readRepostCount(original.getId()));
-    }
-
-    private CheerPost requireRepostTarget(CheerPost repost) {
-        CheerPost target = repost.getRepostOf();
-        return target;
     }
 
     private PostType determinePostType(CreatePostReq req, UserEntity user) {
@@ -911,90 +685,6 @@ public class CheerPostService {
         } catch (Exception e) {
             log.warn("팔로워 알림 전송 중 오류: postId={}, error={}", post.getId(), e.getMessage());
         }
-    }
-
-    private CheerPost resolveRepostRootPost(CheerPost post) {
-        CheerPost current = post;
-        int hops = 0;
-        java.util.Set<Long> visited = new java.util.HashSet<>();
-
-        while (current.isRepost()) {
-            if (!visited.add(current.getId())) {
-                throw new RepostNotAllowedException(REPOST_CYCLE_DETECTED_CODE, REPOST_CYCLE_DETECTED_ERROR);
-            }
-
-            CheerPost parent = current.getRepostOf();
-            if (parent == null) {
-                throw new RepostTargetNotFoundException(REPOST_TARGET_NOT_FOUND_CODE, REPOST_TARGET_NOT_FOUND_ERROR);
-            }
-            current = parent;
-            if (++hops > 32) {
-                throw new RepostNotAllowedException(REPOST_CYCLE_DETECTED_CODE, REPOST_CYCLE_DETECTED_ERROR);
-            }
-        }
-
-        // Final check for the ultimate root
-        if (!visited.add(current.getId()) && visited.size() > 1) {
-            throw new RepostNotAllowedException(REPOST_CYCLE_DETECTED_CODE, REPOST_CYCLE_DETECTED_ERROR);
-        }
-
-        return current;
-    }
-
-    private void validateRepostTargetPolicy(UserEntity actor, CheerPost target) {
-        if (actor.getId().equals(target.getAuthor().getId())) {
-            throw new RepostSelfNotAllowedException(REPOST_SELF_NOT_ALLOWED_CODE, REPOST_NOT_ALLOWED_SELF_ERROR);
-        }
-
-        if (blockService.hasBidirectionalBlock(actor.getId(), target.getAuthor().getId())) {
-            throw new RepostNotAllowedException(REPOST_NOT_ALLOWED_BLOCKED_CODE, REPOST_NOT_ALLOWED_BLOCKED_ERROR);
-        }
-
-        if (target.getAuthor().isPrivateAccount()) {
-            throw new RepostNotAllowedException(REPOST_NOT_ALLOWED_PRIVATE_CODE, REPOST_NOT_ALLOWED_PRIVATE_ERROR);
-        }
-    }
-
-    private void validateRepostCancelRequest(UserEntity actor, CheerPost repost) {
-        if (!repost.isRepost()) {
-            throw new RepostNotAllowedException(REPOST_NOT_A_REPOST_CODE, REPOST_NOT_A_REPOST_ERROR);
-        }
-
-        if (!repost.getAuthor().getId().equals(actor.getId())) {
-            throw new RepostSelfNotAllowedException(REPOST_CANCEL_NOT_ALLOWED_CODE, REPOST_CANCEL_NOT_ALLOWED_ERROR);
-        }
-    }
-
-    private void createRepostTracking(CheerPost originalPost, UserEntity author) {
-        CheerPostRepost repostTracking = new CheerPostRepost();
-        repostTracking.setId(new CheerPostRepost.Id(originalPost.getId(), author.getId()));
-        repostTracking.setPost(originalPost);
-        repostTracking.setUser(author);
-        repostRepo.save(repostTracking);
-    }
-
-    private void sendRepostNotification(UserEntity actor, CheerPost originalPost, String notificationTitle) {
-        if (actor.getId().equals(originalPost.getAuthor().getId())) {
-            return;
-        }
-
-        try {
-            String actorName = actor.getName() != null && !actor.getName().isBlank() ? actor.getName()
-                    : actor.getEmail();
-            notificationService.createNotification(
-                    Objects.requireNonNull(originalPost.getAuthor().getId()),
-                    com.example.notification.entity.Notification.NotificationType.POST_REPOST,
-                    notificationTitle,
-                    actorName + "님이 회원님의 게시글을 리포스트했습니다.",
-                    originalPost.getId());
-        } catch (Exception e) {
-            log.warn("리포스트 알림 생성 실패: postId={}, error={}", originalPost.getId(), e.getMessage());
-        }
-    }
-
-    private int readRepostCount(Long postId) {
-        Integer count = postRepo.findRepostCountById(postId);
-        return count == null ? 0 : count;
     }
 
     public void updateHotScore(CheerPost post) {

@@ -363,6 +363,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "postContent" : {
+            "type" : "string"
+          },
           "postId" : {
             "format" : "int64",
             "type" : "integer"
@@ -541,6 +544,14 @@
             "type" : "integer"
           },
           "role" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "AiModerationSafetyCheckRequest" : {
+        "properties" : {
+          "content" : {
             "type" : "string"
           }
         },
@@ -912,6 +923,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseDmUnreadSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DmUnreadSummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseFinalizeMediaUploadResponse" : {
         "properties" : {
           "code" : {
@@ -1011,6 +1045,29 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/GameStatusRepairBatchResultDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseHomeFavoriteTeamFocusDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/HomeFavoriteTeamFocusDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -2001,6 +2058,29 @@
         },
         "type" : "object"
       },
+      "ApiResponsePublicProfileActivitySummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PublicProfileActivitySummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponsePublicUserProfileDto" : {
         "properties" : {
           "code" : {
@@ -2008,6 +2088,29 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/PublicUserProfileDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseRankingPredictionAccuracyDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RankingPredictionAccuracyDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -2123,6 +2226,29 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/StoredChatMessage"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "ApiResponseTeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TeamRecommendationFavoriteResponseDto"
           },
           "errors" : {
             "additionalProperties" : {
@@ -2423,6 +2549,25 @@
           },
           "verified" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "CheerBattleRecapDto" : {
+        "properties" : {
+          "date" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "games" : {
+            "items" : {
+              "$ref" : "#/components/schemas/GameBattleRecap"
+            },
+            "type" : "array"
+          },
+          "totalVotesAcrossGames" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -3243,6 +3388,92 @@
         },
         "type" : "object"
       },
+      "DiarySeasonReportDto" : {
+        "properties" : {
+          "bestOpponent" : {
+            "type" : "string"
+          },
+          "currentWinStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "earnedBadges" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "happiestMonth" : {
+            "type" : "string"
+          },
+          "highlights" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "longestWinStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "luckyDay" : {
+            "type" : "string"
+          },
+          "mostVisitedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mostVisitedStadium" : {
+            "type" : "string"
+          },
+          "personaTagline" : {
+            "type" : "string"
+          },
+          "personaTitle" : {
+            "type" : "string"
+          },
+          "seasonYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareSummaryText" : {
+            "type" : "string"
+          },
+          "totalCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalDraws" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalLosses" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalWins" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "winRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "yearlyCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "yearlyWinRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "yearlyWins" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "DiaryStatisticsDto" : {
         "properties" : {
           "awayVisitCount" : {
@@ -3403,6 +3634,32 @@
           },
           "senderId" : {
             "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "DmUnreadSummaryDto" : {
+        "properties" : {
+          "latestUnreadHandle" : {
+            "type" : "string"
+          },
+          "latestUnreadPreview" : {
+            "type" : "string"
+          },
+          "latestUnreadRoomId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "latestUnreadSenderName" : {
+            "type" : "string"
+          },
+          "totalRoomCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "unreadRoomCount" : {
+            "format" : "int32",
             "type" : "integer"
           }
         },
@@ -3695,6 +3952,60 @@
           },
           "notifyNewPosts" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "GameBattleRecap" : {
+        "properties" : {
+          "awayScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "awayVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "awayVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "battleWinnerTeam" : {
+            "type" : "string"
+          },
+          "gameId" : {
+            "type" : "string"
+          },
+          "gameStatus" : {
+            "type" : "string"
+          },
+          "homeScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "homeVoteRate" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "homeVotes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shareText" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          },
+          "totalVotes" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -4321,6 +4632,44 @@
             "type" : "array"
           },
           "selectedDate" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "HomeFavoriteTeamFocusDto" : {
+        "properties" : {
+          "focusDate" : {
+            "type" : "string"
+          },
+          "focusType" : {
+            "type" : "string"
+          },
+          "game" : {
+            "$ref" : "#/components/schemas/HomePageGameDto"
+          },
+          "hasGameToday" : {
+            "type" : "boolean"
+          },
+          "headline" : {
+            "type" : "string"
+          },
+          "homeGame" : {
+            "type" : "boolean"
+          },
+          "opponentTeamId" : {
+            "type" : "string"
+          },
+          "opponentTeamName" : {
+            "type" : "string"
+          },
+          "teamColor" : {
+            "type" : "string"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
             "type" : "string"
           }
         },
@@ -5018,6 +5367,41 @@
           }
         },
         "required" : [ "content", "hasNext", "hasPrevious", "page", "size", "totalElements", "totalPages" ],
+        "type" : "object"
+      },
+      "MateApplicationCancelPreviewResponse" : {
+        "properties" : {
+          "applicationId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "feeCharged" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "grossAmount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paid" : {
+            "type" : "boolean"
+          },
+          "paymentStatus" : {
+            "enum" : [ "PAID", "REFUND_REQUESTED", "CANCELED", "REFUND_FAILED" ],
+            "type" : "string"
+          },
+          "refundAmount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "refundPolicyApplied" : {
+            "type" : "string"
+          },
+          "settlementStatus" : {
+            "enum" : [ "PENDING", "REQUESTED", "COMPLETED", "FAILED", "SKIPPED", "REFUNDED_AFTER_SETTLEMENT" ],
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "MateApplicationCancelRequest" : {
@@ -6466,6 +6850,34 @@
         },
         "type" : "object"
       },
+      "MovementHighlight" : {
+        "properties" : {
+          "contractValue" : {
+            "type" : "string"
+          },
+          "counterpartyTeam" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "movementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "playerName" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "summary" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "NonCanonicalGameDto" : {
         "properties" : {
           "awayScore" : {
@@ -6504,6 +6916,31 @@
         },
         "type" : "object"
       },
+      "NotificationCategorySummaryDto" : {
+        "properties" : {
+          "cheerUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mateUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "predictionUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "securityUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalUnread" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "NotificationResponse" : {
         "properties" : {
           "createdAt" : {
@@ -6528,7 +6965,7 @@
             "type" : "string"
           },
           "type" : {
-            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED" ],
+            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],
             "type" : "string"
           }
         },
@@ -6766,6 +7203,44 @@
           },
           "team" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "OffseasonTeamSummaryDto" : {
+        "properties" : {
+          "faCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "foreignCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "latestMovementDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "otherCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recentHighlights" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MovementHighlight"
+            },
+            "type" : "array"
+          },
+          "teamCode" : {
+            "type" : "string"
+          },
+          "totalMovements" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "tradeCount" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -8129,6 +8604,43 @@
         },
         "type" : "object"
       },
+      "PublicProfileActivitySummaryDto" : {
+        "properties" : {
+          "activityTier" : {
+            "type" : "string"
+          },
+          "cheerPostCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "diaryCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "favoriteTeamId" : {
+            "type" : "string"
+          },
+          "favoriteTeamName" : {
+            "type" : "string"
+          },
+          "handle" : {
+            "type" : "string"
+          },
+          "mateHostedCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "mateJoinedCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalMateCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "PublicUserProfileDto" : {
         "properties" : {
           "bio" : {
@@ -8162,6 +8674,62 @@
           }
         },
         "required" : [ "content" ],
+        "type" : "object"
+      },
+      "RankingPredictionAccuracyDto" : {
+        "properties" : {
+          "accuracyScore" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "averageRankError" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "comparisons" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TeamComparison"
+            },
+            "type" : "array"
+          },
+          "exactMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gradeLabel" : {
+            "type" : "string"
+          },
+          "playoffMatchCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankedTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "seasonYear" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settled" : {
+            "type" : "boolean"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "totalAbsoluteError" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalTeams" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "withinOneRankCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
         "type" : "object"
       },
       "RankingPredictionCurrentSeasonDto" : {
@@ -9032,6 +9600,54 @@
         },
         "type" : "object"
       },
+      "StreakDefenseSummaryDto" : {
+        "properties" : {
+          "atRisk" : {
+            "type" : "boolean"
+          },
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "goldenGloveActiveForGame" : {
+            "type" : "boolean"
+          },
+          "goldenGloveCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "magicBatActiveForGame" : {
+            "type" : "boolean"
+          },
+          "magicBatCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "maxStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "nextStreakMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recommendationReason" : {
+            "type" : "string"
+          },
+          "recommendedPowerup" : {
+            "type" : "string"
+          },
+          "scouterCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "winsToNextMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "StreamingResponseBody" : { },
       "TargetUser" : {
         "properties" : {
@@ -9050,6 +9666,35 @@
           },
           "profileImageUrl" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TeamComparison" : {
+        "properties" : {
+          "actualRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "exactMatch" : {
+            "type" : "boolean"
+          },
+          "predictedRank" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "rankDiff" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "withinOneRank" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -9207,6 +9852,55 @@
         "required" : [ "currentRank", "lastSeasonRank", "teamId", "teamName" ],
         "type" : "object"
       },
+      "TeamRecommendationFavoriteRequestDto" : {
+        "properties" : {
+          "matchScore" : {
+            "format" : "int32",
+            "maximum" : 1000,
+            "minimum" : 0,
+            "type" : "integer"
+          },
+          "teamCode" : {
+            "maxLength" : 60,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "teamCode" ],
+        "type" : "object"
+      },
+      "TeamRecommendationFavoriteResponseDto" : {
+        "properties" : {
+          "changed" : {
+            "type" : "boolean"
+          },
+          "color" : {
+            "type" : "string"
+          },
+          "previousTeamId" : {
+            "type" : "string"
+          },
+          "shareHeadline" : {
+            "type" : "string"
+          },
+          "shareSummary" : {
+            "type" : "string"
+          },
+          "stadiumName" : {
+            "type" : "string"
+          },
+          "teamId" : {
+            "type" : "string"
+          },
+          "teamName" : {
+            "type" : "string"
+          },
+          "teamShortName" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "TeamResultDto" : {
         "properties" : {
           "color" : {
@@ -9249,8 +9943,21 @@
       },
       "TicketInfo" : {
         "properties" : {
+          "autoFilledFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
           "awayTeam" : {
             "type" : "string"
+          },
+          "cheeringSide" : {
+            "type" : "string"
+          },
+          "confidence" : {
+            "format" : "double",
+            "type" : "number"
           },
           "date" : {
             "type" : "string"
@@ -9261,6 +9968,12 @@
           },
           "homeTeam" : {
             "type" : "string"
+          },
+          "missingRequiredFields" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
           },
           "peopleCount" : {
             "format" : "int32",
@@ -9277,6 +9990,9 @@
             "type" : "string"
           },
           "seat" : {
+            "type" : "string"
+          },
+          "seatCategory" : {
             "type" : "string"
           },
           "section" : {
@@ -11662,6 +12378,35 @@
         "tags" : [ "ai-chat-persistence-controller" ]
       }
     },
+    "/api/ai/chat/feedback" : {
+      "post" : {
+        "operationId" : "chatFeedback",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-proxy-controller" ]
+      }
+    },
     "/api/ai/chat/sessions" : {
       "get" : {
         "operationId" : "listSessions",
@@ -11948,6 +12693,62 @@
           }
         },
         "tags" : [ "ai-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/safety-check" : {
+      "post" : {
+        "operationId" : "checkCheerSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
+      }
+    },
+    "/api/ai/moderation/triage" : {
+      "post" : {
+        "operationId" : "triageReportSafety",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AiModerationSafetyCheckRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "format" : "byte",
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ai-moderation-proxy-controller" ]
       }
     },
     "/api/ai/release-decision/artifacts" : {
@@ -12559,6 +13360,33 @@
           }
         },
         "tags" : [ "party-application-controller" ]
+      }
+    },
+    "/api/applications/{applicationId}/cancel-preview" : {
+      "get" : {
+        "operationId" : "previewCancellation",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "applicationId",
+          "required" : true,
+          "schema" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MateApplicationCancelPreviewResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "application-cancel-preview-controller" ]
       }
     },
     "/api/applications/{applicationId}/reject" : {
@@ -13763,6 +14591,33 @@
         "tags" : [ "check-in-record-controller" ]
       }
     },
+    "/api/cheer/battle/recap" : {
+      "get" : {
+        "operationId" : "getBattleRecap",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CheerBattleRecapDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "cheer-battle-recap-controller" ]
+      }
+    },
     "/api/cheer/battle/{gameId}/status" : {
       "get" : {
         "operationId" : "getBattleStatus",
@@ -14796,6 +15651,24 @@
         "tags" : [ "diary-controller" ]
       }
     },
+    "/api/diary/season-report" : {
+      "get" : {
+        "operationId" : "getSeasonReport",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DiarySeasonReportDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "diary-season-report-controller" ]
+      }
+    },
     "/api/diary/seat-views" : {
       "get" : {
         "operationId" : "getSeatViewPhotos",
@@ -15204,6 +16077,24 @@
         "tags" : [ "dm-controller" ]
       }
     },
+    "/api/dm/unread-summary" : {
+      "get" : {
+        "operationId" : "getUnreadSummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseDmUnreadSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "dm-unread-summary-controller" ]
+      }
+    },
     "/api/franchises" : {
       "get" : {
         "operationId" : "getAllFranchises",
@@ -15518,6 +16409,33 @@
         "tags" : [ "home-controller" ]
       }
     },
+    "/api/home/favorite-team-focus" : {
+      "get" : {
+        "operationId" : "getFavoriteTeamFocus",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseHomeFavoriteTeamFocusDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "home-favorite-team-focus-controller" ]
+      }
+    },
     "/api/home/navigation" : {
       "get" : {
         "operationId" : "getNavigation",
@@ -15829,6 +16747,32 @@
           }
         },
         "tags" : [ "offseason-controller" ]
+      }
+    },
+    "/api/kbo/offseason/team-summary" : {
+      "get" : {
+        "operationId" : "getTeamSummary",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "team",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OffseasonTeamSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "offseason-team-summary-controller" ]
       }
     },
     "/api/kbo/rankings/snapshot" : {
@@ -16186,6 +17130,32 @@
           }
         },
         "tags" : [ "리더보드" ]
+      }
+    },
+    "/api/leaderboard/me/streak-defense" : {
+      "get" : {
+        "operationId" : "getMyStreakDefense",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "gameId",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StreakDefenseSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "streak-defense-controller" ]
       }
     },
     "/api/leaderboard/powerups" : {
@@ -16876,6 +17846,24 @@
         },
         "summary" : "내 알림을 페이지 단위로 조회합니다.",
         "tags" : [ "notification-controller" ]
+      }
+    },
+    "/api/notifications/my/category-summary" : {
+      "get" : {
+        "operationId" : "getMyCategorySummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NotificationCategorySummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "notification-category-summary-controller" ]
       }
     },
     "/api/notifications/my/unread-count" : {
@@ -18001,6 +18989,33 @@
         "tags" : [ "ranking-prediction-controller" ]
       }
     },
+    "/api/predictions/ranking/accuracy" : {
+      "get" : {
+        "operationId" : "getMyAccuracyComparison",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "seasonYear",
+          "required" : false,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseRankingPredictionAccuracyDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "ranking-prediction-accuracy-controller" ]
+      }
+    },
     "/api/predictions/ranking/current-season" : {
       "get" : {
         "operationId" : "getCurrentSeason",
@@ -18183,6 +19198,34 @@
           }
         },
         "tags" : [ "profile-image-controller" ]
+      }
+    },
+    "/api/quiz/apply-favorite-team" : {
+      "post" : {
+        "operationId" : "applyFavoriteTeam",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TeamRecommendationFavoriteRequestDto"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseTeamRecommendationFavoriteResponseDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "team-recommendation-favorite-controller" ]
       }
     },
     "/api/quiz/result" : {
@@ -19307,6 +20350,32 @@
           }
         },
         "tags" : [ "user-controller" ]
+      }
+    },
+    "/api/users/profile/{handle}/activity-summary" : {
+      "get" : {
+        "operationId" : "getPublicActivitySummary",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "handle",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePublicProfileActivitySummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "public-profile-activity-summary-controller" ]
       }
     },
     "/api/users/profile/{handle}/block" : {

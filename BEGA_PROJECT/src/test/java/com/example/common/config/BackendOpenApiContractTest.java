@@ -182,6 +182,44 @@ class BackendOpenApiContractTest {
     }
 
     @Test
+    void cheerBattleRecapCanBeReadWithoutAuthenticationThroughSecurityFilterChain() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(true);
+        MockMvc securedMockMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .webAppContextSetup(webApplicationContext)
+                .addFilters(securityFilterChain)
+                .build();
+
+        securedMockMvc.perform(get("/api/cheer/battle/recap").param("date", "2026-07-11"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void applyFavoriteTeamRequiresAuthenticationThroughSecurityFilterChain() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(true);
+        MockMvc securedMockMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .webAppContextSetup(webApplicationContext)
+                .addFilters(securityFilterChain)
+                .build();
+
+        securedMockMvc.perform(post("/api/quiz/apply-favorite-team")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"teamCode\":\"LG\",\"matchScore\":85}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void favoriteTeamFocusRequiresAuthenticationThroughSecurityFilterChain() throws Exception {
+        when(rateLimitService.isAllowed(anyString(), anyInt(), anyInt(), anyBoolean())).thenReturn(true);
+        MockMvc securedMockMvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .webAppContextSetup(webApplicationContext)
+                .addFilters(securityFilterChain)
+                .build();
+
+        securedMockMvc.perform(get("/api/home/favorite-team-focus"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @Transactional
     void standaloneSeatViewPostPersistsPendingSubmissionAndLinksOwnedFinalizedAsset() throws Exception {
         String storagePath = "media/seat-view/77/openapi-fixture.webp";
@@ -438,6 +476,7 @@ class BackendOpenApiContractTest {
                 .path("responses").path("200").path("content").path("*/*").path("schema")
                 .path("items").path("$ref").asText()).isEqualTo("#/components/schemas/NotificationResponse");
         assertOperation(runtimeContract, "/api/payments/capability", "get");
+        assertOperation(runtimeContract, "/api/home/favorite-team-focus", "get");
         assertOperation(runtimeContract, "/api/admin/maintenance/cheer-posts/cleanup", "post");
         assertOperation(runtimeContract, "/api/admin/mate-link-reconciliation-cases", "get");
         assertOperation(runtimeContract, "/api/admin/payment-intents/reconciliation/{intentId}/resolution", "post");

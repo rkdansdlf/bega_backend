@@ -1,7 +1,8 @@
 package com.example.mate.service;
 
-import com.example.mate.dto.PartyApplicationDTO;
 import com.example.common.readonly.ReadOnlyVerificationPolicy;
+import com.example.mate.dto.PartyApplicationDTO;
+import com.example.mate.dto.TossPaymentDTO;
 import com.example.mate.entity.CancelReasonType;
 import com.example.mate.entity.Party;
 import com.example.mate.entity.PartyApplication;
@@ -11,9 +12,9 @@ import com.example.mate.entity.PaymentStatus;
 import com.example.mate.entity.PaymentTransaction;
 import com.example.mate.entity.PayoutTransaction;
 import com.example.mate.entity.SettlementStatus;
-import com.example.mate.exception.TossPaymentException;
-import com.example.mate.exception.PartyNotFoundException;
 import com.example.mate.exception.InvalidApplicationStatusException;
+import com.example.mate.exception.PartyNotFoundException;
+import com.example.mate.exception.TossPaymentException;
 import com.example.mate.repository.PartyApplicationRepository;
 import com.example.mate.repository.PartyRepository;
 import com.example.mate.repository.PaymentTransactionRepository;
@@ -30,7 +31,6 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.HashMap;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -54,6 +54,9 @@ public class PaymentTransactionService {
     private final PaymentCancellationIntentService cancellationIntentService;
     private final ReadOnlyVerificationPolicy readOnlyVerificationPolicy;
 
+    private final PaymentProviderCancellationVerifier cancellationVerifier = new PaymentProviderCancellationVerifier();
+    private final PaymentTransactionValidator validator = new PaymentTransactionValidator();
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -72,7 +75,7 @@ public class PaymentTransactionService {
         try {
             PaymentTransaction existing = findExistingTransaction(application.getOrderId(), paymentKey);
             if (existing != null) {
-                validateExistingTransactionForRetry(existing, application, intent, paymentKey);
+                validator.validateExistingTransactionForRetry(existing, application, intent, paymentKey);
                 return existing;
             }
 
@@ -83,7 +86,7 @@ public class PaymentTransactionService {
             }
             PaymentTransaction existing = findExistingTransaction(application.getOrderId(), paymentKey);
             if (existing != null) {
-                validateExistingTransactionForRetry(existing, application, intent, paymentKey);
+                validator.validateExistingTransactionForRetry(existing, application, intent, paymentKey);
                 return existing;
             }
             throw ex;
@@ -134,7 +137,7 @@ public class PaymentTransactionService {
             return;
         }
         paymentTransactionRepository.findByApplicationId(response.getId())
-                .ifPresent(tx -> applyTransactionFields(response, tx));
+                .ifPresent(tx -> validator.applyTransactionFields(response, tx));
     }
 
     @Transactional(readOnly = true)
@@ -157,7 +160,7 @@ public class PaymentTransactionService {
         responses.forEach(response -> {
             PaymentTransaction tx = byApplicationId.get(response.getId());
             if (tx != null) {
-                applyTransactionFields(response, tx);
+                validator.applyTransactionFields(response, tx);
             }
         });
     }
@@ -207,11 +210,11 @@ public class PaymentTransactionService {
         if (tx == null) {
             return false;
         }
-        requireCompleteTransactionMatchesApplication(tx, application);
+        validator.requireCompleteTransactionMatchesApplication(tx, application);
         if (tx.getPaymentStatus() != PaymentStatus.CANCELED) {
             return false;
         }
-        requirePersistedProviderCancellationProof(tx);
+        validator.requirePersistedProviderCancellationProof(tx);
         return true;
     }
 
@@ -259,11 +262,11 @@ public class PaymentTransactionService {
             throw new IllegalStateException("결제된 신청의 결제 트랜잭션을 찾을 수 없어 환불할 수 없습니다.");
         }
 
-        requireTransactionMatchesApplication(tx, application);
+        validator.requireTransactionMatchesApplication(tx, application);
 
         if (tx.getPaymentStatus() == PaymentStatus.CANCELED) {
-            requireCompleteTransactionMatchesApplication(tx, application);
-            requirePersistedProviderCancellationProof(tx);
+            validator.requireCompleteTransactionMatchesApplication(tx, application);
+            validator.requirePersistedProviderCancellationProof(tx);
             return buildExistingCanceledResponse(application.getId(), tx);
         }
 
@@ -273,20 +276,21 @@ public class PaymentTransactionService {
                 proposed);
         tx = prepared.transaction();
         PaymentCancellationIntentService.CancellationIntent intent = prepared.intent();
-        requireTransactionMatchesApplication(tx, application);
+        validator.requireTransactionMatchesApplication(tx, application);
         if (entityManager != null) {
             entityManager.clear();
         }
         if (tx.getPaymentStatus() == PaymentStatus.CANCELED) {
-            requireCompleteTransactionMatchesApplication(tx, application);
-            requirePersistedProviderCancellationProof(tx);
+            validator.requireCompleteTransactionMatchesApplication(tx, application);
+            validator.requirePersistedProviderCancellationProof(tx);
             return buildExistingCanceledResponse(application.getId(), tx);
         }
 
         try {
-            ProviderCancellation currentCancellation = resolveProviderCancellation(
-                    tx,
-                    tossPaymentService.getPayment(tx.getPaymentKey()));
+            PaymentProviderCancellationVerifier.ProviderCancellation currentCancellation =
+                    cancellationVerifier.resolveProviderCancellation(
+                            tx,
+                            tossPaymentService.getPayment(tx.getPaymentKey()));
             if (!currentCancellation.verified()) {
                 throw new IllegalStateException("결제사의 현재 취소 금액을 확인할 수 없습니다.");
             }
@@ -300,22 +304,26 @@ public class PaymentTransactionService {
             int cancelAmount = Math.max(
                     0,
                     intent.refundAmount() - currentCancellation.canceledAmount());
-            com.example.mate.dto.TossPaymentDTO.CancelResponse providerResponse = tossPaymentService.cancelPayment(
+            TossPaymentDTO.CancelResponse providerResponse = tossPaymentService.cancelPayment(
                     tx.getPaymentKey(),
                     "메이트 취소 처리: " + intent.reasonType(),
                     cancelAmount);
 
-            ProviderCancellation cancellation = resolveProviderCancellation(tx, providerResponse);
+            PaymentProviderCancellationVerifier.ProviderCancellation cancellation =
+                    cancellationVerifier.resolveProviderCancellation(tx, providerResponse);
             if (!cancellation.provesAtLeast(intent.refundAmount())) {
-                cancellation = resolveProviderCancellation(tx, tossPaymentService.getPayment(tx.getPaymentKey()));
+                cancellation = cancellationVerifier.resolveProviderCancellation(
+                        tx,
+                        tossPaymentService.getPayment(tx.getPaymentKey()));
             }
             return finalizeReconciledCancellation(application.getId(), tx, intent, cancellation);
         } catch (RuntimeException e) {
-            if (isAlreadyCancelledByProvider(e)) {
+            if (cancellationVerifier.isAlreadyCancelledByProvider(e)) {
                 try {
-                    ProviderCancellation cancellation = resolveProviderCancellation(
-                            tx,
-                            tossPaymentService.getPayment(tx.getPaymentKey()));
+                    PaymentProviderCancellationVerifier.ProviderCancellation cancellation =
+                            cancellationVerifier.resolveProviderCancellation(
+                                    tx,
+                                    tossPaymentService.getPayment(tx.getPaymentKey()));
                     return finalizeReconciledCancellation(application.getId(), tx, intent, cancellation);
                 } catch (RuntimeException reconciliationFailure) {
                     tx = cancellationIntentService.markRefundFailed(tx);
@@ -364,7 +372,7 @@ public class PaymentTransactionService {
             Long applicationId,
             PaymentTransaction tx,
             PaymentCancellationIntentService.CancellationIntent intent,
-            ProviderCancellation cancellation) {
+            PaymentProviderCancellationVerifier.ProviderCancellation cancellation) {
         if (!cancellation.provesAtLeast(intent.refundAmount())) {
             throw new IllegalStateException("결제사 취소 금액이 요청된 환불 금액보다 작습니다.");
         }
@@ -373,106 +381,7 @@ public class PaymentTransactionService {
                 tx,
                 cancellation.canceledAmount());
         metricsService.recordRefund(intent.policyApplied());
-        return buildCancelResponse(applicationId, tx);
-    }
-
-    private ProviderCancellation resolveProviderCancellation(
-            PaymentTransaction tx,
-            com.example.mate.dto.TossPaymentDTO.CancelResponse response) {
-        if (response == null || !Objects.equals(tx.getPaymentKey(), response.getPaymentKey())) {
-            return ProviderCancellation.unverified();
-        }
-        return providerCancellation(
-                tx.getGrossAmount(),
-                response.getStatus(),
-                response.getTotalAmount(),
-                response.getBalanceAmount(),
-                response.getCancels());
-    }
-
-    private ProviderCancellation resolveProviderCancellation(
-            PaymentTransaction tx,
-            com.example.mate.dto.TossPaymentDTO.ConfirmResponse response) {
-        if (response == null || !Objects.equals(tx.getPaymentKey(), response.getPaymentKey())) {
-            return ProviderCancellation.unverified();
-        }
-        return providerCancellation(
-                tx.getGrossAmount(),
-                response.getStatus(),
-                response.getTotalAmount(),
-                response.getBalanceAmount(),
-                response.getCancels());
-    }
-
-    private ProviderCancellation providerCancellation(
-            Integer expectedGrossAmount,
-            String paymentStatus,
-            Integer totalAmount,
-            Integer balanceAmount,
-            List<com.example.mate.dto.TossPaymentDTO.CancelDetail> cancels) {
-        if (expectedGrossAmount == null
-                || expectedGrossAmount < 0
-                || totalAmount == null
-                || !expectedGrossAmount.equals(totalAmount)) {
-            return ProviderCancellation.unverified();
-        }
-        if ("DONE".equalsIgnoreCase(paymentStatus)) {
-            if ((balanceAmount != null && !balanceAmount.equals(totalAmount))
-                    || (cancels != null && !cancels.isEmpty())) {
-                return ProviderCancellation.unverified();
-            }
-            return new ProviderCancellation(0, true);
-        }
-        if (!isCanceledProviderStatus(paymentStatus)) {
-            return ProviderCancellation.unverified();
-        }
-        if (cancels != null && !cancels.isEmpty()) {
-            long canceledAmount = 0;
-            for (com.example.mate.dto.TossPaymentDTO.CancelDetail cancel : cancels) {
-                if (cancel == null
-                        || !isCompletedProviderCancellation(cancel.getCancelStatus())
-                        || cancel.getCancelAmount() == null
-                        || cancel.getCancelAmount() <= 0) {
-                    continue;
-                }
-                canceledAmount += cancel.getCancelAmount();
-                if (canceledAmount > totalAmount) {
-                    return ProviderCancellation.unverified();
-                }
-            }
-            if (canceledAmount > 0) {
-                return new ProviderCancellation((int) canceledAmount, true);
-            }
-        }
-        if (totalAmount != null && balanceAmount != null
-                && totalAmount >= 0 && balanceAmount >= 0 && balanceAmount <= totalAmount) {
-            return new ProviderCancellation(totalAmount - balanceAmount, true);
-        }
-        return ProviderCancellation.unverified();
-    }
-
-    private boolean isCanceledProviderStatus(String paymentStatus) {
-        return paymentStatus != null
-                && ("CANCELED".equalsIgnoreCase(paymentStatus)
-                        || "PARTIAL_CANCELED".equalsIgnoreCase(paymentStatus));
-    }
-
-    private boolean isCompletedProviderCancellation(String cancelStatus) {
-        if (cancelStatus == null || cancelStatus.isBlank()) {
-            return false;
-        }
-        return "DONE".equalsIgnoreCase(cancelStatus)
-                || "COMPLETED".equalsIgnoreCase(cancelStatus);
-    }
-
-    private record ProviderCancellation(int canceledAmount, boolean verified) {
-        private static ProviderCancellation unverified() {
-            return new ProviderCancellation(0, false);
-        }
-
-        private boolean provesAtLeast(int requestedAmount) {
-            return verified && canceledAmount >= requestedAmount;
-        }
+        return validator.buildCancelResponse(applicationId, tx);
     }
 
     private PaymentTransaction createPaymentTransaction(PartyApplication application, PaymentIntent intent, String paymentKey) {
@@ -480,7 +389,7 @@ public class PaymentTransactionService {
                 .orElseThrow(() -> new PartyNotFoundException(application.getPartyId()));
 
         int grossAmount = application.getDepositAmount() != null ? application.getDepositAmount() : 0;
-        PaymentFlowType flowType = resolveFlowType(application, intent);
+        PaymentFlowType flowType = validator.resolveFlowType(application, intent);
 
         PaymentTransaction tx = PaymentTransaction.builder()
                 .partyId(application.getPartyId())
@@ -501,58 +410,6 @@ public class PaymentTransactionService {
         return paymentTransactionRepository.save(tx);
     }
 
-    private PaymentFlowType resolveFlowType(PartyApplication application, PaymentIntent intent) {
-        if (intent != null && intent.getFlowType() != null) {
-            return intent.getFlowType();
-        }
-        return inferFlowType(application.getPaymentType());
-    }
-
-    private PaymentFlowType inferFlowType(PartyApplication.PaymentType paymentType) {
-        if (paymentType == PartyApplication.PaymentType.FULL) {
-            return PaymentFlowType.SELLING_FULL;
-        }
-        return PaymentFlowType.DEPOSIT;
-    }
-
-    private boolean isAlreadyCancelledByProvider(RuntimeException ex) {
-        if (!(ex instanceof TossPaymentException tossEx)) {
-            return false;
-        }
-
-        String tossErrorCode = tossEx.getTossErrorCode();
-        if (tossErrorCode != null) {
-            return "ALREADY_CANCELED_PAYMENT".equals(tossErrorCode)
-                    || "ALREADY_FULLY_CANCELED".equals(tossErrorCode)
-                    || "PAYMENT_ALREADY_CANCELED".equals(tossErrorCode);
-        }
-
-        HttpStatus status = tossEx.getStatusCode() instanceof HttpStatus
-                ? (HttpStatus) tossEx.getStatusCode()
-                : null;
-        boolean conflictStatus = status == HttpStatus.CONFLICT || status == HttpStatus.NOT_FOUND;
-        String message = tossEx.getMessage() == null ? "" : tossEx.getMessage().toLowerCase();
-        return conflictStatus && (message.contains("already") || message.contains("이미 취소된"));
-    }
-
-    private void applyTransactionFields(PartyApplicationDTO.Response response, PaymentTransaction tx) {
-        response.setFeeAmount(tx.getFeeAmount());
-        response.setNetSettlementAmount(tx.getNetAmount());
-        response.setPaymentStatus(tx.getPaymentStatus());
-        response.setSettlementStatus(tx.getSettlementStatus());
-    }
-
-    private PartyApplicationDTO.CancelResponse buildCancelResponse(Long applicationId, PaymentTransaction tx) {
-        return PartyApplicationDTO.CancelResponse.builder()
-                .applicationId(applicationId)
-                .refundAmount(tx.getRefundAmount())
-                .feeCharged(tx.getFeeAmount())
-                .refundPolicyApplied(tx.getRefundPolicyApplied())
-                .paymentStatus(tx.getPaymentStatus())
-                .settlementStatus(tx.getSettlementStatus())
-                .build();
-    }
-
     private PartyApplicationDTO.CancelResponse buildExistingCanceledResponse(
             Long applicationId,
             PaymentTransaction tx) {
@@ -562,75 +419,7 @@ public class PaymentTransactionService {
                     Objects.requireNonNullElse(tx.getGrossAmount(), 0));
             sellerRecoveryService.recordSettledRefund(tx, originalPaidAmount);
         }
-        return buildCancelResponse(applicationId, tx);
-    }
-
-    private void requireTransactionMatchesApplication(PaymentTransaction tx, PartyApplication application) {
-        if (tx == null
-                || application == null
-                || (tx.getApplicationId() != null && application.getId() != null
-                        && !Objects.equals(tx.getApplicationId(), application.getId()))
-                || (tx.getPartyId() != null && application.getPartyId() != null
-                        && !Objects.equals(tx.getPartyId(), application.getPartyId()))
-                || (tx.getBuyerUserId() != null && application.getApplicantId() != null
-                        && !Objects.equals(tx.getBuyerUserId(), application.getApplicantId()))
-                || (tx.getOrderId() != null && application.getOrderId() != null
-                        && !Objects.equals(tx.getOrderId(), application.getOrderId()))
-                || (tx.getPaymentKey() != null && application.getPaymentKey() != null
-                        && !Objects.equals(tx.getPaymentKey(), application.getPaymentKey()))
-                || (tx.getGrossAmount() != null && application.getDepositAmount() != null
-                        && !Objects.equals(tx.getGrossAmount(), application.getDepositAmount()))) {
-            throw new IllegalStateException("결제 트랜잭션이 신청의 결제 정보와 일치하지 않습니다.");
-        }
-    }
-
-    private void requireCompleteTransactionMatchesApplication(
-            PaymentTransaction tx,
-            PartyApplication application) {
-        requireTransactionMatchesApplication(tx, application);
-        if (application.getId() == null
-                || application.getPartyId() == null
-                || application.getApplicantId() == null
-                || application.getOrderId() == null
-                || application.getOrderId().isBlank()
-                || application.getPaymentKey() == null
-                || application.getPaymentKey().isBlank()
-                || application.getDepositAmount() == null
-                || tx.getApplicationId() == null
-                || tx.getPartyId() == null
-                || tx.getBuyerUserId() == null
-                || tx.getOrderId() == null
-                || tx.getOrderId().isBlank()
-                || tx.getPaymentKey() == null
-                || tx.getPaymentKey().isBlank()
-                || tx.getGrossAmount() == null) {
-            throw new IllegalStateException("취소 정리 대상의 결제 연결 정보를 완전히 확인할 수 없습니다.");
-        }
-    }
-
-    private void requirePersistedProviderCancellationProof(PaymentTransaction tx) {
-        Integer grossAmount = tx.getGrossAmount();
-        Integer refundAmount = tx.getRefundAmount();
-        Integer feeAmount = tx.getFeeAmount();
-        Integer requestedRefundAmount = tx.getRequestedRefundAmount();
-        Integer requestedFeeAmount = tx.getRequestedFeeAmount();
-        if (tx.getProviderReconciledAt() == null
-                || tx.getCancellationRequestedAt() == null
-                || requestedRefundAmount == null
-                || requestedFeeAmount == null
-                || tx.getRefundPolicyApplied() == null
-                || tx.getRefundPolicyApplied().isBlank()
-                || grossAmount == null
-                || refundAmount == null
-                || feeAmount == null
-                || requestedRefundAmount < 0
-                || requestedFeeAmount < 0
-                || (long) requestedRefundAmount + requestedFeeAmount != grossAmount.longValue()
-                || refundAmount < requestedRefundAmount
-                || refundAmount > grossAmount
-                || (long) refundAmount + feeAmount != grossAmount.longValue()) {
-            throw new IllegalStateException("결제 취소 완료 증명을 확인할 수 없어 신청 정리를 보류합니다.");
-        }
+        return validator.buildCancelResponse(applicationId, tx);
     }
 
     private PaymentTransaction findExistingTransaction(String orderId, String paymentKey) {
@@ -642,44 +431,5 @@ public class PaymentTransactionService {
 
         return paymentTransactionRepository.findByPaymentKeyForUpdate(paymentKey)
                 .orElse(null);
-    }
-
-    private void validateExistingTransactionForRetry(
-            PaymentTransaction tx,
-            PartyApplication application,
-            PaymentIntent intent,
-            String paymentKey) {
-        validateExistingTransactionForRetry(tx);
-
-        if (!application.getOrderId().equals(tx.getOrderId())) {
-            throw new IllegalStateException("기존 결제 주문 정보가 일치하지 않습니다.");
-        }
-
-        if (!paymentKey.equals(tx.getPaymentKey())) {
-            throw new IllegalStateException("기존 결제 키가 일치하지 않습니다.");
-        }
-
-        PaymentFlowType expectedFlowType = resolveFlowType(application, intent);
-        if (tx.getFlowType() != expectedFlowType) {
-            throw new IllegalStateException("기존 결제 흐름과 요청 흐름이 일치하지 않습니다.");
-        }
-
-        Integer expectedGrossAmount = application.getDepositAmount();
-        if (expectedGrossAmount == null) {
-            throw new IllegalStateException("결제 금액 정보가 올바르지 않습니다.");
-        }
-
-        if (!expectedGrossAmount.equals(tx.getGrossAmount())) {
-            throw new IllegalStateException("기존 결제 금액이 변경되어 재시도할 수 없습니다.");
-        }
-    }
-
-    private void validateExistingTransactionForRetry(PaymentTransaction tx) {
-        if (tx.getPaymentStatus() == PaymentStatus.CANCELED) {
-            throw new IllegalStateException("기존 결제가 취소되어 재요청할 수 없습니다.");
-        }
-        if (tx.getPaymentStatus() == PaymentStatus.REFUND_FAILED) {
-            throw new IllegalStateException("기존 결제의 환불이 실패되어 재요청할 수 없습니다.");
-        }
     }
 }

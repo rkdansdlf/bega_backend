@@ -115,6 +115,27 @@ class BegaDiaryStatisticsCacheTest {
     }
 
     @Test
+    @DisplayName("getSeasonStatistics counts only diaries of the requested year")
+    void getSeasonStatistics_ignoresOtherYears() {
+        Long userId = 30L;
+        when(diaryRepository.findStatisticsRowsByUserIdOrderByDiaryDateDesc(userId)).thenReturn(List.of(
+                statsRow(LocalDate.of(2026, 4, 1), BegaDiary.DiaryWinning.LOSE, "잠실",
+                        BegaDiary.DiaryEmoji.HAPPY, "LG", "KT"),
+                statsRow(LocalDate.of(2025, 5, 2), BegaDiary.DiaryWinning.WIN, "고척",
+                        BegaDiary.DiaryEmoji.BEST, "LG", "SS"),
+                statsRow(LocalDate.of(2025, 5, 1), BegaDiary.DiaryWinning.WIN, "고척",
+                        BegaDiary.DiaryEmoji.BEST, "LG", "SS")));
+
+        DiaryStatisticsDto season = diaryService.getSeasonStatistics(userId, 2026);
+
+        assertThat(season.getTotalCount()).isEqualTo(1);
+        assertThat(season.getTotalWins()).isZero();
+        assertThat(season.getLongestWinStreak()).isZero();
+        assertThat(season.getStadiumVisitCounts()).containsOnlyKeys("잠실 야구장");
+        assertThat(season.getHappiestMonth()).isNull();
+    }
+
+    @Test
     @DisplayName("getStatistics calculates DTO fields from projection rows")
     void getStatistics_usesProjectionRowsForOutputFields() {
         Long userId = 20L;

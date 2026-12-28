@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Collection;
 import jakarta.persistence.LockModeType;
@@ -15,6 +16,11 @@ import jakarta.persistence.LockModeType;
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
     boolean existsByRelatedIdAndTypeIn(Long relatedId, Collection<Notification.NotificationType> types);
+
+    boolean existsByUserIdAndTypeAndCreatedAtAfter(
+            Long userId,
+            Notification.NotificationType type,
+            LocalDateTime after);
 
     // 사용자별 알림 목록 (최신순) — 페이징 지원
     Page<Notification> findByUserIdOrderByCreatedAtDesc(Long userId, Pageable pageable);
@@ -24,6 +30,17 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     // 읽지 않은 알림 개수
     Long countByUserIdAndIsReadFalse(Long userId);
+
+    interface UnreadTypeCount {
+        Notification.NotificationType getType();
+        long getUnreadCount();
+    }
+
+    @Query("SELECT n.type AS type, COUNT(n) AS unreadCount "
+            + "FROM Notification n "
+            + "WHERE n.userId = :userId AND n.isRead = false "
+            + "GROUP BY n.type")
+    List<UnreadTypeCount> countUnreadGroupedByType(@Param("userId") Long userId);
 
     // 조회 스냅샷의 ID만 잠가, 응답 ID와 실제 변경 대상을 일치시킨다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
