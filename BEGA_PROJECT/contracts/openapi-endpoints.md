@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **295**
-Operations: **320**
+Paths: **296**
+Operations: **321**
 
 ## account-security-controller
 
@@ -3557,6 +3557,25 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseProfileImageDto](openapi-schemas.md#apiresponseprofileimagedto)
+
+## public-profile-activity-summary-controller
+
+### GET `/api/users/profile/{handle}/activity-summary`
+- Operation ID: `getPublicActivitySummary`
+- Tags: `public-profile-activity-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `handle` | path | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponsePublicProfileActivitySummaryDto](openapi-schemas.md#apiresponsepublicprofileactivitysummarydto)
 
 ## ranking-prediction-accuracy-controller
 

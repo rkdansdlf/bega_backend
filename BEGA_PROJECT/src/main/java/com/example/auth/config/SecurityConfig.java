@@ -161,6 +161,7 @@ public class SecurityConfig {
                         "/api/users/profile/*/follow-counts",
                         "/api/users/profile/*/followers",
                         "/api/users/profile/*/following",
+                        "/api/users/profile/*/activity-summary",
                         "/api/leaderboard",
                         "/api/leaderboard/hot-streaks",
                         "/api/leaderboard/recent-scores",
