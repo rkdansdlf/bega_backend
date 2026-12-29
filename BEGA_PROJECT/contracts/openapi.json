@@ -4025,6 +4025,26 @@
         },
         "type" : "object"
       },
+      "Game" : {
+        "properties" : {
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "gameId" : {
+            "type" : "string"
+          },
+          "gameStatus" : {
+            "type" : "string"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "startTime" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "GameBattleRecap" : {
         "properties" : {
           "awayScore" : {
@@ -7142,7 +7162,7 @@
             "type" : "string"
           },
           "type" : {
-            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],
+            "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "CHECK_IN_DEADLINE_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],
             "type" : "string"
           }
         },
@@ -9116,6 +9136,35 @@
         },
         "type" : "object"
       },
+      "RecruitingParty" : {
+        "properties" : {
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "currentParticipants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "gameTime" : {
+            "type" : "string"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "maxParticipants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "section" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RecruitmentLinkedContentRes" : {
         "properties" : {
           "awayTeam" : {
@@ -9793,6 +9842,37 @@
             "type" : "string"
           },
           "team" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "StadiumTodaySummaryDto" : {
+        "properties" : {
+          "date" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "games" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Game"
+            },
+            "type" : "array"
+          },
+          "manualDataRequest" : {
+            "$ref" : "#/components/schemas/ManualBaseballDataRequest"
+          },
+          "parties" : {
+            "items" : {
+              "$ref" : "#/components/schemas/RecruitingParty"
+            },
+            "type" : "array"
+          },
+          "recruitingPartyCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "stadiumId" : {
             "type" : "string"
           }
         },
@@ -20105,6 +20185,37 @@
                     "$ref" : "#/components/schemas/PlaceDto"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "stadium-api-controller" ]
+      }
+    },
+    "/api/stadiums/{stadiumId}/today" : {
+      "get" : {
+        "operationId" : "getTodaySummary",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "stadiumId",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json; charset=UTF-8" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StadiumTodaySummaryDto"
+                }
+              },
+              "application/json;charset=UTF-8" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StadiumTodaySummaryDto"
                 }
               }
             },

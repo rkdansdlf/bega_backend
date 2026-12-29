@@ -3030,6 +3030,19 @@ Schema: `{<br>  "properties" : {<br>    "followerCount" : {<br>      "format" : 
 | `followingCount` | no | `integer (int64)` | — | — |
 | `notifyNewPosts` | no | `boolean` | — | — |
 
+<a id="game"></a>
+## Game
+Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "type" : "string"<br>    },<br>    "gameStatus" : {<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "startTime" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayTeam` | no | `string` | — | — |
+| `gameId` | no | `string` | — | — |
+| `gameStatus` | no | `string` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `startTime` | no | `string` | — | — |
+
 <a id="gamebattlerecap"></a>
 ## GameBattleRecap
 Schema: `{<br>  "properties" : {<br>    "awayScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "awayVoteRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "awayVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "battleWinnerTeam" : {<br>      "type" : "string"<br>    },<br>    "gameId" : {<br>      "type" : "string"<br>    },<br>    "gameStatus" : {<br>      "type" : "string"<br>    },<br>    "homeScore" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "homeVoteRate" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "homeVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "shareText" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "totalVotes" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -4649,7 +4662,7 @@ Schema: `{<br>  "properties" : {<br>    "cheerUnread" : {<br>      "format" : "i
 
 <a id="notificationresponse"></a>
 ## NotificationResponse
-Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "isRead" : {<br>      "type" : "boolean"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "relatedId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "title" : {<br>      "type" : "string"<br>    },<br>    "type" : {<br>      "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "isRead" : {<br>      "type" : "boolean"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "relatedId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "title" : {<br>      "type" : "string"<br>    },<br>    "type" : {<br>      "enum" : [ "APPLICATION_RECEIVED", "APPLICATION_APPROVED", "APPLICATION_REJECTED", "PARTY_EXPIRED", "PARTY_AUTO_COMPLETED", "GAME_TOMORROW_REMINDER", "GAME_DAY_REMINDER", "CHECK_IN_DEADLINE_REMINDER", "HOST_RESPONSE_NUDGE", "REVIEW_REQUEST", "PARTY_CANCELLED_HOST_DELETED", "PARTY_PARTICIPANT_LEFT", "POST_COMMENT", "COMMENT_REPLY", "POST_LIKE", "POST_REPOST", "NEW_FOLLOWER", "FOLLOWING_NEW_POST", "NEW_DEVICE_LOGIN", "RANKING_PREDICTION_SETTLED", "PREDICTION_DEADLINE_REMINDER" ],<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
@@ -4663,7 +4676,7 @@ Schema: `{<br>  "properties" : {<br>    "createdAt" : {<br>      "format" : "dat
 | `type` | no | `string` | — | — |
 
 #### Property metadata: `type`
-- Enum: `APPLICATION_RECEIVED`, `APPLICATION_APPROVED`, `APPLICATION_REJECTED`, `PARTY_EXPIRED`, `PARTY_AUTO_COMPLETED`, `GAME_TOMORROW_REMINDER`, `GAME_DAY_REMINDER`, `HOST_RESPONSE_NUDGE`, `REVIEW_REQUEST`, `PARTY_CANCELLED_HOST_DELETED`, `PARTY_PARTICIPANT_LEFT`, `POST_COMMENT`, `COMMENT_REPLY`, `POST_LIKE`, `POST_REPOST`, `NEW_FOLLOWER`, `FOLLOWING_NEW_POST`, `NEW_DEVICE_LOGIN`, `RANKING_PREDICTION_SETTLED`, `PREDICTION_DEADLINE_REMINDER`
+- Enum: `APPLICATION_RECEIVED`, `APPLICATION_APPROVED`, `APPLICATION_REJECTED`, `PARTY_EXPIRED`, `PARTY_AUTO_COMPLETED`, `GAME_TOMORROW_REMINDER`, `GAME_DAY_REMINDER`, `CHECK_IN_DEADLINE_REMINDER`, `HOST_RESPONSE_NUDGE`, `REVIEW_REQUEST`, `PARTY_CANCELLED_HOST_DELETED`, `PARTY_PARTICIPANT_LEFT`, `POST_COMMENT`, `COMMENT_REPLY`, `POST_LIKE`, `POST_REPOST`, `NEW_FOLLOWER`, `FOLLOWING_NEW_POST`, `NEW_DEVICE_LOGIN`, `RANKING_PREDICTION_SETTLED`, `PREDICTION_DEADLINE_REMINDER`
 
 <a id="oauthemailchallengeconfirmdto"></a>
 ## OAuthEmailChallengeConfirmDto
@@ -5813,6 +5826,21 @@ Schema: `{<br>  "properties" : {<br>    "term" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `term` | no | `string` | — | — |
 
+<a id="recruitingparty"></a>
+## RecruitingParty
+Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "currentParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "gameTime" : {<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "maxParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayTeam` | no | `string` | — | — |
+| `currentParticipants` | no | `integer (int32)` | — | — |
+| `gameTime` | no | `string` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `id` | no | `integer (int64)` | — | — |
+| `maxParticipants` | no | `integer (int32)` | — | — |
+| `section` | no | `string` | — | — |
+
 <a id="recruitmentlinkedcontentres"></a>
 ## RecruitmentLinkedContentRes
 Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "currentParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "description" : {<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "gameTime" : {<br>      "example" : "18:30:00",<br>      "format" : "time",<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "maxParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "price" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recruiting" : {<br>      "type" : "boolean"<br>    },<br>    "reservationDepositAmount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "type" : "string"<br>    },<br>    "ticketPrice" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -6173,6 +6201,20 @@ Schema: `{<br>  "properties" : {<br>    "address" : {<br>      "type" : "string"
 | `stadiumId` | no | `string` | — | — |
 | `stadiumName` | no | `string` | — | — |
 | `team` | no | `string` | — | — |
+
+<a id="stadiumtodaysummarydto"></a>
+## StadiumTodaySummaryDto
+Schema: `{<br>  "properties" : {<br>    "date" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "games" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/Game"<br>      },<br>      "type" : "array"<br>    },<br>    "manualDataRequest" : {<br>      "$ref" : "#/components/schemas/ManualBaseballDataRequest"<br>    },<br>    "parties" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/RecruitingParty"<br>      },<br>      "type" : "array"<br>    },<br>    "recruitingPartyCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "stadiumId" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `date` | no | `string (date)` | — | — |
+| `games` | no | `array<[Game](openapi-schemas.md#game)>` | — | — |
+| `manualDataRequest` | no | [ManualBaseballDataRequest](openapi-schemas.md#manualbaseballdatarequest) | — | — |
+| `parties` | no | `array<[RecruitingParty](openapi-schemas.md#recruitingparty)>` | — | — |
+| `recruitingPartyCount` | no | `integer (int32)` | — | — |
+| `stadiumId` | no | `string` | — | — |
 
 <a id="storedchatmessage"></a>
 ## StoredChatMessage

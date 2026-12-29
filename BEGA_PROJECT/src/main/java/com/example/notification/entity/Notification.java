@@ -59,6 +59,7 @@ public class Notification {
         PARTY_AUTO_COMPLETED("파티 자동 완료"),
         GAME_TOMORROW_REMINDER("내일 경기 알림"),
         GAME_DAY_REMINDER("오늘 경기 알림"),
+        CHECK_IN_DEADLINE_REMINDER("체크인 마감 임박"),
         HOST_RESPONSE_NUDGE("호스트 응답 촉구"),
         REVIEW_REQUEST("리뷰 요청"),
         PARTY_CANCELLED_HOST_DELETED("파티 취소 (호스트 탈퇴)"),
@@ -91,7 +92,8 @@ public class Notification {
             return switch (this) {
                 case APPLICATION_RECEIVED, APPLICATION_APPROVED, APPLICATION_REJECTED,
                         PARTY_EXPIRED, PARTY_AUTO_COMPLETED, GAME_TOMORROW_REMINDER,
-                        GAME_DAY_REMINDER, HOST_RESPONSE_NUDGE, REVIEW_REQUEST,
+                        GAME_DAY_REMINDER, CHECK_IN_DEADLINE_REMINDER, HOST_RESPONSE_NUDGE,
+                        REVIEW_REQUEST,
                         PARTY_CANCELLED_HOST_DELETED, PARTY_PARTICIPANT_LEFT -> true;
                 default -> false;
             };
