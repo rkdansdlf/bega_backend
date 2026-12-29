@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class StreakDefenseService {
 
     static final int STREAK_RISK_THRESHOLD = 3;
-    private static final int[] STREAK_MILESTONES = { 3, 5, 7, 10, 15, 20 };
+    static final int[] STREAK_MILESTONES = { 3, 5, 7, 10, 15, 20 };
 
     private final LeaderboardService leaderboardService;
     private final PowerupService powerupService;
@@ -74,7 +74,7 @@ public class StreakDefenseService {
                 reason);
     }
 
-    int resolveNextMilestone(int currentStreak) {
+    static int resolveNextMilestone(int currentStreak) {
         for (int milestone : STREAK_MILESTONES) {
             if (currentStreak < milestone) {
                 return milestone;
