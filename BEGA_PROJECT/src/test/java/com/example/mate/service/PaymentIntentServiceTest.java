@@ -12,11 +12,11 @@ import com.example.mate.repository.PartyApplicationRepository;
 import com.example.mate.repository.PartyRepository;
 import com.example.mate.repository.PaymentIntentRepository;
 import com.example.mate.repository.PaymentIntentReconciliationEventRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.jobrunr.jobs.lambdas.JobLambda;
 import com.example.common.jobs.JobSubmissionGateway;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -79,8 +79,27 @@ class PaymentIntentServiceTest {
         @Mock
         private PaymentIntentReconciliationService paymentIntentReconciliationService;
 
-        @InjectMocks
         private PaymentIntentService paymentIntentService;
+
+        @BeforeEach
+        void setUp() {
+                PaymentIntentVerificationService verificationService = new PaymentIntentVerificationService(
+                                paymentIntentRepository,
+                                reconciliationEventRepository,
+                                jobScheduler);
+                paymentIntentService = new PaymentIntentService(
+                                paymentIntentRepository,
+                                verificationService,
+                                applicationRepository,
+                                partyRepository,
+                                paymentAmountCalculator,
+                                tossPaymentService,
+                                jobScheduler,
+                                paymentMetricsService,
+                                paymentIntentReconciliationService,
+                                userService,
+                                userRepository);
+        }
 
         @Test
         void reserveConfirmationAttempt_returnsFalseWhenItCreatesTheFirstMarker() {
