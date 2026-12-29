@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **363**
+Schemas: **366**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -1796,6 +1796,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [PayoutHoldPageDto](openapi-schemas.md#payoutholdpagedto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsependingreviewreminderdto"></a>
+## ApiResponsePendingReviewReminderDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/PendingReviewReminderDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [PendingReviewReminderDto](openapi-schemas.md#pendingreviewreminderdto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -5104,6 +5128,34 @@ Schema: `{<br>  "properties" : {<br>    "items" : {<br>      "items" : {<br>    
 | `size` | no | `integer (int32)` | — | — |
 | `totalElements` | no | `integer (int64)` | — | — |
 | `totalPages` | no | `integer (int32)` | — | — |
+
+<a id="pendingreviewitem"></a>
+## PendingReviewItem
+Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "myRole" : {<br>      "type" : "string"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "revieweeHandle" : {<br>      "type" : "string"<br>    },<br>    "revieweeName" : {<br>      "type" : "string"<br>    },<br>    "revieweeRole" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayTeam` | no | `string` | — | — |
+| `gameDate` | no | `string (date)` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `myRole` | no | `string` | — | — |
+| `partyId` | no | `integer (int64)` | — | — |
+| `revieweeHandle` | no | `string` | — | — |
+| `revieweeName` | no | `string` | — | — |
+| `revieweeRole` | no | `string` | — | — |
+| `section` | no | `string` | — | — |
+| `stadium` | no | `string` | — | — |
+
+<a id="pendingreviewreminderdto"></a>
+## PendingReviewReminderDto
+Schema: `{<br>  "properties" : {<br>    "items" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/PendingReviewItem"<br>      },<br>      "type" : "array"<br>    },<br>    "totalPendingCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `items` | no | `array<[PendingReviewItem](openapi-schemas.md#pendingreviewitem)>` | — | — |
+| `totalPendingCount` | no | `integer (int32)` | — | — |
 
 <a id="pitcherdto"></a>
 ## PitcherDto
