@@ -37,6 +37,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -96,6 +97,20 @@ class AiProxySecurityIntegrationTest {
                 .willReturn(new ProxyByteResponse(HttpStatus.OK, new HttpHeaders(), RESPONSE_BODY));
         given(aiProxyService.forwardGet(eq("/ai/release-decision/presets")))
                 .willReturn(new ProxyByteResponse(HttpStatus.OK, new HttpHeaders(), RESPONSE_BODY));
+    }
+
+    @Test
+    @DisplayName("feedback summary is restricted to admins")
+    void feedbackSummary_allowsAdminOnly() throws Exception {
+        String endpoint = "/api/ai/chat/feedback/summary";
+        given(aiProxyService.forwardGet(eq("/ai/chat/feedback/summary?days=7&limit=10")))
+                .willReturn(new ProxyByteResponse(HttpStatus.OK, new HttpHeaders(), RESPONSE_BODY));
+
+        mockMvc.perform(get(endpoint)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(endpoint).with(user("tester").roles("USER"))).andExpect(status().isForbidden());
+        verifyNoInteractions(aiProxyService);
+
+        mockMvc.perform(get(endpoint).with(user("admin").roles("ADMIN"))).andExpect(status().isOk());
     }
 
     @Test
