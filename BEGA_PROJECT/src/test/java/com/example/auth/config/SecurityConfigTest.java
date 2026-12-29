@@ -79,6 +79,16 @@ class SecurityConfigTest {
     }
 
     @Test
+    @DisplayName("public GET endpoints should expose host reviews and host trust summary")
+    void publicGetEndpoints_exposeHostReviewsAndTrustSummary() throws Exception {
+        String[] publicGetEndpoints = getPrivateStaticStringArray("PUBLIC_GET_ENDPOINTS");
+
+        assertThat(publicGetEndpoints).contains(
+                "/api/reviews/host/*",
+                "/api/reviews/host/*/trust-summary");
+    }
+
+    @Test
     @DisplayName("prod profile should not expose debug or diagnostics endpoints publicly")
     void publicSystemEndpoints_excludeDiagnosticsInProd() {
         SecurityConfig securityConfig = newSecurityConfig("prod");

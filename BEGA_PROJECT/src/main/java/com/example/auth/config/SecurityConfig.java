@@ -169,7 +169,8 @@ public class SecurityConfig {
                         "/api/leaderboard/profile/*",
                         "/api/leaderboard/profile/*/rank",
                         "/api/leaderboard/achievements/rare",
-                        "/api/reviews/host/*"
+                        "/api/reviews/host/*",
+                        "/api/reviews/host/*/trust-summary"
         };
 
         /** 공개 파티 조회 엔드포인트 (my는 제외) */

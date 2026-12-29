@@ -1084,6 +1084,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseHostTrustSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/HostTrustSummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseInitMediaUploadResponse" : {
         "properties" : {
           "code" : {
@@ -4900,6 +4923,42 @@
           },
           "rankingSnapshot" : {
             "$ref" : "#/components/schemas/HomeRankingSnapshotDto"
+          }
+        },
+        "type" : "object"
+      },
+      "HostTrustSummaryDto" : {
+        "properties" : {
+          "averageRating" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "completedHostPartyCount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "hostHandle" : {
+            "type" : "string"
+          },
+          "hostName" : {
+            "type" : "string"
+          },
+          "positiveReviewRate" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recentHighlights" : {
+            "items" : {
+              "$ref" : "#/components/schemas/RecentReviewHighlight"
+            },
+            "type" : "array"
+          },
+          "totalReviewCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "trustBadge" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -8814,6 +8873,22 @@
           }
         },
         "required" : [ "createdAt", "exactMatchCount", "id", "seasonYear", "settledAt", "shareId", "teamDetails", "teamIdsInOrder" ],
+        "type" : "object"
+      },
+      "RecentReviewHighlight" : {
+        "properties" : {
+          "comment" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "rating" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
         "type" : "object"
       },
       "RecentScoreDto" : {
@@ -19364,6 +19439,32 @@
         },
         "summary" : "List host reviews",
         "tags" : [ "party-review-controller" ]
+      }
+    },
+    "/api/reviews/host/{handle}/trust-summary" : {
+      "get" : {
+        "operationId" : "getHostTrustSummary",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "handle",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseHostTrustSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "host-trust-summary-controller" ]
       }
     },
     "/api/reviews/party/{partyId}" : {
