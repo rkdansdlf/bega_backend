@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **354**
+Schemas: **357**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -828,6 +828,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [HomeFavoriteTeamFocusDto](openapi-schemas.md#homefavoriteteamfocusdto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsehosttrustsummarydto"></a>
+## ApiResponseHostTrustSummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/HostTrustSummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [HostTrustSummaryDto](openapi-schemas.md#hosttrustsummarydto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -3395,6 +3419,22 @@ Schema: `{<br>  "properties" : {<br>    "featuredMates" : {<br>      "items" : {
 | `hotCheerPosts` | no | `array<[PostSummaryRes](openapi-schemas.md#postsummaryres)>` | — | — |
 | `rankingSnapshot` | no | [HomeRankingSnapshotDto](openapi-schemas.md#homerankingsnapshotdto) | — | — |
 
+<a id="hosttrustsummarydto"></a>
+## HostTrustSummaryDto
+Schema: `{<br>  "properties" : {<br>    "averageRating" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "completedHostPartyCount" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "hostHandle" : {<br>      "type" : "string"<br>    },<br>    "hostName" : {<br>      "type" : "string"<br>    },<br>    "positiveReviewRate" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "recentHighlights" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/RecentReviewHighlight"<br>      },<br>      "type" : "array"<br>    },<br>    "totalReviewCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "trustBadge" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `averageRating` | no | `number (double)` | — | — |
+| `completedHostPartyCount` | no | `integer (int64)` | — | — |
+| `hostHandle` | no | `string` | — | — |
+| `hostName` | no | `string` | — | — |
+| `positiveReviewRate` | no | `integer (int32)` | — | — |
+| `recentHighlights` | no | `array<[RecentReviewHighlight](openapi-schemas.md#recentreviewhighlight)>` | — | — |
+| `totalReviewCount` | no | `integer (int32)` | — | — |
+| `trustBadge` | no | `string` | — | — |
+
 <a id="hotstreakdto"></a>
 ## HotStreakDto
 Schema: `{<br>  "properties" : {<br>    "handle" : {<br>      "type" : "string"<br>    },<br>    "level" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "profileImageUrl" : {<br>      "type" : "string"<br>    },<br>    "rankTier" : {<br>      "type" : "string"<br>    },<br>    "streak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalScore" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "userName" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -5631,6 +5671,17 @@ Required properties: `createdAt`, `exactMatchCount`, `id`, `seasonYear`, `settle
 | `shareId` | yes | `{<br>  "type" : [ "string", "null" ]<br>}` | — | — |
 | `teamDetails` | yes | `array<[TeamRankingDetail](openapi-schemas.md#teamrankingdetail)>` | — | — |
 | `teamIdsInOrder` | yes | `array<string>` | — | — |
+
+<a id="recentreviewhighlight"></a>
+## RecentReviewHighlight
+Schema: `{<br>  "properties" : {<br>    "comment" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "rating" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `comment` | no | `string` | — | — |
+| `createdAt` | no | `string (date-time)` | — | — |
+| `rating` | no | `integer (int32)` | — | — |
 
 <a id="recentscoredto"></a>
 ## RecentScoreDto

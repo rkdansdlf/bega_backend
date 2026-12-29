@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **296**
-Operations: **321**
+Paths: **297**
+Operations: **322**
 
 ## account-security-controller
 
@@ -2355,6 +2355,25 @@ OK
 
 Media type: `*/*`
 Schema: [ScheduleNavigationDto](openapi-schemas.md#schedulenavigationdto)
+
+## host-trust-summary-controller
+
+### GET `/api/reviews/host/{handle}/trust-summary`
+- Operation ID: `getHostTrustSummary`
+- Tags: `host-trust-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `handle` | path | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseHostTrustSummaryDto](openapi-schemas.md#apiresponsehosttrustsummarydto)
 
 ## image-controller
 
