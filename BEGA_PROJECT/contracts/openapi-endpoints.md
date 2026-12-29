@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **297**
-Operations: **322**
+Paths: **298**
+Operations: **323**
 
 ## account-security-controller
 
@@ -2521,6 +2521,20 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseMateInternalSettlementPayoutResponse](openapi-schemas.md#apiresponsemateinternalsettlementpayoutresponse)
+
+## leaderboard-rival-promotion-controller
+
+### GET `/api/leaderboard/me/rival-promotion`
+- Operation ID: `getMyRivalPromotionSummary`
+- Tags: `leaderboard-rival-promotion-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseLeaderboardRivalPromotionDto](openapi-schemas.md#apiresponseleaderboardrivalpromotiondto)
 
 ## mate-search-term-controller
 

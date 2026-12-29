@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **357**
+Schemas: **360**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -900,6 +900,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | `integer (int32)` | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponseleaderboardrivalpromotiondto"></a>
+## ApiResponseLeaderboardRivalPromotionDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/LeaderboardRivalPromotionDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [LeaderboardRivalPromotionDto](openapi-schemas.md#leaderboardrivalpromotiondto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -3537,6 +3561,31 @@ Schema: `{<br>  "properties" : {<br>    "accuracy" : {<br>      "format" : "doub
 | `streak` | no | `integer (int32)` | — | — |
 | `userName` | no | `string` | — | — |
 
+<a id="leaderboardrivalpromotiondto"></a>
+## LeaderboardRivalPromotionDto
+Schema: `{<br>  "properties" : {<br>    "currentStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "currentTierLabel" : {<br>      "type" : "string"<br>    },<br>    "currentTierName" : {<br>      "type" : "string"<br>    },<br>    "estimatedWinsToNextTier" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "estimatedWinsToOvertakeNextRival" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "myLevel" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "myRank" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "myScore" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "nextTierLabel" : {<br>      "type" : "string"<br>    },<br>    "nextTierName" : {<br>      "type" : "string"<br>    },<br>    "nextWinComboPoints" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "pointsToNextTier" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "pointsToOvertakeNextRival" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "rivalsAhead" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/RivalEntry"<br>      },<br>      "type" : "array"<br>    },<br>    "rivalsBehind" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/RivalEntry"<br>      },<br>      "type" : "array"<br>    },<br>    "scope" : {<br>      "type" : "string"<br>    },<br>    "totalRankedUsers" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `currentStreak` | no | `integer (int32)` | — | — |
+| `currentTierLabel` | no | `string` | — | — |
+| `currentTierName` | no | `string` | — | — |
+| `estimatedWinsToNextTier` | no | `integer (int32)` | — | — |
+| `estimatedWinsToOvertakeNextRival` | no | `integer (int32)` | — | — |
+| `myLevel` | no | `integer (int32)` | — | — |
+| `myRank` | no | `integer (int64)` | — | — |
+| `myScore` | no | `integer (int64)` | — | — |
+| `nextTierLabel` | no | `string` | — | — |
+| `nextTierName` | no | `string` | — | — |
+| `nextWinComboPoints` | no | `integer (int32)` | — | — |
+| `pointsToNextTier` | no | `integer (int64)` | — | — |
+| `pointsToOvertakeNextRival` | no | `integer (int64)` | — | — |
+| `rivalsAhead` | no | `array<[RivalEntry](openapi-schemas.md#rivalentry)>` | — | — |
+| `rivalsBehind` | no | `array<[RivalEntry](openapi-schemas.md#rivalentry)>` | — | — |
+| `scope` | no | `string` | — | — |
+| `totalRankedUsers` | no | `integer (int64)` | — | — |
+
 <a id="leaguestartdatesdto"></a>
 ## LeagueStartDatesDto
 Schema: `{<br>  "properties" : {<br>    "koreanSeriesStart" : {<br>      "type" : "string"<br>    },<br>    "postseasonStart" : {<br>      "type" : "string"<br>    },<br>    "regularSeasonStart" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -5842,6 +5891,21 @@ Schema: `{<br>  "properties" : {<br>    "items" : {<br>      "items" : {<br>    
 | `page` | no | `integer (int32)` | — | — |
 | `size` | no | `integer (int32)` | — | — |
 | `totalElements` | no | `integer (int64)` | — | — |
+
+<a id="rivalentry"></a>
+## RivalEntry
+Schema: `{<br>  "properties" : {<br>    "handle" : {<br>      "type" : "string"<br>    },<br>    "rank" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "score" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "scoreGap" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "tierLabel" : {<br>      "type" : "string"<br>    },<br>    "userLevel" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "userName" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `handle` | no | `string` | — | — |
+| `rank` | no | `integer (int64)` | — | — |
+| `score` | no | `integer (int64)` | — | — |
+| `scoreGap` | no | `integer (int64)` | — | — |
+| `tierLabel` | no | `string` | — | — |
+| `userLevel` | no | `integer (int32)` | — | — |
+| `userName` | no | `string` | — | — |
 
 <a id="rolechangerequestdto"></a>
 ## RoleChangeRequestDto

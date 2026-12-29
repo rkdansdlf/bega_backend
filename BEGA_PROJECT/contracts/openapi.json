@@ -1154,6 +1154,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseLeaderboardRivalPromotionDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/LeaderboardRivalPromotionDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseListAccountSecurityEventDto" : {
         "properties" : {
           "code" : {
@@ -5119,6 +5142,78 @@
           },
           "userName" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "LeaderboardRivalPromotionDto" : {
+        "properties" : {
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "currentTierLabel" : {
+            "type" : "string"
+          },
+          "currentTierName" : {
+            "type" : "string"
+          },
+          "estimatedWinsToNextTier" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "estimatedWinsToOvertakeNextRival" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "myLevel" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "myRank" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "myScore" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "nextTierLabel" : {
+            "type" : "string"
+          },
+          "nextTierName" : {
+            "type" : "string"
+          },
+          "nextWinComboPoints" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "pointsToNextTier" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "pointsToOvertakeNextRival" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "rivalsAhead" : {
+            "items" : {
+              "$ref" : "#/components/schemas/RivalEntry"
+            },
+            "type" : "array"
+          },
+          "rivalsBehind" : {
+            "items" : {
+              "$ref" : "#/components/schemas/RivalEntry"
+            },
+            "type" : "array"
+          },
+          "scope" : {
+            "type" : "string"
+          },
+          "totalRankedUsers" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -9184,6 +9279,36 @@
           "totalElements" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "RivalEntry" : {
+        "properties" : {
+          "handle" : {
+            "type" : "string"
+          },
+          "rank" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "score" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "scoreGap" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tierLabel" : {
+            "type" : "string"
+          },
+          "userLevel" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "userName" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -17205,6 +17330,24 @@
           }
         },
         "tags" : [ "리더보드" ]
+      }
+    },
+    "/api/leaderboard/me/rival-promotion" : {
+      "get" : {
+        "operationId" : "getMyRivalPromotionSummary",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseLeaderboardRivalPromotionDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "leaderboard-rival-promotion-controller" ]
       }
     },
     "/api/leaderboard/me/streak-defense" : {
