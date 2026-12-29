@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **300**
-Operations: **325**
+Paths: **301**
+Operations: **326**
 
 ## account-security-controller
 
@@ -86,6 +86,26 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseVoid](openapi-schemas.md#apiresponsevoid)
+
+## admin-ai-feedback-proxy-controller
+
+### GET `/api/ai/chat/feedback/summary`
+- Operation ID: `feedbackSummary`
+- Tags: `admin-ai-feedback-proxy-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `days` | query | no | `integer (int32)` | — | — |
+| `limit` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: `string (byte)`
 
 ## admin-controller
 
