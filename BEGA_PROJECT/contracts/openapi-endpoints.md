@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **300**
-Operations: **325**
+Paths: **301**
+Operations: **326**
 
 ## account-security-controller
 
@@ -3591,6 +3591,26 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseMatePaymentCancelIntentResponse](openapi-schemas.md#apiresponsematepaymentcancelintentresponse)
+
+## pending-review-reminder-controller
+
+### GET `/api/reviews/pending`
+List pending mate reviews for current user
+- Operation ID: `getPendingReviews`
+- Tags: `pending-review-reminder-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `limit` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponsePendingReviewReminderDto](openapi-schemas.md#apiresponsependingreviewreminderdto)
 
 ## profile-image-controller
 

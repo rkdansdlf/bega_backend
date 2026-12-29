@@ -2058,6 +2058,29 @@
         },
         "type" : "object"
       },
+      "ApiResponsePendingReviewReminderDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PendingReviewReminderDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponsePlaceDto" : {
         "properties" : {
           "code" : {
@@ -8133,6 +8156,58 @@
             "type" : "integer"
           },
           "totalPages" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PendingReviewItem" : {
+        "properties" : {
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "gameDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "myRole" : {
+            "type" : "string"
+          },
+          "partyId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "revieweeHandle" : {
+            "type" : "string"
+          },
+          "revieweeName" : {
+            "type" : "string"
+          },
+          "revieweeRole" : {
+            "type" : "string"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "PendingReviewReminderDto" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PendingReviewItem"
+            },
+            "type" : "array"
+          },
+          "totalPendingCount" : {
             "format" : "int32",
             "type" : "integer"
           }
@@ -19874,6 +19949,35 @@
           }
         },
         "tags" : [ "party-review-controller" ]
+      }
+    },
+    "/api/reviews/pending" : {
+      "get" : {
+        "operationId" : "getPendingReviews",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 5,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePendingReviewReminderDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "summary" : "List pending mate reviews for current user",
+        "tags" : [ "pending-review-reminder-controller" ]
       }
     },
     "/api/seat-views" : {
