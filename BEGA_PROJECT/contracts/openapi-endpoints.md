@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **299**
-Operations: **324**
+Paths: **300**
+Operations: **325**
 
 ## account-security-controller
 
