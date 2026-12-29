@@ -65,12 +65,12 @@ public class ScoringService {
                 LocalDateTime.now(),
                 Prediction.ScoreSettlementStatus.PENDING,
                 Prediction.ScoreSettlementStatus.SETTLED) == 0) {
-            UserScore existingScore = userScoreRepository.findByUserId(userId).orElse(null);
+            UserScore existingScore = userScoreRepository.findByUserIdForUpdate(userId).orElse(null);
             return duplicatePredictionResult(userId, isCorrect, existingScore);
         }
 
         // 사용자 점수 조회 또는 생성
-        UserScore userScore = userScoreRepository.findByUserId(userId)
+        UserScore userScore = userScoreRepository.findByUserIdForUpdate(userId)
                 .orElseGet(() -> userScoreRepository.save(UserScore.createForUser(userId)));
 
         // 중복 처리 방지 (Idempotency)
@@ -278,7 +278,7 @@ public class ScoringService {
         }
 
         // 사용자 점수 조회 또는 생성
-        UserScore userScore = userScoreRepository.findByUserId(userId)
+        UserScore userScore = userScoreRepository.findByUserIdForUpdate(userId)
                 .orElseGet(() -> userScoreRepository.save(UserScore.createForUser(userId)));
 
         // 기존 기여 횟수 조회 (현재 기여 이전 값)

@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **369**
+Schemas: **368**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -3589,10 +3589,6 @@ Includes: `additionalProperties`
 }
 ```
 
-<a id="jsonnode"></a>
-## JsonNode
-Schema: `{ }`
-
 <a id="lastmessagepreview"></a>
 ## LastMessagePreview
 Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "senderId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -6279,14 +6275,14 @@ Schema: `{<br>  "properties" : {<br>    "date" : {<br>      "format" : "date",<b
 
 <a id="storedchatmessage"></a>
 ## StoredChatMessage
-Schema: `{<br>  "properties" : {<br>    "cached" : {<br>      "type" : "boolean"<br>    },<br>    "cancelled" : {<br>      "type" : "boolean"<br>    },<br>    "citations" : {<br>      "$ref" : "#/components/schemas/JsonNode"<br>    },<br>    "content" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "errorCode" : {<br>      "type" : "string"<br>    },<br>    "fallbackReason" : {<br>      "type" : "string"<br>    },<br>    "favorite" : {<br>      "type" : "boolean"<br>    },<br>    "finishReason" : {<br>      "type" : "string"<br>    },<br>    "intent" : {<br>      "type" : "string"<br>    },<br>    "messageId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "metadata" : {<br>      "$ref" : "#/components/schemas/JsonNode"<br>    },<br>    "plannerCacheHit" : {<br>      "type" : "boolean"<br>    },<br>    "plannerMode" : {<br>      "type" : "string"<br>    },<br>    "role" : {<br>      "enum" : [ "USER", "ASSISTANT" ],<br>      "type" : "string"<br>    },<br>    "sessionId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "status" : {<br>      "enum" : [ "COMPLETED", "CANCELLED", "ERROR" ],<br>      "type" : "string"<br>    },<br>    "strategy" : {<br>      "type" : "string"<br>    },<br>    "toolCalls" : {<br>      "$ref" : "#/components/schemas/JsonNode"<br>    },<br>    "toolExecutionMode" : {<br>      "type" : "string"<br>    },<br>    "updatedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "verified" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+Schema: `{<br>  "properties" : {<br>    "cached" : {<br>      "type" : "boolean"<br>    },<br>    "cancelled" : {<br>      "type" : "boolean"<br>    },<br>    "citations" : {<br>      "items" : {<br>        "additionalProperties" : { },<br>        "type" : "object"<br>      },<br>      "type" : "array"<br>    },<br>    "content" : {<br>      "type" : "string"<br>    },<br>    "createdAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "errorCode" : {<br>      "type" : "string"<br>    },<br>    "fallbackReason" : {<br>      "type" : "string"<br>    },<br>    "favorite" : {<br>      "type" : "boolean"<br>    },<br>    "finishReason" : {<br>      "type" : "string"<br>    },<br>    "intent" : {<br>      "type" : "string"<br>    },<br>    "messageId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "metadata" : {<br>      "additionalProperties" : { },<br>      "type" : "object"<br>    },<br>    "plannerCacheHit" : {<br>      "type" : "boolean"<br>    },<br>    "plannerMode" : {<br>      "type" : "string"<br>    },<br>    "role" : {<br>      "enum" : [ "USER", "ASSISTANT" ],<br>      "type" : "string"<br>    },<br>    "sessionId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "status" : {<br>      "enum" : [ "COMPLETED", "CANCELLED", "ERROR" ],<br>      "type" : "string"<br>    },<br>    "strategy" : {<br>      "type" : "string"<br>    },<br>    "toolCalls" : {<br>      "items" : {<br>        "additionalProperties" : { },<br>        "type" : "object"<br>      },<br>      "type" : "array"<br>    },<br>    "toolExecutionMode" : {<br>      "type" : "string"<br>    },<br>    "updatedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "verified" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
 
 ### Properties
 | Property | Required | Schema | Description | Constraints |
 | --- | --- | --- | --- | --- |
 | `cached` | no | `boolean` | — | — |
 | `cancelled` | no | `boolean` | — | — |
-| `citations` | no | [JsonNode](openapi-schemas.md#jsonnode) | — | — |
+| `citations` | no | `array<{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}>` | — | — |
 | `content` | no | `string` | — | — |
 | `createdAt` | no | `string (date-time)` | — | — |
 | `errorCode` | no | `string` | — | — |
@@ -6295,17 +6291,26 @@ Schema: `{<br>  "properties" : {<br>    "cached" : {<br>      "type" : "boolean"
 | `finishReason` | no | `string` | — | — |
 | `intent` | no | `string` | — | — |
 | `messageId` | no | `integer (int64)` | — | — |
-| `metadata` | no | [JsonNode](openapi-schemas.md#jsonnode) | — | — |
+| `metadata` | no | `composition` | — | — |
 | `plannerCacheHit` | no | `boolean` | — | — |
 | `plannerMode` | no | `string` | — | — |
 | `role` | no | `string` | — | — |
 | `sessionId` | no | `integer (int64)` | — | — |
 | `status` | no | `string` | — | — |
 | `strategy` | no | `string` | — | — |
-| `toolCalls` | no | [JsonNode](openapi-schemas.md#jsonnode) | — | — |
+| `toolCalls` | no | `array<{<br>  "additionalProperties" : { },<br>  "type" : "object"<br>}>` | — | — |
 | `toolExecutionMode` | no | `string` | — | — |
 | `updatedAt` | no | `string (date-time)` | — | — |
 | `verified` | no | `boolean` | — | — |
+
+#### Property composition: `metadata`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : { },
+  "type" : "object"
+}
+```
 
 #### Property metadata: `role`
 - Enum: `USER`, `ASSISTANT`
