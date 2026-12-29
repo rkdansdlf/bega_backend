@@ -17,6 +17,11 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 
     boolean existsByRelatedIdAndTypeIn(Long relatedId, Collection<Notification.NotificationType> types);
 
+    boolean existsByUserIdAndTypeAndRelatedId(
+            Long userId,
+            Notification.NotificationType type,
+            Long relatedId);
+
     boolean existsByUserIdAndTypeAndCreatedAtAfter(
             Long userId,
             Notification.NotificationType type,

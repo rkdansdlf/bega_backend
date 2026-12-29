@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **298**
-Operations: **323**
+Paths: **299**
+Operations: **324**
 
 ## account-security-controller
 
@@ -4107,6 +4107,26 @@ Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
 
 Media type: `application/json;charset=UTF-8`
 Schema: array<[PlaceDto](openapi-schemas.md#placedto)>
+
+### GET `/api/stadiums/{stadiumId}/today`
+- Operation ID: `getTodaySummary`
+- Tags: `stadium-api-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `stadiumId` | path | yes | `string` | — | — |
+
+### Response `200`
+OK
+
+Media type: `application/json; charset=UTF-8`
+Schema: [StadiumTodaySummaryDto](openapi-schemas.md#stadiumtodaysummarydto)
+
+Media type: `application/json;charset=UTF-8`
+Schema: [StadiumTodaySummaryDto](openapi-schemas.md#stadiumtodaysummarydto)
 
 ## streak-defense-controller
 

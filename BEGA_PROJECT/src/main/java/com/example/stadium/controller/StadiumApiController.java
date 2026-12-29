@@ -3,10 +3,13 @@ package com.example.stadium.controller;
 import com.example.stadium.dto.PlaceDto;
 import com.example.stadium.dto.StadiumDetailDto;
 import com.example.stadium.dto.StadiumDto;
+import com.example.stadium.dto.StadiumTodaySummaryDto;
 import com.example.stadium.service.StadiumService;
+import com.example.stadium.service.StadiumTodaySummaryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -20,6 +23,7 @@ import java.util.Map;
 public class StadiumApiController {
 
     private final StadiumService stadiumService;
+    private final StadiumTodaySummaryService stadiumTodaySummaryService;
 
     @GetMapping
     public ResponseEntity<List<StadiumDto>> getStadiums() {
@@ -34,6 +38,13 @@ public class StadiumApiController {
             @PathVariable("stadiumId") String stadiumId) {  
         log.debug("구장 상세 조회 요청: ID={}", stadiumId);
         return ResponseEntity.ok(stadiumService.getStadiumDetail(stadiumId));
+    }
+
+    @GetMapping("/{stadiumId}/today")
+    public ResponseEntity<StadiumTodaySummaryDto> getTodaySummary(
+            @PathVariable("stadiumId") String stadiumId,
+            @AuthenticationPrincipal Long userId) {
+        return ResponseEntity.ok(stadiumTodaySummaryService.getTodaySummary(stadiumId, userId));
     }
 
     @GetMapping("/name/{stadiumName}")
