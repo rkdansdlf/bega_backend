@@ -6,9 +6,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,6 +31,27 @@ public interface UserScoreRepository extends JpaRepository<UserScore, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT us FROM UserScore us WHERE us.userId = :userId")
     Optional<UserScore> findByUserIdForUpdate(@Param("userId") Long userId);
+
+    /**
+     * 기간 점수를 score_events 원장의 합계로 다시 쓴다. 여러 번 실행해도 결과가 같다.
+     * total_score 와 experience_points 는 건드리지 않는다.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(
+            value = """
+                    UPDATE user_scores SET
+                        weekly_score = (SELECT COALESCE(SUM(e.final_score), 0) FROM score_events e
+                                        WHERE e.user_id = user_scores.user_id AND e.created_at >= :weekStart),
+                        monthly_score = (SELECT COALESCE(SUM(e.final_score), 0) FROM score_events e
+                                         WHERE e.user_id = user_scores.user_id AND e.created_at >= :monthStart),
+                        season_score = (SELECT COALESCE(SUM(e.final_score), 0) FROM score_events e
+                                        WHERE e.user_id = user_scores.user_id AND e.created_at >= :seasonStart)
+                    """,
+            nativeQuery = true)
+    int recalculatePeriodScores(
+            @Param("weekStart") LocalDateTime weekStart,
+            @Param("monthStart") LocalDateTime monthStart,
+            @Param("seasonStart") LocalDateTime seasonStart);
 
     // ============================================
     // LEADERBOARD QUERIES (TOTAL SCORE)

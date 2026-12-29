@@ -314,6 +314,9 @@ app:
       fixed-delay-ms: ${APP_LEADERBOARD_GAME_RESULT_SCHEDULER_FIXED_DELAY_MS:600000}
       initial-delay-ms: ${APP_LEADERBOARD_GAME_RESULT_SCHEDULER_INITIAL_DELAY_MS:600000}
       yesterday-cron: "${APP_LEADERBOARD_GAME_RESULT_SCHEDULER_YESTERDAY_CRON:0 0 2 * * *}"
+    period-score-reset:
+      # 켜면 weekly/monthly/season 점수를 score_events 합계로 덮어쓴다. 켜기 전에 user_scores 를 백업할 것.
+      enabled: ${APP_LEADERBOARD_PERIOD_SCORE_RESET_ENABLED:false}
   cheer:
     feed:
       enrichment:
