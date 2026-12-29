@@ -1920,6 +1920,29 @@
         },
         "type" : "object"
       },
+      "ApiResponsePartyFavoriteSummaryDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PartyFavoriteSummaryDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponsePaymentIntentProviderVerificationResultDto" : {
         "properties" : {
           "code" : {
@@ -7797,6 +7820,94 @@
           },
           "page" : {
             "$ref" : "#/components/schemas/PageMetadata"
+          }
+        },
+        "type" : "object"
+      },
+      "PartyFavoriteItemDto" : {
+        "properties" : {
+          "awayTeam" : {
+            "type" : "string"
+          },
+          "closingSoon" : {
+            "type" : "boolean"
+          },
+          "currentParticipants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "daysUntilGame" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "favoritedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "gameDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "gameTime" : {
+            "type" : "string"
+          },
+          "homeTeam" : {
+            "type" : "string"
+          },
+          "maxParticipants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "partyId" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "remainingSeats" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "section" : {
+            "type" : "string"
+          },
+          "stadium" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "ticketPrice" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PartyFavoriteSummaryDto" : {
+        "properties" : {
+          "closingSoonCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "closingSoonDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "closingSoonOnly" : {
+            "type" : "boolean"
+          },
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PartyFavoriteItemDto"
+            },
+            "type" : "array"
+          },
+          "remainingSeatTotal" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalFavoriteCount" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -18383,6 +18494,51 @@
           }
         },
         "tags" : [ "파티 매칭" ]
+      }
+    },
+    "/api/parties/favorites/summary" : {
+      "get" : {
+        "operationId" : "getFavoriteSummary",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "closingSoonOnly",
+          "required" : false,
+          "schema" : {
+            "default" : false,
+            "type" : "boolean"
+          }
+        }, {
+          "in" : "query",
+          "name" : "closingSoonDays",
+          "required" : false,
+          "schema" : {
+            "default" : 3,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 20,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponsePartyFavoriteSummaryDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "party-favorite-summary-controller" ]
       }
     },
     "/api/parties/my" : {

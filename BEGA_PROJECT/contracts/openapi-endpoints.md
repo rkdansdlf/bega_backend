@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **299**
-Operations: **324**
+Paths: **300**
+Operations: **325**
 
 ## account-security-controller
 
@@ -3379,6 +3379,27 @@ OK
 
 Media type: `*/*`
 Schema: [MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)
+
+## party-favorite-summary-controller
+
+### GET `/api/parties/favorites/summary`
+- Operation ID: `getFavoriteSummary`
+- Tags: `party-favorite-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `closingSoonDays` | query | no | `integer (int32)` | — | — |
+| `closingSoonOnly` | query | no | `boolean` | — | — |
+| `limit` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponsePartyFavoriteSummaryDto](openapi-schemas.md#apiresponsepartyfavoritesummarydto)
 
 ## party-review-controller
 

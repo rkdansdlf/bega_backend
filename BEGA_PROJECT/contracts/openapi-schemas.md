@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **363**
+Schemas: **366**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -1676,6 +1676,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [PageAuditLogDto](openapi-schemas.md#pageauditlogdto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsepartyfavoritesummarydto"></a>
+## ApiResponsePartyFavoriteSummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/PartyFavoriteSummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [PartyFavoriteSummaryDto](openapi-schemas.md#partyfavoritesummarydto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -4978,6 +5002,43 @@ Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>  
 | --- | --- | --- | --- | --- |
 | `content` | no | `array<[UserFollowSummaryDto](openapi-schemas.md#userfollowsummarydto)>` | — | — |
 | `page` | no | [PageMetadata](openapi-schemas.md#pagemetadata) | — | — |
+
+<a id="partyfavoriteitemdto"></a>
+## PartyFavoriteItemDto
+Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "closingSoon" : {<br>      "type" : "boolean"<br>    },<br>    "currentParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "daysUntilGame" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "favoritedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "gameTime" : {<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "maxParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "remainingSeats" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "type" : "string"<br>    },<br>    "ticketPrice" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayTeam` | no | `string` | — | — |
+| `closingSoon` | no | `boolean` | — | — |
+| `currentParticipants` | no | `integer (int32)` | — | — |
+| `daysUntilGame` | no | `integer (int64)` | — | — |
+| `favoritedAt` | no | `string (date-time)` | — | — |
+| `gameDate` | no | `string (date)` | — | — |
+| `gameTime` | no | `string` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `maxParticipants` | no | `integer (int32)` | — | — |
+| `partyId` | no | `integer (int64)` | — | — |
+| `remainingSeats` | no | `integer (int32)` | — | — |
+| `section` | no | `string` | — | — |
+| `stadium` | no | `string` | — | — |
+| `status` | no | `string` | — | — |
+| `ticketPrice` | no | `integer (int32)` | — | — |
+
+<a id="partyfavoritesummarydto"></a>
+## PartyFavoriteSummaryDto
+Schema: `{<br>  "properties" : {<br>    "closingSoonCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "closingSoonDays" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "closingSoonOnly" : {<br>      "type" : "boolean"<br>    },<br>    "items" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/PartyFavoriteItemDto"<br>      },<br>      "type" : "array"<br>    },<br>    "remainingSeatTotal" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalFavoriteCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `closingSoonCount` | no | `integer (int32)` | — | — |
+| `closingSoonDays` | no | `integer (int32)` | — | — |
+| `closingSoonOnly` | no | `boolean` | — | — |
+| `items` | no | `array<[PartyFavoriteItemDto](openapi-schemas.md#partyfavoriteitemdto)>` | — | — |
+| `remainingSeatTotal` | no | `integer (int32)` | — | — |
+| `totalFavoriteCount` | no | `integer (int32)` | — | — |
 
 <a id="passwordresetconfirmdto"></a>
 ## PasswordResetConfirmDto
