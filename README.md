@@ -481,6 +481,12 @@ GET    /api/stadiums/places/all - 전체 장소 조회
     직접 컨테이너를 띄울 때는 반드시 `prod`를 지정하세요.
     
 
+## 📄 라이선스
+
+Copyright (c) 2026 BEGA. All Rights Reserved.
+
+본 저장소의 소스 코드 및 리소스는 별도 허가 없이 복제, 수정, 재배포 또는 상업적으로 이용할 수 없습니다.
+
 ----------
 
 <div align="left"><a href="#top">⬆ 돌아가기</a></div>
