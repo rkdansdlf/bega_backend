@@ -2,8 +2,9 @@ package com.example.ai.chat.dto;
 
 import com.example.ai.chat.entity.AiChatMessageRole;
 import com.example.ai.chat.entity.AiChatMessageStatus;
-import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 public record StoredChatMessage(
         Long messageId,
@@ -22,9 +23,9 @@ public record StoredChatMessage(
         Boolean plannerCacheHit,
         String toolExecutionMode,
         String fallbackReason,
-        JsonNode metadata,
-        JsonNode citations,
-        JsonNode toolCalls,
+        Map<String, Object> metadata,
+        List<Map<String, Object>> citations,
+        List<Map<String, Object>> toolCalls,
         boolean favorite,
         Instant createdAt,
         Instant updatedAt) {

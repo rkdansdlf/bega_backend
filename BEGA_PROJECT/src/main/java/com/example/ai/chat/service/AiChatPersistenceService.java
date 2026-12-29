@@ -16,21 +16,22 @@ import com.example.ai.chat.repository.AiChatSessionRepository;
 import com.example.common.exception.AuthenticationRequiredException;
 import com.example.common.exception.ForbiddenBusinessException;
 import com.example.common.exception.NotFoundBusinessException;
-import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AiChatPersistenceService {
@@ -38,6 +39,8 @@ public class AiChatPersistenceService {
     private static final int SESSION_TITLE_LIMIT = 60;
     private static final int SESSION_PREVIEW_LIMIT = 220;
     private static final int FAVORITE_LOOKUP_BATCH_SIZE = 900;
+    private static final TypeReference<Map<String, Object>> JSON_OBJECT = new TypeReference<>() {};
+    private static final TypeReference<List<Map<String, Object>>> JSON_OBJECT_LIST = new TypeReference<>() {};
 
     private final AiChatSessionRepository sessionRepository;
     private final AiChatMessageRepository messageRepository;
@@ -213,9 +216,9 @@ public class AiChatPersistenceService {
                 message.getPlannerCacheHit(),
                 message.getToolExecutionMode(),
                 message.getFallbackReason(),
-                deserializeJson(message.getMetadataJson()),
-                deserializeJson(message.getCitationsJson()),
-                deserializeJson(message.getToolCallsJson()),
+                deserializeJson(message.getMetadataJson(), JSON_OBJECT, "metadata"),
+                deserializeJson(message.getCitationsJson(), JSON_OBJECT_LIST, "citations"),
+                deserializeJson(message.getToolCallsJson(), JSON_OBJECT_LIST, "toolCalls"),
                 favorite,
                 message.getCreatedAt(),
                 message.getUpdatedAt());
@@ -310,16 +313,15 @@ public class AiChatPersistenceService {
         }
     }
 
-    private JsonNode deserializeJson(String rawJson) {
+    private <T> T deserializeJson(String rawJson, TypeReference<T> type, String field) {
         if (!StringUtils.hasText(rawJson)) {
             return null;
         }
         try {
-            return objectMapper.readTree(rawJson);
+            return objectMapper.readValue(rawJson, type);
         } catch (Exception e) {
-            Map<String, String> fallback = new LinkedHashMap<>();
-            fallback.put("raw", rawJson);
-            return objectMapper.valueToTree(fallback);
+            log.warn("Invalid stored AI chat JSON field={} error={}", field, e.getClass().getSimpleName());
+            return null;
         }
     }
 }
