@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **365**
+Schemas: **367**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -2156,6 +2156,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | `{ }` | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponseweeklypredictionrecapdto"></a>
+## ApiResponseWeeklyPredictionRecapDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/WeeklyPredictionRecapDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [WeeklyPredictionRecapDto](openapi-schemas.md#weeklypredictionrecapdto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -6636,6 +6660,30 @@ Schema: `{<br>  "properties" : {<br>    "accuracy" : {<br>      "format" : "doub
 | `userName` | no | `string` | — | — |
 | `weeklyRank` | no | `integer (int64)` | — | — |
 | `weeklyScore` | no | `integer (int64)` | — | — |
+
+<a id="weeklypredictionrecapdto"></a>
+## WeeklyPredictionRecapDto
+Schema: `{<br>  "properties" : {<br>    "correctPredictionCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "currentStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "currentTotalScore" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "estimatedRankGain" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "estimatedTotalRank" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "headline" : {<br>      "type" : "string"<br>    },<br>    "maxStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "overallAccuracyPercent" : {<br>      "format" : "double",<br>      "type" : "number"<br>    },<br>    "perfectDayCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "periodDays" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "periodEnd" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "periodScore" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "periodStart" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "streakBonusCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "topEventLabel" : {<br>      "type" : "string"<br>    },<br>    "upsetBonusCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `correctPredictionCount` | no | `integer (int32)` | — | — |
+| `currentStreak` | no | `integer (int32)` | — | — |
+| `currentTotalScore` | no | `integer (int64)` | — | — |
+| `estimatedRankGain` | no | `integer (int32)` | — | — |
+| `estimatedTotalRank` | no | `integer (int64)` | — | — |
+| `headline` | no | `string` | — | — |
+| `maxStreak` | no | `integer (int32)` | — | — |
+| `overallAccuracyPercent` | no | `number (double)` | — | — |
+| `perfectDayCount` | no | `integer (int32)` | — | — |
+| `periodDays` | no | `integer (int32)` | — | — |
+| `periodEnd` | no | `string (date)` | — | — |
+| `periodScore` | no | `integer (int64)` | — | — |
+| `periodStart` | no | `string (date)` | — | — |
+| `streakBonusCount` | no | `integer (int32)` | — | — |
+| `topEventLabel` | no | `string` | — | — |
+| `upsetBonusCount` | no | `integer (int32)` | — | — |
 
 <a id="winprobabilitydto"></a>
 ## WinProbabilityDto
