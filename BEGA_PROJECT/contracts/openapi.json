@@ -5131,7 +5131,6 @@
         },
         "type" : "object"
       },
-      "JsonNode" : { },
       "LastMessagePreview" : {
         "properties" : {
           "content" : {
@@ -9887,7 +9886,11 @@
             "type" : "boolean"
           },
           "citations" : {
-            "$ref" : "#/components/schemas/JsonNode"
+            "items" : {
+              "additionalProperties" : { },
+              "type" : "object"
+            },
+            "type" : "array"
           },
           "content" : {
             "type" : "string"
@@ -9916,7 +9919,8 @@
             "type" : "integer"
           },
           "metadata" : {
-            "$ref" : "#/components/schemas/JsonNode"
+            "additionalProperties" : { },
+            "type" : "object"
           },
           "plannerCacheHit" : {
             "type" : "boolean"
@@ -9940,7 +9944,11 @@
             "type" : "string"
           },
           "toolCalls" : {
-            "$ref" : "#/components/schemas/JsonNode"
+            "items" : {
+              "additionalProperties" : { },
+              "type" : "object"
+            },
+            "type" : "array"
           },
           "toolExecutionMode" : {
             "type" : "string"
