@@ -15,9 +15,10 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -27,6 +28,8 @@ import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.core.io.buffer.NettyDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.env.MockEnvironment;
@@ -34,6 +37,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.netty.buffer.PooledByteBufAllocator;
 import reactor.core.publisher.Mono;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -668,6 +672,41 @@ class AiProxyServiceTest {
         assertThatThrownBy(() -> service.writeStream(bodyFlux, failingStream))
                 .isInstanceOf(IOException.class)
                 .hasMessage("disk full");
+    }
+
+    @Test
+    void writeStreamCancelsUpstreamAndReleasesBuffersAfterWriteFailure() {
+        AiProxyService service = newService(Duration.ofSeconds(5), "stream-token", "http://localhost:1");
+        NettyDataBufferFactory factory = new NettyDataBufferFactory(PooledByteBufAllocator.DEFAULT);
+        for (String message : List.of("Broken pipe", "disk full")) {
+            var first = factory.allocateBuffer(8);
+            var second = factory.allocateBuffer(8);
+            first.write((byte) 1);
+            second.write((byte) 2);
+            AtomicBoolean cancelled = new AtomicBoolean();
+            Flux<DataBuffer> body = Flux.concat(Flux.<DataBuffer>just(first, second), Flux.never())
+                    .doOnCancel(() -> cancelled.set(true));
+            OutputStream output = new OutputStream() {
+                @Override
+                public void write(int value) throws IOException {
+                    throw new IOException(message);
+                }
+            };
+            try {
+                if (message.equals("Broken pipe")) {
+                    assertThatCode(() -> service.writeStream(body, output)).doesNotThrowAnyException();
+                } else {
+                    assertThatThrownBy(() -> service.writeStream(body, output))
+                            .isInstanceOf(IOException.class).hasMessage(message);
+                }
+                assertThat(cancelled).isTrue();
+                assertThat(first.isAllocated()).isFalse();
+                assertThat(second.isAllocated()).isFalse();
+            } finally {
+                DataBufferUtils.release(first);
+                DataBufferUtils.release(second);
+            }
+        }
     }
 
     @Test

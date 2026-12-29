@@ -4,6 +4,7 @@ import com.example.ai.exception.AiProxyException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.time.Duration;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -16,20 +17,28 @@ import reactor.core.publisher.Flux;
 class AiProxyStreamSupport {
 
     void writeStream(Flux<DataBuffer> bodyFlux, OutputStream outputStream) throws IOException {
-        for (DataBuffer dataBuffer : bodyFlux.toIterable()) {
+        try (Stream<byte[]> chunks = bodyFlux.map(dataBuffer -> {
             try {
                 byte[] chunk = new byte[dataBuffer.readableByteCount()];
                 dataBuffer.read(chunk);
-                outputStream.write(chunk);
-                outputStream.flush();
-            } catch (IOException e) {
-                if (isClientDisconnect(e)) {
-                    log.debug("Downstream client disconnected while streaming AI response.");
-                    return;
-                }
-                throw e;
+                return chunk;
             } finally {
                 DataBufferUtils.release(dataBuffer);
+            }
+        }).doOnDiscard(DataBuffer.class, DataBufferUtils::release).toStream(1)) {
+            var iterator = chunks.iterator();
+            while (iterator.hasNext()) {
+                byte[] chunk = iterator.next();
+                try {
+                    outputStream.write(chunk);
+                    outputStream.flush();
+                } catch (IOException e) {
+                    if (isClientDisconnect(e)) {
+                        log.debug("Downstream client disconnected while streaming AI response.");
+                        return;
+                    }
+                    throw e;
+                }
             }
         }
     }
