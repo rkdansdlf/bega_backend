@@ -2311,6 +2311,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseStreakMilestoneDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/StreakMilestoneDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ApiResponseTeamRecommendationFavoriteResponseDto" : {
         "properties" : {
           "code" : {
@@ -7046,6 +7069,21 @@
         },
         "type" : "object"
       },
+      "MilestoneBadge" : {
+        "properties" : {
+          "achieved" : {
+            "type" : "boolean"
+          },
+          "nextTarget" : {
+            "type" : "boolean"
+          },
+          "targetStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "MovementHighlight" : {
         "properties" : {
           "contractValue" : {
@@ -10005,6 +10043,40 @@
             "type" : "integer"
           },
           "winsToNextMilestone" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "StreakMilestoneDto" : {
+        "properties" : {
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "headline" : {
+            "type" : "string"
+          },
+          "maxStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "milestones" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MilestoneBadge"
+            },
+            "type" : "array"
+          },
+          "nextMilestoneTarget" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "progressPercent" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "remainingToNextMilestone" : {
             "format" : "int32",
             "type" : "integer"
           }
@@ -17575,6 +17647,24 @@
           }
         },
         "tags" : [ "streak-defense-controller" ]
+      }
+    },
+    "/api/leaderboard/me/streak-milestones" : {
+      "get" : {
+        "operationId" : "getMyStreakMilestones",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseStreakMilestoneDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "streak-milestone-controller" ]
       }
     },
     "/api/leaderboard/powerups" : {

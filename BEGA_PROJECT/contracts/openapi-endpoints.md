@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **301**
-Operations: **326**
+Paths: **302**
+Operations: **327**
 
 ## account-security-controller
 
@@ -4186,6 +4186,20 @@ OK
 
 Media type: `*/*`
 Schema: [StreakDefenseSummaryDto](openapi-schemas.md#streakdefensesummarydto)
+
+## streak-milestone-controller
+
+### GET `/api/leaderboard/me/streak-milestones`
+- Operation ID: `getMyStreakMilestones`
+- Tags: `streak-milestone-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseStreakMilestoneDto](openapi-schemas.md#apiresponsestreakmilestonedto)
 
 ## team-controller
 
