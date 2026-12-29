@@ -6,7 +6,6 @@ import com.example.auth.entity.UserEntity;
 import com.example.auth.service.UserService;
 import com.example.common.exception.AuthenticationRequiredException;
 import com.example.kbo.service.TicketVerificationTokenStore;
-import com.example.kbo.util.TicketTeamNormalizer;
 import com.example.mate.dto.PartyApplicationDTO;
 import com.example.mate.entity.CancelReasonType;
 import com.example.mate.entity.Party;
@@ -35,7 +34,6 @@ import org.springframework.data.domain.Pageable;
 
 import java.security.Principal;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 
 @Slf4j
@@ -56,6 +54,7 @@ public class PartyApplicationService {
     private final ReadOnlyVerificationPolicy readOnlyVerificationPolicy;
     private final PartyApplicationQueryService queryService;
     private final PartyApplicationLifecycleService lifecycleService;
+    private final PartyApplicationPolicyValidator policyValidator;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -90,6 +89,37 @@ public class PartyApplicationService {
                 matePaymentModeService,
                 readOnlyVerificationPolicy,
                 null,
+                null,
+                null);
+    }
+
+    public PartyApplicationService(
+            PartyApplicationRepository applicationRepository,
+            PartyRepository partyRepository,
+            PaymentIntentRepository paymentIntentRepository,
+            PartyReviewRepository partyReviewRepository,
+            PartyService partyService,
+            NotificationService notificationService,
+            UserService userService,
+            TicketVerificationTokenStore ticketVerificationTokenStore,
+            PaymentTransactionService paymentTransactionService,
+            MatePaymentModeService matePaymentModeService,
+            ReadOnlyVerificationPolicy readOnlyVerificationPolicy,
+            @Nullable PartyApplicationQueryService queryService,
+            @Nullable PartyApplicationLifecycleService lifecycleService) {
+        this(applicationRepository,
+                partyRepository,
+                paymentIntentRepository,
+                partyReviewRepository,
+                partyService,
+                notificationService,
+                userService,
+                ticketVerificationTokenStore,
+                paymentTransactionService,
+                matePaymentModeService,
+                readOnlyVerificationPolicy,
+                queryService,
+                lifecycleService,
                 null);
     }
 
@@ -107,7 +137,8 @@ public class PartyApplicationService {
             MatePaymentModeService matePaymentModeService,
             ReadOnlyVerificationPolicy readOnlyVerificationPolicy,
             @Nullable PartyApplicationQueryService queryService,
-            @Nullable PartyApplicationLifecycleService lifecycleService) {
+            @Nullable PartyApplicationLifecycleService lifecycleService,
+            @Nullable PartyApplicationPolicyValidator policyValidator) {
         this.applicationRepository = applicationRepository;
         this.partyRepository = partyRepository;
         this.paymentIntentRepository = paymentIntentRepository;
@@ -135,6 +166,13 @@ public class PartyApplicationService {
                         notificationService,
                         userService,
                         paymentTransactionService);
+        this.policyValidator = policyValidator != null
+                ? policyValidator
+                : new PartyApplicationPolicyValidator(
+                        applicationRepository,
+                        partyReviewRepository,
+                        ticketVerificationTokenStore,
+                        matePaymentModeService);
     }
 
     /**
@@ -160,8 +198,9 @@ public class PartyApplicationService {
             preflightPartyStatus(request, null);
             userService.findUserByIdForUpdate(requireUserId(userId));
             ApplicationCreationContext context = prepareCreationContext(request, userId, null);
-            validateFullPaymentPolicy(request, context.party());
-            ApplicationPaymentSnapshot paymentSnapshot = resolveApplicationPaymentSnapshot(request, context.party());
+            policyValidator.validateFullPaymentPolicy(request, context.party(), sellingPaymentEnforced);
+            PartyApplicationPolicyValidator.ApplicationPaymentSnapshot paymentSnapshot =
+                    policyValidator.resolveApplicationPaymentSnapshot(request, context.party());
 
             PartyApplication application = PartyApplication.builder()
                     .partyId(request.getPartyId())
@@ -548,7 +587,8 @@ public class PartyApplicationService {
         Long partyId = Objects.requireNonNull(request.getPartyId());
         Party party = partyRepository.findByIdForUpdate(partyId)
                 .orElseThrow(() -> new PartyNotFoundException(partyId));
-        validatePartyStatusForApplication(party, request.getPaymentType(), confirmedPaymentType);
+        policyValidator.validatePartyStatusForApplication(
+                party, request.getPaymentType(), confirmedPaymentType, sellingPaymentEnforced);
         UserEntity applicant = userService.findUserByIdForUpdate(applicantId);
         if (!applicant.isEnabled() || applicant.isPendingDeletion()) {
             throw new InvalidApplicationStatusException("탈퇴 예정이거나 비활성화된 사용자는 신청할 수 없습니다.");
@@ -581,9 +621,9 @@ public class PartyApplicationService {
             throw new PartyFullException(partyId);
         }
 
-        boolean ticketVerified = consumeAndValidateTicketToken(request, party, applicantId);
-        Party.BadgeType badge = resolveBadge(applicantId, ticketVerified);
-        Double applicantRating = resolveUserRating(applicantId);
+        boolean ticketVerified = policyValidator.consumeAndValidateTicketToken(request, party, applicantId);
+        Party.BadgeType badge = policyValidator.resolveBadge(applicantId, ticketVerified);
+        Double applicantRating = policyValidator.resolveUserRating(applicantId);
         Instant deadline = Instant.now().plus(48, ChronoUnit.HOURS);
         return new ApplicationCreationContext(
                 applicantId,
@@ -595,70 +635,14 @@ public class PartyApplicationService {
                 deadline);
     }
 
-    private void validatePartyStatusForApplication(
-            Party party,
-            PartyApplication.PaymentType requestedPaymentType,
-            PartyApplication.PaymentType confirmedPaymentType) {
-        Party.PartyStatus partyStatus = party.getStatus();
-        if (matePaymentModeService.isDirectTrade()) {
-            if (partyStatus == Party.PartyStatus.PENDING || partyStatus == Party.PartyStatus.SELLING) {
-                return;
-            }
-            throw new InvalidApplicationStatusException(
-                    "모집 중이거나 판매 중인 파티만 신청할 수 있습니다.");
-        }
-
-        if (confirmedPaymentType == null
-                && requestedPaymentType == PartyApplication.PaymentType.FULL
-                && matePaymentModeService.isInAppPayment()
-                && sellingPaymentEnforced) {
-            throw new InvalidApplicationStatusException("전액 결제 신청은 결제 승인 API를 통해서만 생성할 수 있습니다.");
-        }
-
-        PartyApplication.PaymentType paymentType = confirmedPaymentType != null
-                ? confirmedPaymentType
-                : requestedPaymentType;
-        boolean sellingFull = paymentType == PartyApplication.PaymentType.FULL;
-        Party.PartyStatus requiredStatus = sellingFull
-                ? Party.PartyStatus.SELLING
-                : Party.PartyStatus.PENDING;
-        if (partyStatus != requiredStatus) {
-            throw new InvalidApplicationStatusException(sellingFull
-                    ? "SELLING 상태 파티만 전액 결제를 진행할 수 있습니다."
-                    : "모집 중인 파티만 예약금 결제를 진행할 수 있습니다.");
-        }
-    }
-
     private void preflightPartyStatus(
             PartyApplicationDTO.Request request,
             PartyApplication.PaymentType confirmedPaymentType) {
         Long partyId = Objects.requireNonNull(request.getPartyId());
         Party observedParty = partyRepository.findById(partyId)
                 .orElseThrow(() -> new PartyNotFoundException(partyId));
-        validatePartyStatusForApplication(observedParty, request.getPaymentType(), confirmedPaymentType);
-    }
-
-    private boolean consumeAndValidateTicketToken(
-            PartyApplicationDTO.Request request,
-            Party party,
-            Long applicantId) {
-        boolean isTicketVerified = false;
-        String token = request.getVerificationToken();
-        if (token == null || token.isBlank()) {
-            return false;
-        }
-
-        com.example.kbo.dto.TicketInfo ticketInfo = ticketVerificationTokenStore.consumeToken(token);
-        if (ticketInfo != null) {
-            isTicketVerified = validateTicketMatch(ticketInfo, party);
-            if (!isTicketVerified) {
-                log.warn("[Application] Ticket match failed for party={} applicant={}",
-                        request.getPartyId(), applicantId);
-            }
-        } else {
-            log.warn("[Application] Invalid/expired verification token for party={}", request.getPartyId());
-        }
-        return isTicketVerified;
+        policyValidator.validatePartyStatusForApplication(
+                observedParty, request.getPaymentType(), confirmedPaymentType, sellingPaymentEnforced);
     }
 
     private void notifyHostOnApplication(Party party, String applicantName, Long partyId) {
@@ -677,53 +661,6 @@ public class PartyApplicationService {
             log.warn("[Application] Host notification failed but application is kept: partyId={}, hostId={}",
                     partyId, party.getHostId(), e);
         }
-    }
-
-    private void validateFullPaymentPolicy(PartyApplicationDTO.Request request, Party party) {
-        if (request.getPaymentType() != PartyApplication.PaymentType.FULL) {
-            return;
-        }
-
-        if (matePaymentModeService.isDirectTrade() && party.getStatus() != Party.PartyStatus.SELLING) {
-            throw new InvalidApplicationStatusException("직거래 모드에서는 SELLING 상태에서만 전액 신청이 가능합니다.");
-        }
-
-        if (matePaymentModeService.isInAppPayment()) {
-            if (sellingPaymentEnforced) {
-                throw new InvalidApplicationStatusException("전액 결제 신청은 결제 승인 API를 통해서만 생성할 수 있습니다.");
-            }
-            return;
-        }
-
-        if (party.getStatus() != Party.PartyStatus.SELLING) {
-            throw new InvalidApplicationStatusException("직거래 모드에서는 SELLING 상태에서만 전액 신청이 가능합니다.");
-        }
-    }
-
-    private ApplicationPaymentSnapshot resolveApplicationPaymentSnapshot(PartyApplicationDTO.Request request, Party party) {
-        if (!matePaymentModeService.isDirectTrade()) {
-            return new ApplicationPaymentSnapshot(
-                    request.getDepositAmount() != null ? request.getDepositAmount() : 0,
-                    request.getPaymentType());
-        }
-
-        if (party.getStatus() == Party.PartyStatus.SELLING) {
-            Integer sellingPrice = party.getPrice();
-            if (sellingPrice == null || sellingPrice <= 0) {
-                throw new InvalidApplicationStatusException("직거래 판매 파티의 거래 기준 금액이 올바르지 않습니다.");
-            }
-            return new ApplicationPaymentSnapshot(sellingPrice, PartyApplication.PaymentType.FULL);
-        }
-
-        Integer reservationDepositAmount = party.getReservationDepositAmount();
-        Integer ticketPrice = party.getTicketPrice();
-        int baselineAmount = reservationDepositAmount != null && reservationDepositAmount > 0
-                ? reservationDepositAmount
-                : (ticketPrice != null ? ticketPrice : 0);
-        if (baselineAmount < 0) {
-            throw new InvalidApplicationStatusException("직거래 파티의 티켓 가격이 올바르지 않습니다.");
-        }
-        return new ApplicationPaymentSnapshot(baselineAmount, PartyApplication.PaymentType.DEPOSIT);
     }
 
     private PartyApplication resolveExistingPaymentApplication(String orderId, String paymentKey, Long applicantId) {
@@ -781,78 +718,6 @@ public class PartyApplicationService {
         return userId;
     }
 
-    /**
-     * 서버 사이드 배지 결정.
-     * - 티켓 인증 성공 → VERIFIED
-     * - 과거 승인된 신청 3건 이상 → TRUSTED
-     * - 그 외 → NEW
-     */
-    private Party.BadgeType resolveBadge(Long applicantId, boolean isTicketVerified) {
-        if (isTicketVerified) {
-            return Party.BadgeType.VERIFIED;
-        }
-        // 과거 승인된 신청 수 기반 TRUSTED 부여
-        long approvedCount = applicationRepository.countByApplicantIdAndIsApprovedTrue(applicantId);
-        if (approvedCount >= 3) {
-            return Party.BadgeType.TRUSTED;
-        }
-        return Party.BadgeType.NEW;
-    }
-
-    private Double resolveUserRating(Long applicantId) {
-        Double averageRating = partyReviewRepository.calculateAverageRating(applicantId);
-        return averageRating != null ? averageRating : 5.0;
-    }
-
-    /**
-     * OCR 결과와 파티 정보 매칭 검증.
-     * TicketTeamNormalizer를 사용하여 팀 이름을 표준 teamId로 정규화 후 비교합니다.
-     */
-    private boolean validateTicketMatch(com.example.kbo.dto.TicketInfo ticketInfo, Party party) {
-        if (ticketInfo == null)
-            return false;
-
-        // 날짜 매칭
-        boolean dateMatch = false;
-        try {
-            if (ticketInfo.getDate() != null && !ticketInfo.getDate().isBlank()) {
-                if (ticketInfo.getDate().equals(party.getGameDate().toString())) {
-                    dateMatch = true;
-                } else {
-                    LocalDate ticketDate = LocalDate.parse(ticketInfo.getDate());
-                    dateMatch = ticketDate.isEqual(party.getGameDate());
-                }
-            }
-        } catch (Exception e) {
-            log.warn("[TicketMatch] Date parsing failed for ticket date: {}", ticketInfo.getDate());
-            if (ticketInfo.getDate() != null && ticketInfo.getDate().equals(party.getGameDate().toString())) {
-                dateMatch = true;
-            }
-        }
-
-        if (!dateMatch) {
-            log.info("[TicketMatch] Date mismatch: ticket={} party={}",
-                    ticketInfo.getDate(), party.getGameDate());
-            return false;
-        }
-
-        // 팀 매칭 (TicketTeamNormalizer로 양쪽 모두 정규화 후 비교)
-        String normalizedTicketHome = TicketTeamNormalizer.normalize(ticketInfo.getHomeTeam());
-        String normalizedTicketAway = TicketTeamNormalizer.normalize(ticketInfo.getAwayTeam());
-        String normalizedPartyHome = TicketTeamNormalizer.normalize(party.getHomeTeam());
-        String normalizedPartyAway = TicketTeamNormalizer.normalize(party.getAwayTeam());
-
-        boolean homeMatch = normalizedTicketHome != null && normalizedTicketHome.equalsIgnoreCase(normalizedPartyHome);
-        boolean awayMatch = normalizedTicketAway != null && normalizedTicketAway.equalsIgnoreCase(normalizedPartyAway);
-
-        if (!homeMatch || !awayMatch) {
-            log.info("[TicketMatch] Team mismatch: ticket home={}/away={} vs party home={}/away={}",
-                    normalizedTicketHome, normalizedTicketAway, normalizedPartyHome, normalizedPartyAway);
-        }
-
-        return homeMatch && awayMatch;
-    }
-
     private record ApplicationCreationContext(
             Long applicantId,
             String applicantName,
@@ -861,11 +726,6 @@ public class PartyApplicationService {
             Party.BadgeType applicantBadge,
             Double applicantRating,
             Instant deadline) {
-    }
-
-    private record ApplicationPaymentSnapshot(
-            Integer amount,
-            PartyApplication.PaymentType paymentType) {
     }
 
 }
