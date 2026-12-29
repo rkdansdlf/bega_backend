@@ -78,7 +78,7 @@ class ScoringServiceTest {
     void processPredictionResult_correctFirstPrediction() {
         Long userId = 1L;
         UserScore us = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(100L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game1")).thenReturn(Collections.emptyList());
         when(scoreEventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -102,7 +102,7 @@ class ScoringServiceTest {
         // currentStreak=2, recordCorrectPrediction increments correct/total but not streak
         // newStreak = currentStreak + 1 = 3
         UserScore us = userScoreWithStats(userId, 300, 2, 2, 1, 300, 2, 2);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(101L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game2")).thenReturn(Collections.emptyList());
         when(scoreEventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -121,7 +121,7 @@ class ScoringServiceTest {
     void processPredictionResult_correctWithUpsetBonus() {
         Long userId = 3L;
         UserScore us = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(102L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game3")).thenReturn(Collections.emptyList());
         when(scoreEventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -143,7 +143,7 @@ class ScoringServiceTest {
         UserScore us = freshUserScore(userId);
         ActivePowerup magicBat = activePowerupForGame(userId, PowerupType.MAGIC_BAT, "game4");
 
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(103L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game4")).thenReturn(List.of(magicBat));
         when(activePowerupRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -166,7 +166,7 @@ class ScoringServiceTest {
         UserScore us = userScoreWithStats(userId, 300, 2, 2, 1, 300, 2, 2);
         ActivePowerup magicBat = activePowerupForGame(userId, PowerupType.MAGIC_BAT, "game5");
 
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(104L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game5")).thenReturn(List.of(magicBat));
         when(activePowerupRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -187,7 +187,7 @@ class ScoringServiceTest {
         // Level formula: min(99, floor(sqrt(exp/100)) + 1)
         // At exp=0, level=1. After gaining 100 → exp=100, level = floor(1)+1 = 2
         UserScore us = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(105L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game6")).thenReturn(Collections.emptyList());
         when(scoreEventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -208,7 +208,7 @@ class ScoringServiceTest {
         // maxStreak=2, currentStreak=2 → newStreak=3
         // addScore() internally updates maxStreak to 3 before the DTO check
         UserScore us = userScoreWithStats(userId, 300, 2, 2, 1, 300, 2, 2);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(106L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game7")).thenReturn(Collections.emptyList());
         when(scoreEventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -231,7 +231,7 @@ class ScoringServiceTest {
     void processPredictionResult_incorrectResetsStreak() {
         Long userId = 10L;
         UserScore us = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(200L, userId)).thenReturn(false);
         when(userScoreRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -248,7 +248,7 @@ class ScoringServiceTest {
     void processPredictionResult_incorrectWithExistingStreak() {
         Long userId = 11L;
         UserScore us = userScoreWithStats(userId, 1500, 5, 5, 3, 1500, 5, 5);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(201L, userId)).thenReturn(false);
         when(userScoreRepository.save(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -264,7 +264,7 @@ class ScoringServiceTest {
     void processPredictionResult_incorrectIsIdempotent() {
         Long userId = 12L;
         UserScore us = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(predictionRepository.claimSettlement(
                 eq(202L), any(LocalDateTime.class),
                 eq(Prediction.ScoreSettlementStatus.PENDING),
@@ -289,7 +289,7 @@ class ScoringServiceTest {
     void processPredictionResult_idempotentDuplicate() {
         Long userId = 15L;
         UserScore us = userScoreWithStats(userId, 500, 3, 3, 2, 500, 5, 5);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.existsByPredictionIdAndUserId(300L, userId)).thenReturn(true);
 
         ScoreResultDto result = scoringService.processPredictionResult(userId, 300L, "game15", true, false);
@@ -305,7 +305,7 @@ class ScoringServiceTest {
     void processPredictionResult_newUserCreated() {
         Long userId = 16L;
         UserScore freshUs = freshUserScore(userId);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.empty());
         when(userScoreRepository.save(any(UserScore.class))).thenReturn(freshUs);
         when(scoreEventRepository.existsByPredictionIdAndUserId(301L, userId)).thenReturn(false);
         when(activePowerupRepository.findActiveForGame(userId, "game16")).thenReturn(Collections.emptyList());
@@ -387,7 +387,7 @@ class ScoringServiceTest {
         Long userId = 25L;
         UserScore us = freshUserScore(userId);
         when(scoreEventRepository.existsByDiaryIdAndUserId(500L, userId)).thenReturn(false);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.countSeatViewContributionsByUserId(userId)).thenReturn(0L);
         when(scoreEventRepository.countDistinctStadiumsBySeatViewUserId(userId)).thenReturn(1L);
         when(userScoreRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -408,7 +408,7 @@ class ScoringServiceTest {
         Long userId = 26L;
         UserScore us = userScoreWithStats(userId, 100, 0, 0, 1, 100, 0, 0);
         when(scoreEventRepository.existsByDiaryIdAndUserId(501L, userId)).thenReturn(false);
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(scoreEventRepository.countSeatViewContributionsByUserId(userId)).thenReturn(3L);
         when(scoreEventRepository.countDistinctStadiumsBySeatViewUserId(userId)).thenReturn(2L);
         when(userScoreRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -445,7 +445,7 @@ class ScoringServiceTest {
         Long userId = 30L;
         UserScore us = userScoreWithStats(userId, 1500, 5, 5, 3, 1500, 5, 5);
         ActivePowerup glove = activePowerupForGame(userId, PowerupType.GOLDEN_GLOVE, "game30");
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(activePowerupRepository.findActiveForGame(userId, "game30")).thenReturn(List.of(glove));
 
         ScoreResultDto result = scoringService.processPredictionResult(userId, 300L, "game30", false, false);
@@ -464,7 +464,7 @@ class ScoringServiceTest {
         Long userId = 31L;
         UserScore us = userScoreWithStats(userId, 1500, 5, 5, 3, 1500, 5, 5);
         ActivePowerup magicBat = activePowerupForGame(userId, PowerupType.MAGIC_BAT, "game31");
-        when(userScoreRepository.findByUserId(userId)).thenReturn(Optional.of(us));
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
         when(activePowerupRepository.findActiveForGame(userId, "game31")).thenReturn(List.of(magicBat));
 
         ScoreResultDto result = scoringService.processPredictionResult(userId, 301L, "game31", false, false);
@@ -486,5 +486,33 @@ class ScoringServiceTest {
         assertThat(scoringService.useGoldenGlove(userId, "game32")).isTrue();
         assertThat(first.getUsed()).isTrue();
         assertThat(second.getUsed()).isFalse();
+    }
+
+    // ============================================
+    // 원장 일치: 기간 점수는 score_events 합계로 재계산된다
+    // ============================================
+
+    @Test
+    @DisplayName("모든 지급 경로의 점수 증가분은 저장한 이벤트 합계와 같다")
+    void everyAwardPathIsRecordedInScoreEvents() {
+        Long userId = 40L;
+        UserScore us = userScoreWithStats(userId, 0, 2, 2, 1, 0, 2, 2);
+        ActivePowerup magicBat = activePowerupForGame(userId, PowerupType.MAGIC_BAT, "game40");
+        List<ScoreEvent> events = new java.util.ArrayList<>();
+
+        when(userScoreRepository.findByUserIdForUpdate(userId)).thenReturn(Optional.of(us));
+        when(activePowerupRepository.findActiveForGame(userId, "game40")).thenReturn(List.of(magicBat));
+        when(scoreEventRepository.save(any())).thenAnswer(i -> {
+            events.add(i.getArgument(0));
+            return i.getArgument(0);
+        });
+
+        scoringService.processPredictionResult(userId, 400L, "game40", true, true);
+        scoringService.processPerfectDay(userId, PERFECT_DAY_DATE, 5);
+        scoringService.processSeatViewReward(userId, 401L, "잠실야구장");
+
+        long recorded = events.stream().mapToLong(ScoreEvent::getFinalScore).sum();
+        assertThat(recorded).isEqualTo(us.getTotalScore());
+        assertThat(us.getWeeklyScore()).isEqualTo(recorded);
     }
 }
