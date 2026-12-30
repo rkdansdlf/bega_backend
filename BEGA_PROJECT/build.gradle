@@ -410,6 +410,8 @@ tasks.withType(Test).configureEach {
 	maxParallelForks = 1
 	failFast = false
 	maxHeapSize = '2048m'
+	// 테스트 컨텍스트 캐시(기본 32개)가 힙을 채워 OOM 이 나므로 상한을 낮춘다.
+	systemProperty 'spring.test.context.cache.maxSize', '8'
 	jvmArgs '-Dfile.encoding=UTF-8'
 	systemProperty 'file.encoding', 'UTF-8'
 
