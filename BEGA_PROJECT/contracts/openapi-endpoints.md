@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **302**
-Operations: **327**
+Paths: **304**
+Operations: **329**
 
 ## account-security-controller
 
@@ -3400,6 +3400,27 @@ OK
 Media type: `*/*`
 Schema: [MateApplicationResponse](openapi-schemas.md#mateapplicationresponse)
 
+## party-favorite-summary-controller
+
+### GET `/api/parties/favorites/summary`
+- Operation ID: `getFavoriteSummary`
+- Tags: `party-favorite-summary-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `closingSoonDays` | query | no | `integer (int32)` | — | — |
+| `closingSoonOnly` | query | no | `boolean` | — | — |
+| `limit` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponsePartyFavoriteSummaryDto](openapi-schemas.md#apiresponsepartyfavoritesummarydto)
+
 ## party-review-controller
 
 ### POST `/api/reviews`
@@ -4186,6 +4207,20 @@ OK
 
 Media type: `*/*`
 Schema: [StreakDefenseSummaryDto](openapi-schemas.md#streakdefensesummarydto)
+
+## streak-milestone-controller
+
+### GET `/api/leaderboard/me/streak-milestones`
+- Operation ID: `getMyStreakMilestones`
+- Tags: `streak-milestone-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseStreakMilestoneDto](openapi-schemas.md#apiresponsestreakmilestonedto)
 
 ## team-controller
 

@@ -5,7 +5,7 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Schemas: **367**
+Schemas: **373**
 
 <a id="accountdeletionrecoveryinfodto"></a>
 ## AccountDeletionRecoveryInfoDto
@@ -1691,6 +1691,30 @@ Includes: `additionalProperties`
 }
 ```
 
+<a id="apiresponsepartyfavoritesummarydto"></a>
+## ApiResponsePartyFavoriteSummaryDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/PartyFavoriteSummaryDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [PartyFavoriteSummaryDto](openapi-schemas.md#partyfavoritesummarydto) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
 <a id="apiresponsepaymentintentproviderverificationresultdto"></a>
 ## ApiResponsePaymentIntentProviderVerificationResultDto
 Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/PaymentIntentProviderVerificationResultDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -2084,6 +2108,30 @@ Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br
 | --- | --- | --- | --- | --- |
 | `code` | no | `string` | — | — |
 | `data` | no | [StoredChatMessage](openapi-schemas.md#storedchatmessage) | — | — |
+| `errors` | no | `composition` | — | — |
+| `message` | no | `string` | — | — |
+| `success` | no | `boolean` | — | — |
+
+#### Property composition: `errors`
+Includes: `additionalProperties`
+```json
+{
+  "additionalProperties" : {
+    "type" : "string"
+  },
+  "type" : "object"
+}
+```
+
+<a id="apiresponsestreakmilestonedto"></a>
+## ApiResponseStreakMilestoneDto
+Schema: `{<br>  "properties" : {<br>    "code" : {<br>      "type" : "string"<br>    },<br>    "data" : {<br>      "$ref" : "#/components/schemas/StreakMilestoneDto"<br>    },<br>    "errors" : {<br>      "additionalProperties" : {<br>        "type" : "string"<br>      },<br>      "type" : "object"<br>    },<br>    "message" : {<br>      "type" : "string"<br>    },<br>    "success" : {<br>      "type" : "boolean"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `code` | no | `string` | — | — |
+| `data` | no | [StreakMilestoneDto](openapi-schemas.md#streakmilestonedto) | — | — |
 | `errors` | no | `composition` | — | — |
 | `message` | no | `string` | — | — |
 | `success` | no | `boolean` | — | — |
@@ -4635,6 +4683,17 @@ Schema: `{<br>  "properties" : {<br>    "domains" : {<br>      "items" : {<br>  
 | `requestedDomains` | no | `array<string>` | — | — |
 | `sampleLimit` | no | `integer (int32)` | — | — |
 
+<a id="milestonebadge"></a>
+## MilestoneBadge
+Schema: `{<br>  "properties" : {<br>    "achieved" : {<br>      "type" : "boolean"<br>    },<br>    "nextTarget" : {<br>      "type" : "boolean"<br>    },<br>    "targetStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `achieved` | no | `boolean` | — | — |
+| `nextTarget` | no | `boolean` | — | — |
+| `targetStreak` | no | `integer (int32)` | — | — |
+
 <a id="movementhighlight"></a>
 ## MovementHighlight
 Schema: `{<br>  "properties" : {<br>    "contractValue" : {<br>      "type" : "string"<br>    },<br>    "counterpartyTeam" : {<br>      "type" : "string"<br>    },<br>    "id" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "movementDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "playerName" : {<br>      "type" : "string"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "summary" : {<br>      "type" : "string"<br>    }<br>  },<br>  "type" : "object"<br>}`
@@ -5022,6 +5081,43 @@ Schema: `{<br>  "properties" : {<br>    "content" : {<br>      "items" : {<br>  
 | --- | --- | --- | --- | --- |
 | `content` | no | `array<[UserFollowSummaryDto](openapi-schemas.md#userfollowsummarydto)>` | — | — |
 | `page` | no | [PageMetadata](openapi-schemas.md#pagemetadata) | — | — |
+
+<a id="partyfavoriteitemdto"></a>
+## PartyFavoriteItemDto
+Schema: `{<br>  "properties" : {<br>    "awayTeam" : {<br>      "type" : "string"<br>    },<br>    "closingSoon" : {<br>      "type" : "boolean"<br>    },<br>    "currentParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "daysUntilGame" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "favoritedAt" : {<br>      "format" : "date-time",<br>      "type" : "string"<br>    },<br>    "gameDate" : {<br>      "format" : "date",<br>      "type" : "string"<br>    },<br>    "gameTime" : {<br>      "type" : "string"<br>    },<br>    "homeTeam" : {<br>      "type" : "string"<br>    },<br>    "maxParticipants" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "partyId" : {<br>      "format" : "int64",<br>      "type" : "integer"<br>    },<br>    "remainingSeats" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "section" : {<br>      "type" : "string"<br>    },<br>    "stadium" : {<br>      "type" : "string"<br>    },<br>    "status" : {<br>      "type" : "string"<br>    },<br>    "ticketPrice" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `awayTeam` | no | `string` | — | — |
+| `closingSoon` | no | `boolean` | — | — |
+| `currentParticipants` | no | `integer (int32)` | — | — |
+| `daysUntilGame` | no | `integer (int64)` | — | — |
+| `favoritedAt` | no | `string (date-time)` | — | — |
+| `gameDate` | no | `string (date)` | — | — |
+| `gameTime` | no | `string` | — | — |
+| `homeTeam` | no | `string` | — | — |
+| `maxParticipants` | no | `integer (int32)` | — | — |
+| `partyId` | no | `integer (int64)` | — | — |
+| `remainingSeats` | no | `integer (int32)` | — | — |
+| `section` | no | `string` | — | — |
+| `stadium` | no | `string` | — | — |
+| `status` | no | `string` | — | — |
+| `ticketPrice` | no | `integer (int32)` | — | — |
+
+<a id="partyfavoritesummarydto"></a>
+## PartyFavoriteSummaryDto
+Schema: `{<br>  "properties" : {<br>    "closingSoonCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "closingSoonDays" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "closingSoonOnly" : {<br>      "type" : "boolean"<br>    },<br>    "items" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/PartyFavoriteItemDto"<br>      },<br>      "type" : "array"<br>    },<br>    "remainingSeatTotal" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "totalFavoriteCount" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `closingSoonCount` | no | `integer (int32)` | — | — |
+| `closingSoonDays` | no | `integer (int32)` | — | — |
+| `closingSoonOnly` | no | `boolean` | — | — |
+| `items` | no | `array<[PartyFavoriteItemDto](openapi-schemas.md#partyfavoriteitemdto)>` | — | — |
+| `remainingSeatTotal` | no | `integer (int32)` | — | — |
+| `totalFavoriteCount` | no | `integer (int32)` | — | — |
 
 <a id="passwordresetconfirmdto"></a>
 ## PasswordResetConfirmDto
@@ -6300,6 +6396,21 @@ Schema: `{<br>  "properties" : {<br>    "atRisk" : {<br>      "type" : "boolean"
 | `recommendedPowerup` | no | `string` | — | — |
 | `scouterCount` | no | `integer (int32)` | — | — |
 | `winsToNextMilestone` | no | `integer (int32)` | — | — |
+
+<a id="streakmilestonedto"></a>
+## StreakMilestoneDto
+Schema: `{<br>  "properties" : {<br>    "currentStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "headline" : {<br>      "type" : "string"<br>    },<br>    "maxStreak" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "milestones" : {<br>      "items" : {<br>        "$ref" : "#/components/schemas/MilestoneBadge"<br>      },<br>      "type" : "array"<br>    },<br>    "nextMilestoneTarget" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "progressPercent" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    },<br>    "remainingToNextMilestone" : {<br>      "format" : "int32",<br>      "type" : "integer"<br>    }<br>  },<br>  "type" : "object"<br>}`
+
+### Properties
+| Property | Required | Schema | Description | Constraints |
+| --- | --- | --- | --- | --- |
+| `currentStreak` | no | `integer (int32)` | — | — |
+| `headline` | no | `string` | — | — |
+| `maxStreak` | no | `integer (int32)` | — | — |
+| `milestones` | no | `array<[MilestoneBadge](openapi-schemas.md#milestonebadge)>` | — | — |
+| `nextMilestoneTarget` | no | `integer (int32)` | — | — |
+| `progressPercent` | no | `integer (int32)` | — | — |
+| `remainingToNextMilestone` | no | `integer (int32)` | — | — |
 
 <a id="streamingresponsebody"></a>
 ## StreamingResponseBody
