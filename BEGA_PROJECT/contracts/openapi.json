@@ -2424,6 +2424,29 @@
         },
         "type" : "object"
       },
+      "ApiResponseWeeklyPredictionRecapDto" : {
+        "properties" : {
+          "code" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/WeeklyPredictionRecapDto"
+          },
+          "errors" : {
+            "additionalProperties" : {
+              "type" : "string"
+            },
+            "type" : "object"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "success" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "AuditLogDto" : {
         "properties" : {
           "action" : {
@@ -10898,6 +10921,73 @@
         },
         "type" : "object"
       },
+      "WeeklyPredictionRecapDto" : {
+        "properties" : {
+          "correctPredictionCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "currentStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "currentTotalScore" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "estimatedRankGain" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "estimatedTotalRank" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "headline" : {
+            "type" : "string"
+          },
+          "maxStreak" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "overallAccuracyPercent" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "perfectDayCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "periodDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "periodEnd" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "periodScore" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "periodStart" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "streakBonusCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "topEventLabel" : {
+            "type" : "string"
+          },
+          "upsetBonusCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "WinProbabilityDto" : {
         "properties" : {
           "away" : {
@@ -17776,6 +17866,34 @@
           }
         },
         "tags" : [ "streak-milestone-controller" ]
+      }
+    },
+    "/api/leaderboard/me/weekly-recap" : {
+      "get" : {
+        "operationId" : "getMyWeeklyRecap",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "days",
+          "required" : false,
+          "schema" : {
+            "default" : 7,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResponseWeeklyPredictionRecapDto"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "weekly-prediction-recap-controller" ]
       }
     },
     "/api/leaderboard/powerups" : {

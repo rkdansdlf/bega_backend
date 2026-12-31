@@ -5,8 +5,8 @@
 > Regenerate with: `./gradlew updateOpenApiContract`
 
 Version: `1.0`
-Paths: **303**
-Operations: **328**
+Paths: **304**
+Operations: **329**
 
 ## account-security-controller
 
@@ -4658,6 +4658,25 @@ OK
 
 Media type: `*/*`
 Schema: [ApiResponseBoolean](openapi-schemas.md#apiresponseboolean)
+
+## weekly-prediction-recap-controller
+
+### GET `/api/leaderboard/me/weekly-recap`
+- Operation ID: `getMyWeeklyRecap`
+- Tags: `weekly-prediction-recap-controller`
+- Security: Not specified in OpenAPI
+- Deprecated: no
+
+#### Parameters
+| Name | In | Required | Schema | Description | Example |
+| --- | --- | --- | --- | --- | --- |
+| `days` | query | no | `integer (int32)` | — | — |
+
+### Response `200`
+OK
+
+Media type: `*/*`
+Schema: [ApiResponseWeeklyPredictionRecapDto](openapi-schemas.md#apiresponseweeklypredictionrecapdto)
 
 ## 경기 예측
 
