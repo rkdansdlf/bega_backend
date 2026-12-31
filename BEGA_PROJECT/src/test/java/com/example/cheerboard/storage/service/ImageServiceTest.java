@@ -38,6 +38,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -921,5 +922,28 @@ class ImageServiceTest {
             executeCount.incrementAndGet();
             command.run();
         }
+    }
+
+    @Test
+    @DisplayName("Mono 반환 다이어리 메서드는 외부 @Transactional 을 선언하지 않는다")
+    void uploadAndReactiveDiaryMethods_doNotDeclareOuterTransactional() throws NoSuchMethodException {
+        org.assertj.core.api.Assertions.assertThat(ImageService.class
+                .getMethod("uploadDiaryImages", Long.class, Long.class, List.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(ImageService.class
+                .getDeclaredMethod("deleteDiaryImagesUnchecked", List.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(ImageService.class
+                .getMethod("deleteDiaryImages", List.class, Long.class, Long.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
+                .getMethod("uploadDiaryImages", Long.class, Long.class, List.class, java.util.concurrent.ExecutorService.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
+                .getDeclaredMethod("deleteDiaryImagesUnchecked", List.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
+                .getMethod("deleteDiaryImages", List.class, Long.class, Long.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
     }
 }

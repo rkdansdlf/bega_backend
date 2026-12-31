@@ -856,12 +856,10 @@ public class ImageService {
 
     // 다이어리·시야뷰 스토리지: DiaryImageStorageService 로 위임
 
-    @Transactional
     public Mono<List<String>> uploadDiaryImages(Long userId, Long diaryId, List<MultipartFile> files) {
         return diaryImageStorageService.uploadDiaryImages(userId, diaryId, files, imageUploadExecutor());
     }
 
-    @Transactional
     Mono<Void> deleteDiaryImagesUnchecked(List<String> storagePaths) {
         return diaryImageStorageService.deleteDiaryImagesUnchecked(storagePaths);
     }
@@ -871,7 +869,6 @@ public class ImageService {
         return diaryImageStorageService.deleteDiaryImages(storagePaths);
     }
 
-    @Transactional
     public Mono<Void> deleteDiaryImages(List<String> storagePaths, Long ownerUserId, Long diaryId) {
         return diaryImageStorageService.deleteDiaryImages(storagePaths, ownerUserId, diaryId);
     }
