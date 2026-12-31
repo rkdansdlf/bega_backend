@@ -22,10 +22,14 @@ import org.jobrunr.jobs.annotations.Job;
 import com.example.common.jobs.JobSubmissionGateway;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.Principal;
 import java.time.Instant;
@@ -60,6 +64,13 @@ public class PaymentIntentService {
 
     @Value("${mate.auth.require-social-verification:true}")
     private boolean requireSocialVerification;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
+    void setTransactionManagerForTest(PlatformTransactionManager transactionManager) {
+        this.transactionManager = transactionManager;
+    }
 
     @Transactional
     public TossPaymentDTO.PrepareResponse prepareIntent(TossPaymentDTO.PrepareClientRequest request, Principal principal) {
@@ -411,83 +422,140 @@ public class PaymentIntentService {
         paymentIntentRepository.save(intent);
     }
 
-    @Transactional
+    private record CancelExecutionClaim(
+            Long intentId,
+            String orderId,
+            String paymentKey,
+            Integer expectedAmount,
+            String cancelReason,
+            boolean alreadyCanceled) {
+    }
+
+    private <T> T executeInShortTransaction(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template.execute(status -> action.get());
+    }
+
+    private void executeInShortTransaction(Runnable action) {
+        executeInShortTransaction(() -> {
+            action.run();
+            return null;
+        });
+    }
+
+    private String resolveFailureCode(RuntimeException e) {
+        if (e instanceof TossPaymentException tpEx) {
+            return String.valueOf(tpEx.getStatusCode());
+        }
+        return e.getClass().getSimpleName();
+    }
+
     public void compensateAfterApplicationFailure(Long intentId, RuntimeException cause) {
         jobScheduler.requireWritable();
         if (intentId == null) {
             return;
         }
-        PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
-        if (intent == null) {
-            return;
-        }
-        if (intent.getStatus() == PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED) {
-            return;
-        }
-        if (intent.getPaymentKey() == null || intent.getPaymentKey().isBlank()) {
-            return;
-        }
-        if (applicationRepository.findByOrderIdForUpdate(intent.getOrderId()).isPresent()) {
-            if (intent.getStatus() != PaymentIntent.IntentStatus.APPLICATION_CREATED) {
-                intent.setStatus(PaymentIntent.IntentStatus.APPLICATION_CREATED);
-                paymentIntentRepository.save(intent);
-            }
-            return;
-        }
-        if (intent.getStatus() == PaymentIntent.IntentStatus.CANCELED
-                || intent.getStatus() == PaymentIntent.IntentStatus.APPLICATION_CREATED
-                || intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_REQUESTED
-                || intent.getStatus() == PaymentIntent.IntentStatus.EXPIRED) {
-            return;
-        }
 
-        intent.setStatus(PaymentIntent.IntentStatus.CANCEL_REQUESTED);
-        intent.setFailureCode(cause != null ? cause.getClass().getSimpleName() : "UNKNOWN_ERROR");
-        intent.setFailureMessage(cause != null ? cause.getMessage() : null);
-        paymentIntentRepository.save(intent);
-        paymentMetricsService.recordCompensationRequested();
+        CancelExecutionClaim claim = executeInShortTransaction(() -> {
+            PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
+            if (intent == null) {
+                return null;
+            }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED) {
+                return null;
+            }
+            if (intent.getPaymentKey() == null || intent.getPaymentKey().isBlank()) {
+                return null;
+            }
+            if (applicationRepository.findByOrderIdForUpdate(intent.getOrderId()).isPresent()) {
+                if (intent.getStatus() != PaymentIntent.IntentStatus.APPLICATION_CREATED) {
+                    intent.setStatus(PaymentIntent.IntentStatus.APPLICATION_CREATED);
+                    paymentIntentRepository.save(intent);
+                }
+                return null;
+            }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.CANCELED
+                    || intent.getStatus() == PaymentIntent.IntentStatus.APPLICATION_CREATED
+                    || intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_REQUESTED
+                    || intent.getStatus() == PaymentIntent.IntentStatus.EXPIRED) {
+                return null;
+            }
+
+            intent.setStatus(PaymentIntent.IntentStatus.CANCEL_REQUESTED);
+            intent.setFailureCode(cause != null ? cause.getClass().getSimpleName() : "UNKNOWN_ERROR");
+            intent.setFailureMessage(cause != null ? cause.getMessage() : null);
+            paymentIntentRepository.save(intent);
+            paymentMetricsService.recordCompensationRequested();
+
+            return new CancelExecutionClaim(
+                    intent.getId(),
+                    intent.getOrderId(),
+                    intent.getPaymentKey(),
+                    intent.getExpectedAmount(),
+                    "파티 신청 생성 실패로 결제를 취소합니다.",
+                    false);
+        });
+
+        if (claim == null) {
+            return;
+        }
 
         try {
             PaymentIntentCancellationProof.requireFullCancellation(
-                    intent.getPaymentKey(),
-                    intent.getExpectedAmount(),
+                    claim.paymentKey(),
+                    claim.expectedAmount(),
                     tossPaymentService.cancelPayment(
-                            intent.getPaymentKey(),
-                            "파티 신청 생성 실패로 결제를 취소합니다.",
-                            intent.getExpectedAmount()));
+                            claim.paymentKey(),
+                            claim.cancelReason(),
+                            claim.expectedAmount()));
 
-            intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-            intent.setCanceledAt(Instant.now());
-            paymentIntentRepository.save(intent);
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(claim.intentId()).orElse(null);
+                if (intent == null) {
+                    return;
+                }
+                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
+                intent.setCanceledAt(Instant.now());
+                paymentIntentRepository.save(intent);
+            });
             paymentMetricsService.recordCompensation("success");
-            log.info("[PaymentIntent] 결제 보상 취소 완료: intentId={}, orderId={}", intent.getId(), intent.getOrderId());
+            log.info("[PaymentIntent] 결제 보상 취소 완료: intentId={}, orderId={}", claim.intentId(), claim.orderId());
         } catch (RuntimeException e) {
-            intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-            if (e instanceof TossPaymentException tpEx) {
-                intent.setFailureCode(String.valueOf(tpEx.getStatusCode()));
-            } else {
-                intent.setFailureCode(e.getClass().getSimpleName());
-            }
-            intent.setFailureMessage(e.getMessage());
-            paymentIntentRepository.save(intent);
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(claim.intentId()).orElse(null);
+                if (intent == null) {
+                    return;
+                }
+                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
+                intent.setFailureCode(resolveFailureCode(e));
+                intent.setFailureMessage(e.getMessage());
+                paymentIntentRepository.save(intent);
+            });
             paymentMetricsService.recordCompensation("fail");
-            enqueueCompensationRetry(intent.getId(), 1);
-            log.error("[PaymentIntent] 결제 보상 취소 실패: intentId={}, orderId={}", intent.getId(), intent.getOrderId(), e);
+            enqueueCompensationRetry(claim.intentId(), 1);
+            log.error("[PaymentIntent] 결제 보상 취소 실패: intentId={}, orderId={}", claim.intentId(), claim.orderId(), e);
         }
     }
 
     @Job(name = "Retry Toss Payment Compensation")
-    @Transactional
     public void retryCompensation(Long intentId, int attempt) {
         jobScheduler.requireWritable();
-        paymentIntentRepository.findByIdForUpdate(intentId).ifPresent(intent -> {
+        CancelExecutionClaim claim = executeInShortTransaction(() -> {
+            PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
+            if (intent == null) {
+                return null;
+            }
             if (intent.getStatus() == PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED) {
-                return;
+                return null;
             }
             if (intent.getStatus() == PaymentIntent.IntentStatus.APPLICATION_CREATED
                     || intent.getStatus() == PaymentIntent.IntentStatus.CANCELED
                     || intent.getStatus() == PaymentIntent.IntentStatus.EXPIRED) {
-                return;
+                return null;
             }
             if (attempt > MAX_COMPENSATION_ATTEMPTS) {
                 intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
@@ -495,49 +563,69 @@ public class PaymentIntentService {
                 intent.setFailureMessage("보상 취소 재시도 횟수 초과");
                 paymentIntentRepository.save(intent);
                 paymentMetricsService.recordCompensation("fail");
-                return;
+                return null;
             }
 
             if (applicationRepository.findByOrderIdForUpdate(intent.getOrderId()).isPresent()) {
                 intent.setStatus(PaymentIntent.IntentStatus.APPLICATION_CREATED);
                 paymentIntentRepository.save(intent);
-                return;
+                return null;
             }
 
             if (intent.getPaymentKey() == null || intent.getPaymentKey().isBlank()) {
-                return;
+                return null;
             }
 
-            try {
-                PaymentIntentCancellationProof.requireFullCancellation(
-                        intent.getPaymentKey(),
-                        intent.getExpectedAmount(),
-                        tossPaymentService.cancelPayment(
-                                intent.getPaymentKey(),
-                                "보상 재시도: 파티 신청 생성 실패 결제 취소",
-                                intent.getExpectedAmount()));
+            return new CancelExecutionClaim(
+                    intent.getId(),
+                    intent.getOrderId(),
+                    intent.getPaymentKey(),
+                    intent.getExpectedAmount(),
+                    "보상 재시도: 파티 신청 생성 실패 결제 취소",
+                    false);
+        });
 
+        if (claim == null) {
+            return;
+        }
+
+        try {
+            PaymentIntentCancellationProof.requireFullCancellation(
+                    claim.paymentKey(),
+                    claim.expectedAmount(),
+                    tossPaymentService.cancelPayment(
+                            claim.paymentKey(),
+                            claim.cancelReason(),
+                            claim.expectedAmount()));
+
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
+                if (intent == null) {
+                    return;
+                }
                 intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
                 intent.setCanceledAt(Instant.now());
                 paymentIntentRepository.save(intent);
-                paymentMetricsService.recordCompensation("success");
-                log.info("[PaymentIntent] 재시도 취소 성공: intentId={}, attempt={}", intentId, attempt);
-            } catch (RuntimeException e) {
-                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-                if (e instanceof TossPaymentException tpEx) {
-                    intent.setFailureCode(String.valueOf(tpEx.getStatusCode()));
-                } else {
-                    intent.setFailureCode(e.getClass().getSimpleName());
+            });
+            paymentMetricsService.recordCompensation("success");
+            log.info("[PaymentIntent] 재시도 취소 성공: intentId={}, attempt={}", intentId, attempt);
+        } catch (RuntimeException e) {
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
+                if (intent == null) {
+                    return;
                 }
+                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
+                intent.setFailureCode(resolveFailureCode(e));
                 intent.setFailureMessage(e.getMessage());
                 paymentIntentRepository.save(intent);
-                paymentMetricsService.recordCompensation("fail");
-                if (attempt < MAX_COMPENSATION_ATTEMPTS) {
-                    enqueueCompensationRetry(intentId, attempt + 1);
-                }
-                log.error("[PaymentIntent] 재시도 취소 실패: intentId={}, attempt={}", intentId, attempt, e);
+            });
+            paymentMetricsService.recordCompensation("fail");
+            if (attempt < MAX_COMPENSATION_ATTEMPTS) {
+                enqueueCompensationRetry(intentId, attempt + 1);
             }
-        });
+            log.error("[PaymentIntent] 재시도 취소 실패: intentId={}, attempt={}", intentId, attempt, e);
+        }
     }
 
     @Job(name = "Reconcile Toss Payment Intents")
@@ -568,104 +656,129 @@ public class PaymentIntentService {
      * - CANCELED 상태: 이미 취소됨 (멱등 처리, 예외 없이 반환)
      * - CANCEL_REQUESTED / CANCEL_FAILED 상태: 409 반환 (진행 중이거나 재시도 필요)
      */
-    @Transactional(noRollbackFor = RuntimeException.class)
     public PaymentIntent.IntentStatus cancelPaymentIntent(Long intentId, Long userId, String cancelReason) {
         jobScheduler.requireWritable();
-        PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
-                .orElseThrow(() -> new TossPaymentException(
-                        "PAYMENT_INTENT_NOT_FOUND",
-                        "결제 요청을 찾을 수 없습니다: " + intentId,
-                        HttpStatus.NOT_FOUND));
+        CancelExecutionClaim claim = executeInShortTransaction(() -> {
+            PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
+                    .orElseThrow(() -> new TossPaymentException(
+                            "PAYMENT_INTENT_NOT_FOUND",
+                            "결제 요청을 찾을 수 없습니다: " + intentId,
+                            HttpStatus.NOT_FOUND));
 
-        if (intent.getStatus() == PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED) {
-            throw reconciliationRequiredException();
-        }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED) {
+                throw reconciliationRequiredException();
+            }
 
-        if (intent.getStatus() == PaymentIntent.IntentStatus.APPLICATION_CREATED
-                || applicationRepository.findByOrderIdForUpdate(intent.getOrderId()).isPresent()) {
-            throw new TossPaymentException(
-                    "APPLICATION_CANCELLATION_REQUIRED",
-                    "신청 생성된 결제는 신청 취소 경로를 이용해주세요.",
-                    HttpStatus.CONFLICT);
-        }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.APPLICATION_CREATED
+                    || applicationRepository.findByOrderIdForUpdate(intent.getOrderId()).isPresent()) {
+                throw new TossPaymentException(
+                        "APPLICATION_CANCELLATION_REQUIRED",
+                        "신청 생성된 결제는 신청 취소 경로를 이용해주세요.",
+                        HttpStatus.CONFLICT);
+            }
 
-        // 멱등: 이미 취소된 경우 재시도 허용
-        if (intent.getStatus() == PaymentIntent.IntentStatus.CANCELED) {
-            log.info("[PaymentIntent] 이미 취소된 결제 의도: intentId={}", intentId);
-            return PaymentIntent.IntentStatus.CANCELED;
-        }
+            // 멱등: 이미 취소된 경우 재시도 허용
+            if (intent.getStatus() == PaymentIntent.IntentStatus.CANCELED) {
+                log.info("[PaymentIntent] 이미 취소된 결제 의도: intentId={}", intentId);
+                return new CancelExecutionClaim(intentId, intent.getOrderId(), intent.getPaymentKey(),
+                        intent.getExpectedAmount(), null, true);
+            }
 
-        // 취소 처리 중이거나 실패한 경우
-        if (intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_REQUESTED) {
-            throw new TossPaymentException("PAYMENT_CANCEL_ALREADY_REQUESTED", "결제 취소가 이미 진행 중입니다.", HttpStatus.CONFLICT);
-        }
-        if (intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_FAILED) {
-            throw new TossPaymentException(
-                    "PAYMENT_CANCEL_PREVIOUS_FAILURE",
-                    "이전 결제 취소가 실패했습니다. 고객센터에 문의해주세요.",
-                    HttpStatus.CONFLICT);
-        }
-        if (intent.getStatus() == PaymentIntent.IntentStatus.EXPIRED) {
-            throw new TossPaymentException("PAYMENT_INTENT_EXPIRED", "만료된 결제 요청입니다.", HttpStatus.CONFLICT);
-        }
+            // 취소 처리 중이거나 실패한 경우
+            if (intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_REQUESTED) {
+                throw new TossPaymentException("PAYMENT_CANCEL_ALREADY_REQUESTED", "결제 취소가 이미 진행 중입니다.", HttpStatus.CONFLICT);
+            }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.CANCEL_FAILED) {
+                throw new TossPaymentException(
+                        "PAYMENT_CANCEL_PREVIOUS_FAILURE",
+                        "이전 결제 취소가 실패했습니다. 고객센터에 문의해주세요.",
+                        HttpStatus.CONFLICT);
+            }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.EXPIRED) {
+                throw new TossPaymentException("PAYMENT_INTENT_EXPIRED", "만료된 결제 요청입니다.", HttpStatus.CONFLICT);
+            }
 
-        String reason = (cancelReason != null && !cancelReason.isBlank())
-                ? cancelReason
-                : "사용자 요청에 의한 결제 취소";
+            String reason = (cancelReason != null && !cancelReason.isBlank())
+                    ? cancelReason
+                    : "사용자 요청에 의한 결제 취소";
 
-        if (intent.getStatus() == PaymentIntent.IntentStatus.PREPARED
-                && CONFIRMATION_IN_PROGRESS_CODE.equals(intent.getFailureCode())) {
-            throw new TossPaymentException(
-                    "PAYMENT_CONFIRMATION_IN_PROGRESS",
-                    "결제 승인 결과를 확인 중입니다. 같은 결제 키로 다시 확인해주세요.",
-                    HttpStatus.CONFLICT);
-        }
+            if (intent.getStatus() == PaymentIntent.IntentStatus.PREPARED
+                    && CONFIRMATION_IN_PROGRESS_CODE.equals(intent.getFailureCode())) {
+                throw new TossPaymentException(
+                        "PAYMENT_CONFIRMATION_IN_PROGRESS",
+                        "결제 승인 결과를 확인 중입니다. 같은 결제 키로 다시 확인해주세요.",
+                        HttpStatus.CONFLICT);
+            }
 
-        // PREPARED 상태: Toss 결제 승인 전이므로 DB 상태만 변경
-        if (intent.getStatus() == PaymentIntent.IntentStatus.PREPARED) {
-            intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-            intent.setCanceledAt(Instant.now());
+            // PREPARED 상태: Toss 결제 승인 전이므로 DB 상태만 변경
+            if (intent.getStatus() == PaymentIntent.IntentStatus.PREPARED) {
+                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
+                intent.setCanceledAt(Instant.now());
+                intent.setFailureMessage(reason);
+                paymentIntentRepository.save(intent);
+                paymentMetricsService.recordCompensation("user_cancel_prepared");
+                log.info("[PaymentIntent] PREPARED 상태 취소 완료 (Toss 호출 불필요): intentId={}", intentId);
+                return new CancelExecutionClaim(intentId, intent.getOrderId(), intent.getPaymentKey(),
+                        intent.getExpectedAmount(), reason, true);
+            }
+
+            // CONFIRMED 상태: Toss API 취소 필요
+            if (intent.getPaymentKey() == null || intent.getPaymentKey().isBlank()) {
+                throw new TossPaymentException(
+                        "PAYMENT_KEY_MISSING",
+                        "결제 키 정보를 찾을 수 없습니다. 고객센터에 문의해주세요.",
+                        HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+
+            intent.setStatus(PaymentIntent.IntentStatus.CANCEL_REQUESTED);
             intent.setFailureMessage(reason);
             paymentIntentRepository.save(intent);
-            paymentMetricsService.recordCompensation("user_cancel_prepared");
-            log.info("[PaymentIntent] PREPARED 상태 취소 완료 (Toss 호출 불필요): intentId={}", intentId);
+
+            return new CancelExecutionClaim(
+                    intent.getId(),
+                    intent.getOrderId(),
+                    intent.getPaymentKey(),
+                    intent.getExpectedAmount(),
+                    reason,
+                    false);
+        });
+
+        if (claim.alreadyCanceled()) {
             return PaymentIntent.IntentStatus.CANCELED;
         }
-
-        // CONFIRMED 상태: Toss API 취소 필요
-        if (intent.getPaymentKey() == null || intent.getPaymentKey().isBlank()) {
-            throw new TossPaymentException(
-                    "PAYMENT_KEY_MISSING",
-                    "결제 키 정보를 찾을 수 없습니다. 고객센터에 문의해주세요.",
-                    HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-
-        intent.setStatus(PaymentIntent.IntentStatus.CANCEL_REQUESTED);
-        intent.setFailureMessage(reason);
-        paymentIntentRepository.save(intent);
 
         try {
             PaymentIntentCancellationProof.requireFullCancellation(
-                    intent.getPaymentKey(),
-                    intent.getExpectedAmount(),
-                    tossPaymentService.cancelPayment(intent.getPaymentKey(), reason, intent.getExpectedAmount()));
+                    claim.paymentKey(),
+                    claim.expectedAmount(),
+                    tossPaymentService.cancelPayment(claim.paymentKey(), claim.cancelReason(), claim.expectedAmount()));
 
-            intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-            intent.setCanceledAt(Instant.now());
-            paymentIntentRepository.save(intent);
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
+                        .orElse(null);
+                if (intent == null) {
+                    return;
+                }
+                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
+                intent.setCanceledAt(Instant.now());
+                paymentIntentRepository.save(intent);
+            });
             paymentMetricsService.recordCompensation("user_cancel_confirmed");
             log.info("[PaymentIntent] CONFIRMED 상태 취소 완료: intentId={}", intentId);
             return PaymentIntent.IntentStatus.CANCELED;
 
         } catch (RuntimeException e) {
-            intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-            if (e instanceof TossPaymentException tpEx) {
-                intent.setFailureCode(String.valueOf(tpEx.getStatusCode()));
-            } else {
-                intent.setFailureCode(e.getClass().getSimpleName());
-            }
-            intent.setFailureMessage(e.getMessage());
-            paymentIntentRepository.save(intent);
+            executeInShortTransaction(() -> {
+                PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
+                        .orElse(null);
+                if (intent == null) {
+                    return;
+                }
+                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
+                intent.setFailureCode(resolveFailureCode(e));
+                intent.setFailureMessage(e.getMessage());
+                paymentIntentRepository.save(intent);
+            });
             paymentMetricsService.recordCompensation("user_cancel_fail");
             log.error("[PaymentIntent] 사용자 요청 취소 실패: intentId={}", intentId, e);
             throw e;
