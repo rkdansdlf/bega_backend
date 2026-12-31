@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -563,5 +564,85 @@ class PaymentIntentServiceTest {
                 order.verify(txManager).getTransaction(any(TransactionDefinition.class));
                 order.verify(txManager).commit(any());
                 assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.CANCEL_FAILED);
+        }
+
+        private PaymentIntent confirmedIntent(long id) {
+                PaymentIntent intent = PaymentIntent.builder()
+                                .id(id)
+                                .orderId("MATE-1-10-" + id)
+                                .applicantId(10L)
+                                .paymentKey("pay_guard_" + id)
+                                .expectedAmount(25000)
+                                .status(PaymentIntent.IntentStatus.CONFIRMED)
+                                .build();
+                given(paymentIntentRepository.findByIdForUpdate(id)).willReturn(java.util.Optional.of(intent));
+                given(paymentIntentRepository.findByIdAndApplicantIdForUpdate(id, 10L))
+                                .willReturn(java.util.Optional.of(intent));
+                given(applicationRepository.findByOrderIdForUpdate(intent.getOrderId()))
+                                .willReturn(java.util.Optional.empty());
+                return intent;
+        }
+
+        /** Toss 호출이 진행되는 동안 다른 작업이 상태를 확정한 상황. */
+        private void failTossCancelAfterConcurrentChange(PaymentIntent intent, PaymentIntent.IntentStatus changedTo) {
+                given(tossPaymentService.cancelPayment(eq(intent.getPaymentKey()), any(), eq(25000)))
+                                .willAnswer(inv -> {
+                                        intent.setStatus(changedTo);
+                                        throw new RuntimeException("toss timeout");
+                                });
+        }
+
+        @Test
+        void compensateAfterApplicationFailure_doesNotOverwriteCanceledWhenTossCallFails() {
+                PaymentIntent intent = confirmedIntent(201L);
+                failTossCancelAfterConcurrentChange(intent, PaymentIntent.IntentStatus.CANCELED);
+
+                paymentIntentService.compensateAfterApplicationFailure(201L, new IllegalStateException("app failed"));
+
+                assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.CANCELED);
+                verify(jobScheduler, never()).schedule(any(Instant.class), any(JobLambda.class));
+                verify(paymentMetricsService, never()).recordCompensation("fail");
+        }
+
+        @Test
+        void retryCompensation_doesNotOverwriteCanceledWhenTossCallFails() {
+                PaymentIntent intent = confirmedIntent(202L);
+                failTossCancelAfterConcurrentChange(intent, PaymentIntent.IntentStatus.CANCELED);
+
+                paymentIntentService.retryCompensation(202L, 1);
+
+                assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.CANCELED);
+                verify(jobScheduler, never()).schedule(any(Instant.class), any(JobLambda.class));
+                verify(paymentMetricsService, never()).recordCompensation("fail");
+        }
+
+        @Test
+        void cancelPaymentIntent_doesNotOverwriteCanceledWhenTossCallFails() {
+                PaymentIntent intent = confirmedIntent(203L);
+                failTossCancelAfterConcurrentChange(intent, PaymentIntent.IntentStatus.CANCELED);
+
+                assertThatThrownBy(() -> paymentIntentService.cancelPaymentIntent(203L, 10L, "변심"))
+                                .hasMessage("toss timeout");
+
+                assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.CANCELED);
+                verify(paymentMetricsService, never()).recordCompensation("user_cancel_fail");
+        }
+
+        @Test
+        void retryCompensation_keepsReconciliationHoldWhenTossCallSucceeds() {
+                PaymentIntent intent = confirmedIntent(204L);
+                given(tossPaymentService.cancelPayment(eq("pay_guard_204"), any(), eq(25000)))
+                                .willAnswer(inv -> {
+                                        intent.setStatus(PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED);
+                                        var response = new com.example.mate.dto.TossPaymentDTO.CancelResponse(
+                                                "pay_guard_204", "CANCELED", 25000);
+                                        response.setCancels(List.of(new com.example.mate.dto.TossPaymentDTO.CancelDetail(
+                                                        25000, "DONE", null, "tx_204")));
+                                        return response;
+                                });
+
+                paymentIntentService.retryCompensation(204L, 1);
+
+                assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED);
         }
 }

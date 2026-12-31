@@ -32,6 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.Principal;
+import java.util.function.Consumer;
+import java.util.Set;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
@@ -45,6 +47,11 @@ public class PaymentIntentService {
 
     private static final int MAX_PENDING_APPLICATIONS = 10;
     private static final int MAX_COMPENSATION_ATTEMPTS = 5;
+    private static final Set<PaymentIntent.IntentStatus> SETTLED_STATUSES = EnumSet.of(
+            PaymentIntent.IntentStatus.CANCELED,
+            PaymentIntent.IntentStatus.APPLICATION_CREATED,
+            PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED,
+            PaymentIntent.IntentStatus.EXPIRED);
     static final String CONFIRMATION_IN_PROGRESS_CODE = "CONFIRM_REQUESTED";
 
     private final PaymentIntentRepository paymentIntentRepository;
@@ -447,6 +454,33 @@ public class PaymentIntentService {
         });
     }
 
+    /**
+     * Toss 호출 중에는 행 잠금이 없으므로, 결과를 저장하기 전에 다시 잠그고 상태를 확인한다.
+     * 그 사이 다른 작업이 상태를 확정했다면 덮어쓰지 않고 false 를 반환한다.
+     */
+    private boolean finalizeCancellation(
+            Supplier<Optional<PaymentIntent>> lockIntent,
+            PaymentIntent.IntentStatus result,
+            Consumer<PaymentIntent> update) {
+        return executeInShortTransaction(() -> {
+            PaymentIntent intent = lockIntent.get().orElse(null);
+            if (intent == null) {
+                return true;
+            }
+            if (SETTLED_STATUSES.contains(intent.getStatus())) {
+                if (intent.getStatus() != PaymentIntent.IntentStatus.CANCELED) {
+                    log.error("[PaymentIntent] 취소 결과를 반영하지 않음, 확인 필요: intentId={}, status={}, result={}",
+                            intent.getId(), intent.getStatus(), result);
+                }
+                return false;
+            }
+            intent.setStatus(result);
+            update.accept(intent);
+            paymentIntentRepository.save(intent);
+            return true;
+        });
+    }
+
     private String resolveFailureCode(RuntimeException e) {
         if (e instanceof TossPaymentException tpEx) {
             return String.valueOf(tpEx.getStatusCode());
@@ -513,30 +547,24 @@ public class PaymentIntentService {
                             claim.cancelReason(),
                             claim.expectedAmount()));
 
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(claim.intentId()).orElse(null);
-                if (intent == null) {
-                    return;
-                }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-                intent.setCanceledAt(Instant.now());
-                paymentIntentRepository.save(intent);
-            });
+            finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdForUpdate(claim.intentId()),
+                    PaymentIntent.IntentStatus.CANCELED,
+                    intent -> intent.setCanceledAt(Instant.now()));
             paymentMetricsService.recordCompensation("success");
             log.info("[PaymentIntent] 결제 보상 취소 완료: intentId={}, orderId={}", claim.intentId(), claim.orderId());
         } catch (RuntimeException e) {
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(claim.intentId()).orElse(null);
-                if (intent == null) {
-                    return;
-                }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-                intent.setFailureCode(resolveFailureCode(e));
-                intent.setFailureMessage(e.getMessage());
-                paymentIntentRepository.save(intent);
-            });
-            paymentMetricsService.recordCompensation("fail");
-            enqueueCompensationRetry(claim.intentId(), 1);
+            boolean recorded = finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdForUpdate(claim.intentId()),
+                    PaymentIntent.IntentStatus.CANCEL_FAILED,
+                    intent -> {
+                        intent.setFailureCode(resolveFailureCode(e));
+                        intent.setFailureMessage(e.getMessage());
+                    });
+            if (recorded) {
+                paymentMetricsService.recordCompensation("fail");
+                enqueueCompensationRetry(claim.intentId(), 1);
+            }
             log.error("[PaymentIntent] 결제 보상 취소 실패: intentId={}, orderId={}", claim.intentId(), claim.orderId(), e);
         }
     }
@@ -598,31 +626,25 @@ public class PaymentIntentService {
                             claim.cancelReason(),
                             claim.expectedAmount()));
 
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
-                if (intent == null) {
-                    return;
-                }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-                intent.setCanceledAt(Instant.now());
-                paymentIntentRepository.save(intent);
-            });
+            finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdForUpdate(intentId),
+                    PaymentIntent.IntentStatus.CANCELED,
+                    intent -> intent.setCanceledAt(Instant.now()));
             paymentMetricsService.recordCompensation("success");
             log.info("[PaymentIntent] 재시도 취소 성공: intentId={}, attempt={}", intentId, attempt);
         } catch (RuntimeException e) {
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdForUpdate(intentId).orElse(null);
-                if (intent == null) {
-                    return;
+            boolean recorded = finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdForUpdate(intentId),
+                    PaymentIntent.IntentStatus.CANCEL_FAILED,
+                    intent -> {
+                        intent.setFailureCode(resolveFailureCode(e));
+                        intent.setFailureMessage(e.getMessage());
+                    });
+            if (recorded) {
+                paymentMetricsService.recordCompensation("fail");
+                if (attempt < MAX_COMPENSATION_ATTEMPTS) {
+                    enqueueCompensationRetry(intentId, attempt + 1);
                 }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-                intent.setFailureCode(resolveFailureCode(e));
-                intent.setFailureMessage(e.getMessage());
-                paymentIntentRepository.save(intent);
-            });
-            paymentMetricsService.recordCompensation("fail");
-            if (attempt < MAX_COMPENSATION_ATTEMPTS) {
-                enqueueCompensationRetry(intentId, attempt + 1);
             }
             log.error("[PaymentIntent] 재시도 취소 실패: intentId={}, attempt={}", intentId, attempt, e);
         }
@@ -753,33 +775,25 @@ public class PaymentIntentService {
                     claim.expectedAmount(),
                     tossPaymentService.cancelPayment(claim.paymentKey(), claim.cancelReason(), claim.expectedAmount()));
 
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
-                        .orElse(null);
-                if (intent == null) {
-                    return;
-                }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCELED);
-                intent.setCanceledAt(Instant.now());
-                paymentIntentRepository.save(intent);
-            });
+            finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId),
+                    PaymentIntent.IntentStatus.CANCELED,
+                    intent -> intent.setCanceledAt(Instant.now()));
             paymentMetricsService.recordCompensation("user_cancel_confirmed");
             log.info("[PaymentIntent] CONFIRMED 상태 취소 완료: intentId={}", intentId);
             return PaymentIntent.IntentStatus.CANCELED;
 
         } catch (RuntimeException e) {
-            executeInShortTransaction(() -> {
-                PaymentIntent intent = paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId)
-                        .orElse(null);
-                if (intent == null) {
-                    return;
-                }
-                intent.setStatus(PaymentIntent.IntentStatus.CANCEL_FAILED);
-                intent.setFailureCode(resolveFailureCode(e));
-                intent.setFailureMessage(e.getMessage());
-                paymentIntentRepository.save(intent);
-            });
-            paymentMetricsService.recordCompensation("user_cancel_fail");
+            boolean recorded = finalizeCancellation(
+                    () -> paymentIntentRepository.findByIdAndApplicantIdForUpdate(intentId, userId),
+                    PaymentIntent.IntentStatus.CANCEL_FAILED,
+                    intent -> {
+                        intent.setFailureCode(resolveFailureCode(e));
+                        intent.setFailureMessage(e.getMessage());
+                    });
+            if (recorded) {
+                paymentMetricsService.recordCompensation("user_cancel_fail");
+            }
             log.error("[PaymentIntent] 사용자 요청 취소 실패: intentId={}", intentId, e);
             throw e;
         }
