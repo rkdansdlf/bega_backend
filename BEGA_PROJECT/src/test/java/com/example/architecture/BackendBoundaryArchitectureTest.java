@@ -1,12 +1,18 @@
 package com.example.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -122,5 +128,48 @@ class BackendBoundaryArchitectureTest {
                 .because("Pass a dedicated bounded ExecutorService instead of ForkJoinPool.commonPool().");
 
         rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void productionCodeMustNotCallCompletableFutureRunAsyncWithoutExecutor() {
+        ArchRule rule = noClasses()
+                .should().callMethod(CompletableFuture.class, "runAsync", Runnable.class)
+                .because("Pass a dedicated bounded ExecutorService instead of ForkJoinPool.commonPool().");
+
+        rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void transactionalMethodsMustNotInvokeHttpClientsDirectly() {
+        ArchCondition<JavaMethod> notCallHttpClients = new ArchCondition<>("not invoke HTTP clients directly") {
+            @Override
+            public void check(JavaMethod method, ConditionEvents events) {
+                for (JavaMethodCall call : method.getMethodCallsFromSelf()) {
+                    String targetOwnerName = call.getTargetOwner().getName();
+                    if (isHttpClientTarget(targetOwnerName)) {
+                        events.add(SimpleConditionEvent.violated(
+                                method,
+                                method.getFullName() + " invokes HTTP client " + call.getDescription()));
+                    }
+                }
+            }
+        };
+
+        ArchRule rule = methods()
+                .that().areAnnotatedWith(Transactional.class)
+                .or().areDeclaredInClassesThat().areAnnotatedWith(Transactional.class)
+                .should(notCallHttpClients)
+                .because("Keep remote HTTP I/O outside @Transactional boundaries to avoid holding DB connections.");
+
+        rule.check(PRODUCTION_CLASSES);
+    }
+
+    private static boolean isHttpClientTarget(String targetOwnerName) {
+        return targetOwnerName.equals("org.springframework.web.reactive.function.client.WebClient")
+                || targetOwnerName.startsWith("org.springframework.web.reactive.function.client.WebClient$")
+                || targetOwnerName.equals("org.springframework.web.client.RestClient")
+                || targetOwnerName.startsWith("org.springframework.web.client.RestClient$")
+                || targetOwnerName.equals("org.springframework.web.client.RestTemplate")
+                || targetOwnerName.equals("java.net.http.HttpClient");
     }
 }
