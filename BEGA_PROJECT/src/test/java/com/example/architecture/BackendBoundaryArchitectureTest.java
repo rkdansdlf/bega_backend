@@ -1,12 +1,18 @@
 package com.example.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 class BackendBoundaryArchitectureTest {
 
@@ -93,6 +99,27 @@ class BackendBoundaryArchitectureTest {
         ArchRule rule = noClasses()
                 .that().resideInAPackage("com.example.media..")
                 .should().dependOnClassesThat().resideInAPackage("com.example.mate..");
+
+        rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void reactiveMethodsMustNotBeAnnotatedWithSpringTransactional() {
+        ArchRule rule = noMethods()
+                .that().haveRawReturnType(Mono.class)
+                .or().haveRawReturnType(Flux.class)
+                .should().beAnnotatedWith(Transactional.class)
+                .orShould().beDeclaredInClassesThat().areAnnotatedWith(Transactional.class)
+                .because("Servlet @Transactional commits before reactive Mono/Flux pipelines subscribe.");
+
+        rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void productionCodeMustNotCallCompletableFutureSupplyAsyncWithoutExecutor() {
+        ArchRule rule = noClasses()
+                .should().callMethod(CompletableFuture.class, "supplyAsync", Supplier.class)
+                .because("Pass a dedicated bounded ExecutorService instead of ForkJoinPool.commonPool().");
 
         rule.check(PRODUCTION_CLASSES);
     }

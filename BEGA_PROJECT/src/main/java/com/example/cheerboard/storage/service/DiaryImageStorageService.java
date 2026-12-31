@@ -15,7 +15,6 @@ import java.util.concurrent.ExecutorService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Mono;
@@ -36,7 +35,6 @@ public class DiaryImageStorageService {
     private final MediaObjectKeyGuard mediaObjectKeyGuard;
     private final com.example.media.service.DiaryDirectMediaUploadService diaryDirectMediaUploadService;
 
-    @Transactional
     public Mono<List<String>> uploadDiaryImages(Long userId, Long diaryId, List<MultipartFile> files, ExecutorService imageUploadExecutor) {
         log.info("다이어리 이미지 업로드 시작 (Optimized): userId={}, diaryId={}, 파일 수={}",
                 userId, diaryId, files != null ? files.size() : 0);
@@ -93,7 +91,6 @@ public class DiaryImageStorageService {
         });
     }
 
-    @Transactional
     Mono<Void> deleteDiaryImagesUnchecked(List<String> storagePaths) {
         return deleteDiaryImages(storagePaths, null, null);
     }
@@ -103,7 +100,6 @@ public class DiaryImageStorageService {
         return deleteDiaryImagesUnchecked(storagePaths);
     }
 
-    @Transactional
     public Mono<Void> deleteDiaryImages(List<String> storagePaths, Long ownerUserId, Long diaryId) {
         log.info("다이어리 이미지 삭제 시작: 총 {}개", storagePaths != null ? storagePaths.size() : 0);
 
