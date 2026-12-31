@@ -8,15 +8,18 @@ import com.example.mate.entity.PaymentStatus;
 import com.example.mate.entity.PaymentTransaction;
 import com.example.mate.entity.PayoutTransaction;
 import com.example.mate.entity.SettlementStatus;
+import com.example.mate.exception.TossPaymentException;
 import com.example.mate.exception.PartyNotFoundException;
 import com.example.mate.repository.PartyRepository;
 import com.example.mate.repository.PaymentTransactionRepository;
 import com.example.mate.repository.PayoutTransactionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -24,13 +27,30 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class PaymentCancellationIntentService {
 
+    // 결제사 호출 도중 중단된 환불은 이 시간이 지나면 다시 시도할 수 있다.
+    private static final Duration REFUND_CLAIM_LEASE = Duration.ofMinutes(5);
+
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final PartyRepository partyRepository;
     private final PayoutTransactionRepository payoutTransactionRepository;
     private final SellerRecoveryService sellerRecoveryService;
 
+    /** 환불을 선점한다. 다른 요청이 진행 중이면 거절한다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public PreparedCancellation claim(PaymentTransaction candidate, CancellationIntent proposed) {
+        return persist(candidate, proposed, true);
+    }
+
+    /** 호출자가 이미 선점한 환불의 의도를 저장한다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PreparedCancellation prepare(PaymentTransaction candidate, CancellationIntent proposed) {
+        return persist(candidate, proposed, false);
+    }
+
+    private PreparedCancellation persist(
+            PaymentTransaction candidate,
+            CancellationIntent proposed,
+            boolean rejectInFlight) {
         if (candidate == null || candidate.getId() == null) {
             throw new IllegalArgumentException("결제 트랜잭션이 올바르지 않습니다.");
         }
@@ -40,6 +60,17 @@ public class PaymentCancellationIntentService {
 
         if (transaction.getPaymentStatus() == PaymentStatus.CANCELED) {
             return new PreparedCancellation(transaction, existingOrProposed(transaction, proposed));
+        }
+
+        Instant now = Instant.now();
+        if (rejectInFlight
+                && transaction.getPaymentStatus() == PaymentStatus.REFUND_REQUESTED
+                && transaction.getUpdatedAt() != null
+                && transaction.getUpdatedAt().isAfter(now.minus(REFUND_CLAIM_LEASE))) {
+            throw new TossPaymentException(
+                    "PAYMENT_CANCEL_ALREADY_REQUESTED",
+                    "환불 처리가 이미 진행 중입니다. 잠시 후 다시 확인해주세요.",
+                    HttpStatus.CONFLICT);
         }
 
         assertPayoutOutcomeIsKnown(transaction);
@@ -55,6 +86,7 @@ public class PaymentCancellationIntentService {
             persisted = proposed;
         }
         transaction.setPaymentStatus(PaymentStatus.REFUND_REQUESTED);
+        transaction.setUpdatedAt(now);
         PaymentTransaction saved = paymentTransactionRepository.saveAndFlush(transaction);
         return new PreparedCancellation(saved != null ? saved : transaction, persisted);
     }

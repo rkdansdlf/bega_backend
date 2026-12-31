@@ -22,9 +22,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 파티 신청의 승인·거절·취소 상태 전이와 비관적 잠금, 결제 취소·정산 연동을 담당한다.
@@ -35,6 +39,9 @@ public class PartyApplicationLifecycleService {
 
     private record LockedApplicationContext(PartyApplication application, PaymentIntent paymentIntent) {}
 
+    /** 첫 트랜잭션의 결과. result 가 있으면 끝난 것이고, 없으면 refund 를 결제사에 요청해야 한다. */
+    private record Phase<T>(T result, PaymentTransactionService.CancellationPlan refund) {}
+
     private final PartyApplicationRepository applicationRepository;
     private final PartyRepository partyRepository;
     private final PaymentIntentRepository paymentIntentRepository;
@@ -42,6 +49,9 @@ public class PartyApplicationLifecycleService {
     private final NotificationService notificationService;
     private final UserService userService;
     private final PaymentTransactionService paymentTransactionService;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     @Transactional
     public PartyApplicationDTO.Response approveApplication(
@@ -73,6 +83,11 @@ public class PartyApplicationLifecycleService {
             throw new InvalidApplicationStatusException("거절된 신청은 승인할 수 없습니다.");
         }
 
+        if (Boolean.TRUE.equals(application.getIsPaid())
+                && paymentTransactionService.isRefundStarted(application)) {
+            throw new InvalidApplicationStatusException("환불이 진행된 신청은 승인할 수 없습니다.");
+        }
+
         application.setIsApproved(true);
         application.setApprovedAt(Instant.now());
 
@@ -95,61 +110,119 @@ public class PartyApplicationLifecycleService {
         return response;
     }
 
-    @Transactional
+    /**
+     * 결제사 환불은 트랜잭션 밖에서 호출한다: 검증과 환불 선점 → 환불 → 다시 잠그고 거절 반영.
+     */
     public PartyApplicationDTO.Response rejectApplication(
             Long applicationId, Long hostId, EntityManager entityManager) {
-        LockedApplicationContext context = requireHostedApplicationForUpdate(applicationId, hostId, entityManager);
-        PartyApplication application = context.application();
+        Phase<PartyApplicationDTO.Response> phase = inTransaction(() -> {
+            LockedApplicationContext context = requireHostedApplicationForUpdate(applicationId, hostId, entityManager);
+            PartyApplication application = context.application();
 
-        if (application.getIsApproved()) {
-            throw new InvalidApplicationStatusException("승인된 신청은 거절할 수 없습니다.");
-        }
+            if (application.getIsApproved()) {
+                throw new InvalidApplicationStatusException("승인된 신청은 거절할 수 없습니다.");
+            }
 
-        if (application.getIsRejected()) {
-            throw new InvalidApplicationStatusException("이미 거절된 신청입니다.");
-        }
+            if (application.getIsRejected()) {
+                throw new InvalidApplicationStatusException("이미 거절된 신청입니다.");
+            }
 
-        if (Boolean.TRUE.equals(application.getIsPaid())) {
-            PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService.processCancellation(
+            if (!Boolean.TRUE.equals(application.getIsPaid())) {
+                return new Phase<>(finishRejection(application), null);
+            }
+
+            PaymentTransactionService.CancellationPlan plan = paymentTransactionService.prepareCancellation(
                     application,
                     PartyApplicationDTO.CancelRequest.builder()
                             .cancelReasonType(CancelReasonType.SELLER_CHANGED_MIND)
                             .cancelMemo("호스트 신청 거절")
                             .build());
-            if (cancelResponse == null || cancelResponse.getPaymentStatus() != PaymentStatus.CANCELED) {
-                throw new InvalidApplicationStatusException("환불 완료를 확인할 수 없어 신청을 거절하지 않았습니다.");
-            }
-            markIntentCanceled(context.paymentIntent());
-            application.setIsPaid(false);
+            return new Phase<>(null, plan);
+        });
+        if (phase.result() != null) {
+            return phase.result();
         }
 
-        application.setIsRejected(true);
-        application.setRejectedAt(Instant.now());
+        PartyApplicationDTO.CancelResponse cancelResponse =
+                paymentTransactionService.executeCancellation(phase.refund());
+        if (cancelResponse == null || cancelResponse.getPaymentStatus() != PaymentStatus.CANCELED) {
+            throw new InvalidApplicationStatusException("환불 완료를 확인할 수 없어 신청을 거절하지 않았습니다.");
+        }
+
+        return inTransaction(() -> {
+            LockedApplicationContext context = requireHostedApplicationForUpdate(applicationId, hostId, entityManager);
+            PartyApplication application = context.application();
+            markIntentCanceled(context.paymentIntent());
+            application.setIsPaid(false);
+            return finishRejection(application);
+        });
+    }
+
+    private PartyApplicationDTO.Response finishRejection(PartyApplication application) {
+        // 환불하는 동안 파티 취소 등으로 이미 거절됐다면 결제 상태만 저장한다.
+        boolean alreadyRejected = application.getIsRejected();
+        if (!alreadyRejected) {
+            application.setIsRejected(true);
+            application.setRejectedAt(Instant.now());
+        }
 
         PartyApplication savedApplication = applicationRepository.save(application);
-        // 신청자에게 알림 발송
-        notificationService.createNotification(
-                application.getApplicantId(),
-                Notification.NotificationType.APPLICATION_REJECTED,
-                "참여 신청 거절",
-                "파티 참여 신청이 거절되었습니다.",
-                application.getPartyId());
+        if (!alreadyRejected) {
+            // 신청자에게 알림 발송
+            notificationService.createNotification(
+                    application.getApplicantId(),
+                    Notification.NotificationType.APPLICATION_REJECTED,
+                    "참여 신청 거절",
+                    "파티 참여 신청이 거절되었습니다.",
+                    application.getPartyId());
+        }
 
         PartyApplicationDTO.Response response = toResponse(savedApplication);
         paymentTransactionService.enrichResponse(response);
         return response;
     }
 
-    @Transactional
+    /**
+     * 결제사 환불은 트랜잭션 밖에서 호출한다: 검증과 환불 선점 → 환불 → 다시 잠그고 신청 삭제.
+     */
     public PartyApplicationDTO.CancelResponse cancelApplication(
             Long applicationId,
             Long applicantId,
             PartyApplicationDTO.CancelRequest cancelRequest,
             EntityManager entityManager) {
-        LockedApplicationContext context = requireApplicantApplicationForUpdate(applicationId, applicantId, entityManager);
-        PartyApplication application = context.application();
-        PartyApplicationDTO.CancelRequest applicantCancelRequest = sanitizeApplicantCancelRequest(cancelRequest);
+        Phase<PartyApplicationDTO.CancelResponse> phase = inTransaction(() -> {
+            LockedApplicationContext context =
+                    requireApplicantApplicationForUpdate(applicationId, applicantId, entityManager);
+            PartyApplication application = context.application();
+            PartyApplicationDTO.CancelRequest applicantCancelRequest = sanitizeApplicantCancelRequest(cancelRequest);
 
+            requireCancellable(application);
+
+            PaymentTransactionService.CancellationPlan plan =
+                    paymentTransactionService.prepareCancellation(application, applicantCancelRequest);
+            if (plan.completed() != null) {
+                return new Phase<>(finishCancellation(context, plan.completed()), null);
+            }
+            return new Phase<>(null, plan);
+        });
+        if (phase.result() != null) {
+            return phase.result();
+        }
+
+        PartyApplicationDTO.CancelResponse cancelResponse =
+                paymentTransactionService.executeCancellation(phase.refund());
+
+        return inTransaction(() -> {
+            if (applicationRepository.findByIdAndApplicantId(applicationId, applicantId).isEmpty()) {
+                return Objects.requireNonNull(cancelResponse);
+            }
+            return finishCancellation(
+                    requireApplicantApplicationForUpdate(applicationId, applicantId, entityManager),
+                    cancelResponse);
+        });
+    }
+
+    private void requireCancellable(PartyApplication application) {
         // 거절된 신청은 취소 불필요
         if (application.getIsRejected()) {
             throw new InvalidApplicationStatusException("이미 거절된 신청입니다.");
@@ -162,12 +235,7 @@ public class PartyApplicationLifecycleService {
 
         // 승인 전: 자유롭게 취소 가능
         if (!application.getIsApproved()) {
-            PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService
-                    .processCancellation(application, applicantCancelRequest);
-            requireCompletedPaidCancellation(application, cancelResponse);
-            markIntentCanceled(context.paymentIntent());
-            applicationRepository.delete(application);
-            return Objects.requireNonNull(cancelResponse);
+            return;
         }
 
         // 승인 후: 경기 D-1까지만 취소 가능
@@ -183,19 +251,37 @@ public class PartyApplicationLifecycleService {
                 party.getStatus() == Party.PartyStatus.COMPLETED)) {
             throw new InvalidApplicationStatusException("체크인 이후에는 참여를 취소할 수 없습니다.");
         }
+    }
 
-        PartyApplicationDTO.CancelResponse cancelResponse = paymentTransactionService.processCancellation(
-                application,
-                applicantCancelRequest);
+    private PartyApplicationDTO.CancelResponse finishCancellation(
+            LockedApplicationContext context,
+            PartyApplicationDTO.CancelResponse cancelResponse) {
+        PartyApplication application = context.application();
         requireCompletedPaidCancellation(application, cancelResponse);
         markIntentCanceled(context.paymentIntent());
 
+        // 환불하는 동안 파티 취소 등으로 거절됐다면 신청은 남기고 결제 상태만 정리한다.
+        if (application.getIsRejected()) {
+            application.setIsPaid(false);
+            applicationRepository.save(application);
+            return Objects.requireNonNull(cancelResponse);
+        }
+
         // 승인된 신청 취소 시 참여 인원 감소
-        partyService.decrementParticipants(application.getPartyId());
+        if (application.getIsApproved()) {
+            partyService.decrementParticipants(application.getPartyId());
+        }
 
         // 신청 삭제
         applicationRepository.delete(application);
         return Objects.requireNonNull(cancelResponse);
+    }
+
+    private <T> T inTransaction(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        return new TransactionTemplate(transactionManager).execute(status -> action.get());
     }
 
     private PartyApplicationDTO.CancelRequest sanitizeApplicantCancelRequest(
