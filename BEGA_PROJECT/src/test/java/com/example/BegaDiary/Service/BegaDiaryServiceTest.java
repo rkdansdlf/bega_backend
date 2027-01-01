@@ -73,22 +73,6 @@ class BegaDiaryServiceTest {
     private BegaDiaryService begaDiaryService;
 
     @Test
-    void addImagesLinksManagedAssetsBeforeSavingDiary() {
-        BegaDiary diary = createDiary(100L, 10L, List.of());
-        var file = new org.springframework.mock.web.MockMultipartFile("images", "test.png", "image/png", new byte[] {1});
-        String key = "media/diary/10/synthetic.webp";
-        when(diaryRepository.findByIdAndUserId(100L, 10L)).thenReturn(Optional.of(diary));
-        when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
-        when(imageService.uploadDiaryImages(10L, 100L, List.of(file))).thenReturn(reactor.core.publisher.Mono.just(List.of(key)));
-        org.springframework.test.util.ReflectionTestUtils.setField(begaDiaryService, "entityManager", org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
-
-        assertThat(begaDiaryService.addImages(100L, 10L, List.of(file)).join()).containsExactly(key);
-        var order = org.mockito.Mockito.inOrder(mediaLinkService, diaryRepository);
-        order.verify(mediaLinkService).syncDiaryLinks(100L, 10L, List.of(key));
-        order.verify(diaryRepository).save(diary);
-    }
-
-    @Test
     @DisplayName("getDiaryById rejects another user's diary")
     void getDiaryById_rejectsAnotherUsersDiary() {
         when(diaryRepository.findByIdAndUserId(100L, 77L)).thenReturn(Optional.empty());

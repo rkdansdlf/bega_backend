@@ -26,11 +26,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import reactor.core.publisher.Mono;
 
 @DataJpaTest(properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop"})
 @Import({BegaDiaryService.class, MediaLinkService.class})
@@ -101,7 +99,7 @@ class DiaryManagedUploadRollbackIntegrationTest {
         var user = users.saveAndFlush(UserEntity.builder().uniqueId(UUID.randomUUID()).handle("diaryrollback")
                 .name("Synthetic").email("diary-rollback@example.invalid").role("ROLE_USER").enabled(true).build());
         var game = games.saveAndFlush(GameEntity.builder().gameId("diary-rollback")
-                .gameDate(LocalDate.of(2026, 1, 1)).build());
+                .gameDate(LocalDate.of(2026, 1, 1)).stadium("synthetic").build());
         var diary = diaries.saveAndFlush(BegaDiary.builder().user(user).game(game).diaryDate(LocalDate.of(2026, 1, 1))
                 .team("synthetic").stadium("synthetic").mood(BegaDiary.DiaryEmoji.HAPPY)
                 .type(BegaDiary.DiaryType.ATTENDED).photoUrls(new ArrayList<>()).build());
@@ -110,12 +108,16 @@ class DiaryManagedUploadRollbackIntegrationTest {
                 .status(MediaAssetStatus.READY).objectKey(key).stagingObjectKey(MediaAsset.CLEARED_STAGING_OBJECT_KEY)
                 .declaredContentType("image/webp").declaredBytes(3L).declaredWidth(1).declaredHeight(1)
                 .uploadExpiresAt(LocalDateTime.now()).build());
-        var file = new MockMultipartFile("images", "test.png", "image/png", new byte[] {1});
-        when(images.uploadDiaryImages(user.getId(), diary.getId(), List.of(file))).thenReturn(Mono.just(List.of(key)));
+        var request = new com.example.BegaDiary.Entity.DiaryRequestDto();
+        request.setEmojiName(BegaDiary.DiaryEmoji.HAPPY.getKoreanName());
+        request.setWinningName(BegaDiary.DiaryWinning.WIN.name());
+        request.setPhotos(List.of(key));
+        when(images.normalizeDiaryStoragePathsForWrite(List.of(key), user.getId(), diary.getId(), true))
+                .thenReturn(List.of(key));
         try {
             mediaLinks.syncDiaryLinks(diary.getId() + 1000, user.getId(), List.of(key));
-            assertThatThrownBy(() -> diariesService.addImages(diary.getId(), user.getId(), List.of(file)).join())
-                    .isInstanceOf(java.util.concurrent.CompletionException.class);
+            assertThatThrownBy(() -> diariesService.update(diary.getId(), user.getId(), request))
+                    .isInstanceOf(com.example.common.exception.BadRequestBusinessException.class);
             assertThat(jdbc.queryForObject("select count(*) from bega_diary_photo_urls where bega_diary_id = ?",
                     Long.class, diary.getId())).isZero();
             assertThat(links.findById(asset.getId()).orElseThrow().getEntityId()).isEqualTo(diary.getId() + 1000);
