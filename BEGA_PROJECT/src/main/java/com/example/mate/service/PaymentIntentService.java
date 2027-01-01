@@ -47,7 +47,7 @@ public class PaymentIntentService {
 
     private static final int MAX_PENDING_APPLICATIONS = 10;
     private static final int MAX_COMPENSATION_ATTEMPTS = 5;
-    private static final Set<PaymentIntent.IntentStatus> SETTLED_STATUSES = EnumSet.of(
+    static final Set<PaymentIntent.IntentStatus> SETTLED_STATUSES = EnumSet.of(
             PaymentIntent.IntentStatus.CANCELED,
             PaymentIntent.IntentStatus.APPLICATION_CREATED,
             PaymentIntent.IntentStatus.RECONCILIATION_REQUIRED,
@@ -651,7 +651,6 @@ public class PaymentIntentService {
     }
 
     @Job(name = "Reconcile Toss Payment Intents")
-    @Transactional
     public void reconcileCompensationTargets() {
         jobScheduler.requireWritable();
         List<PaymentIntent> targets = paymentIntentRepository.findByStatusInAndUpdatedAtBefore(
