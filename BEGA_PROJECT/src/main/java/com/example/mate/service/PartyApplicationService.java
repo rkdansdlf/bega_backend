@@ -526,26 +526,22 @@ public class PartyApplicationService {
     }
 
     // 신청 거절
-    @Transactional
     public PartyApplicationDTO.Response rejectApplication(Long applicationId, Principal principal) {
         readOnlyVerificationPolicy.requireWritable();
         return rejectApplication(applicationId, resolveUserId(principal));
     }
 
-    @Transactional
     public PartyApplicationDTO.Response rejectApplication(Long applicationId, Long userId) {
         readOnlyVerificationPolicy.requireWritable();
         return lifecycleService.rejectApplication(applicationId, requireUserId(userId), entityManager);
     }
 
     // 신청 취소 (신청자가 취소) — Principal 기반
-    @Transactional
     public void cancelApplication(Long applicationId, Principal principal) {
         readOnlyVerificationPolicy.requireWritable();
         cancelApplication(applicationId, resolveUserId(principal));
     }
 
-    @Transactional
     public void cancelApplication(Long applicationId, Long userId) {
         readOnlyVerificationPolicy.requireWritable();
         cancelApplication(applicationId, userId, PartyApplicationDTO.CancelRequest.builder()
@@ -553,7 +549,6 @@ public class PartyApplicationService {
                 .build());
     }
 
-    @Transactional
     public PartyApplicationDTO.CancelResponse cancelApplication(
             Long applicationId,
             Principal principal,
@@ -562,7 +557,6 @@ public class PartyApplicationService {
         return cancelApplication(applicationId, resolveUserId(principal), cancelRequest);
     }
 
-    @Transactional
     public PartyApplicationDTO.CancelResponse cancelApplication(
             Long applicationId,
             Long userId,

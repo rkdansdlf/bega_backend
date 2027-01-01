@@ -284,4 +284,29 @@ class PaymentIntentReconciliationServiceTest {
                 verify(jobScheduler).schedule(any(Instant.class), any(JobLambda.class));
                 assertThat(intent.getFailureCode()).isEqualTo("TossPaymentException");
         }
+
+        @Test
+        void reconcileSingleIntent_marksCancelRequestedBeforeCallingProvider() {
+                PaymentIntent intent = PaymentIntent.builder()
+                                .id(211L)
+                                .orderId("MATE-1-10-claim-before-provider")
+                                .status(PaymentIntent.IntentStatus.CONFIRMED)
+                                .paymentKey("pay_claim")
+                                .expectedAmount(22000)
+                                .build();
+                given(paymentIntentRepository.findByIdForUpdate(211L)).willReturn(java.util.Optional.of(intent));
+                given(tossPaymentService.cancelPayment(eq("pay_claim"), any(), anyInt()))
+                                .willAnswer(invocation -> {
+                                        assertThat(intent.getStatus())
+                                                        .isEqualTo(PaymentIntent.IntentStatus.CANCEL_REQUESTED);
+                                        // 호출 중에 다른 작업이 상태를 확정한 상황
+                                        intent.setStatus(PaymentIntent.IntentStatus.APPLICATION_CREATED);
+                                        throw new TossPaymentException("결제 취소 실패", HttpStatus.CONFLICT);
+                                });
+
+                reconciliationService.reconcileSingleIntent(211L);
+
+                assertThat(intent.getStatus()).isEqualTo(PaymentIntent.IntentStatus.APPLICATION_CREATED);
+                verify(jobScheduler, never()).schedule(any(Instant.class), any(JobLambda.class));
+        }
 }

@@ -26,6 +26,7 @@ import com.example.mate.repository.PartyApplicationRepository;
 import com.example.mate.repository.PartyRepository;
 import com.example.mate.repository.PaymentIntentRepository;
 import com.example.mate.repository.PaymentTransactionRepository;
+import com.example.mate.scheduler.PartyLifecycleScheduler;
 import com.example.mate.service.PartyService;
 import com.example.mate.service.PayoutClaimService;
 import com.example.mate.service.TossPaymentService;
@@ -33,6 +34,7 @@ import com.example.mate.support.MateTestFixtureFactory;
 import com.example.mate.support.MateTestTokenHelper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.Map;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -52,6 +54,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.mockito.Mockito.doAnswer;
 
@@ -83,6 +86,9 @@ class MateRefundReconciliationIntegrationTest {
 
     private static final String HOST_EMAIL = "mate-refund-host@example.com";
     private static final String APPLICANT_EMAIL = "mate-refund-applicant@example.com";
+
+    @Autowired
+    private PartyLifecycleScheduler partyLifecycleScheduler;
 
     @Autowired
     private MockMvc mockMvc;
@@ -357,7 +363,7 @@ class MateRefundReconciliationIntegrationTest {
     }
 
     @Test
-    @DisplayName("같은 신청의 동시 취소는 환불과 참여 인원을 한 번만 반영한다")
+    @DisplayName("같은 신청의 동시 취소는 진행 중인 요청을 거절하고 환불과 참여 인원을 한 번만 반영한다")
     void concurrentApplicantCancellationsRefundAndDecrementParticipantsOnlyOnce() throws Exception {
         Fixture fixture = savePaidApplication(true, false);
         TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
@@ -369,7 +375,9 @@ class MateRefundReconciliationIntegrationTest {
         CountDownLatch providerLookupStarted = new CountDownLatch(1);
         CountDownLatch allowProviderLookupToFinish = new CountDownLatch(1);
         CountDownLatch secondCancelStarted = new CountDownLatch(1);
+        AtomicBoolean providerCalledInTransaction = new AtomicBoolean();
         given(tossPaymentService.getPayment(fixture.paymentKey())).willAnswer(invocation -> {
+            providerCalledInTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
             providerLookupStarted.countDown();
             if (!allowProviderLookupToFinish.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("timed out waiting for synthetic provider release");
@@ -401,11 +409,91 @@ class MateRefundReconciliationIntegrationTest {
                         .andReturn().getResponse().getStatus();
             });
             assertThat(secondCancelStarted.await(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(secondCancel.isDone()).isFalse();
+            // 첫 요청이 결제사 응답을 기다리는 동안에도 잠금에 막히지 않고 바로 거절된다.
+            assertThat(secondCancel.get(5, TimeUnit.SECONDS)).isEqualTo(409);
 
             allowProviderLookupToFinish.countDown();
             assertThat(firstCancel.get(20, TimeUnit.SECONDS)).isEqualTo(200);
-            assertThat(secondCancel.get(20, TimeUnit.SECONDS)).isEqualTo(404);
+        } finally {
+            allowProviderLookupToFinish.countDown();
+            executor.shutdownNow();
+            executor.awaitTermination(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(providerCalledInTransaction).isFalse();
+        assertThat(partyApplicationRepository.findById(fixture.applicationId())).isEmpty();
+        assertThat(partyRepository.findById(fixture.partyId()).orElseThrow().getCurrentParticipants()).isEqualTo(1);
+        assertThat(paymentTransactionRepository.findByOrderId(fixture.orderId()).orElseThrow().getPaymentStatus())
+                .isEqualTo(PaymentStatus.CANCELED);
+        verify(tossPaymentService).cancelPayment(
+                fixture.paymentKey(), "메이트 취소 처리: BUYER_CHANGED_MIND", 19800);
+        verify(partyService).decrementParticipants(fixture.partyId());
+    }
+
+    @Test
+    @DisplayName("거절된 결제 신청은 스케줄러가 선점한 환불을 끝까지 처리한다")
+    void schedulerRefundsRejectedPaidApplicationWithItsOwnClaim() {
+        Fixture fixture = savePaidApplication(false, false);
+        PartyApplication application = partyApplicationRepository.findById(fixture.applicationId()).orElseThrow();
+        application.setIsRejected(true);
+        application.setRejectedAt(Instant.now());
+        partyApplicationRepository.save(application);
+        TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
+        providerResponse.setBalanceAmount(0);
+        TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
+                fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
+        beforeCancel.setBalanceAmount(fixture.grossAmount());
+        given(tossPaymentService.getPayment(fixture.paymentKey())).willReturn(beforeCancel);
+        given(tossPaymentService.cancelPayment(anyString(), anyString(), anyInt()))
+                .willReturn(providerResponse);
+
+        partyLifecycleScheduler.managePartyLifecycle();
+
+        assertThat(paymentTransactionRepository.findByOrderId(fixture.orderId()).orElseThrow().getPaymentStatus())
+                .isEqualTo(PaymentStatus.CANCELED);
+        assertThat(partyApplicationRepository.findById(fixture.applicationId()).orElseThrow().getIsPaid())
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("환불 중인 신청은 승인할 수 없다")
+    void applicationCannotBeApprovedWhileRefundIsInFlight() throws Exception {
+        Fixture fixture = savePaidApplication(false, false);
+        TossPaymentDTO.CancelResponse providerResponse = new TossPaymentDTO.CancelResponse(
+                fixture.paymentKey(), "CANCELED", fixture.grossAmount());
+        providerResponse.setBalanceAmount(0);
+        TossPaymentDTO.ConfirmResponse beforeCancel = new TossPaymentDTO.ConfirmResponse(
+                fixture.paymentKey(), fixture.orderId(), "DONE", fixture.grossAmount(), "카드");
+        beforeCancel.setBalanceAmount(fixture.grossAmount());
+        CountDownLatch providerLookupStarted = new CountDownLatch(1);
+        CountDownLatch allowProviderLookupToFinish = new CountDownLatch(1);
+        given(tossPaymentService.getPayment(fixture.paymentKey())).willAnswer(invocation -> {
+            providerLookupStarted.countDown();
+            if (!allowProviderLookupToFinish.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting for synthetic provider release");
+            }
+            return beforeCancel;
+        });
+        given(tossPaymentService.cancelPayment(anyString(), anyString(), anyInt()))
+                .willReturn(providerResponse);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Integer> cancel = executor.submit(() -> mockMvc.perform(
+                            post("/api/applications/{applicationId}/cancel", fixture.applicationId())
+                                    .with(MateTestTokenHelper.principalAs(APPLICANT_EMAIL))
+                                    .contentType("application/json")
+                                    .content("{}"))
+                    .andReturn().getResponse().getStatus());
+            assertThat(providerLookupStarted.await(10, TimeUnit.SECONDS)).isTrue();
+
+            mockMvc.perform(post("/api/applications/{applicationId}/approve", fixture.applicationId())
+                            .with(MateTestTokenHelper.principalAs(HOST_EMAIL)))
+                    .andExpect(status().isBadRequest());
+
+            allowProviderLookupToFinish.countDown();
+            assertThat(cancel.get(20, TimeUnit.SECONDS)).isEqualTo(200);
         } finally {
             allowProviderLookupToFinish.countDown();
             executor.shutdownNow();
@@ -414,11 +502,6 @@ class MateRefundReconciliationIntegrationTest {
 
         assertThat(partyApplicationRepository.findById(fixture.applicationId())).isEmpty();
         assertThat(partyRepository.findById(fixture.partyId()).orElseThrow().getCurrentParticipants()).isEqualTo(1);
-        assertThat(paymentTransactionRepository.findByOrderId(fixture.orderId()).orElseThrow().getPaymentStatus())
-                .isEqualTo(PaymentStatus.CANCELED);
-        verify(tossPaymentService).cancelPayment(
-                fixture.paymentKey(), "메이트 취소 처리: BUYER_CHANGED_MIND", 19800);
-        verify(partyService).decrementParticipants(fixture.partyId());
     }
 
     @Test
