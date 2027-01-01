@@ -426,7 +426,7 @@ class CheerConcurrencyIntegrationTest {
         CreatePostReq req = new CreatePostReq("LG", "   ", List.of(), "NORMAL");
 
         // When & Then
-        assertThatThrownBy(() -> postService.createPost(req, author))
+        assertThatThrownBy(() -> postService.createPost(req, author, com.example.common.service.AIModerationService.ModerationResult.allow()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -1043,7 +1043,7 @@ class CheerConcurrencyIntegrationTest {
                             new UsernamePasswordAuthenticationToken(finalCommenter.getId(), null, List.of()));
                     ready.countDown();
                     start.await(5, TimeUnit.SECONDS);
-                    successIds.add(commentService.addComment(postId, req, finalCommenter).id());
+                    successIds.add(commentService.addComment(postId, req, finalCommenter, com.example.common.service.AIModerationService.ModerationResult.allow()).id());
                 } catch (Exception e) {
                     errors.add(e);
                 } finally {

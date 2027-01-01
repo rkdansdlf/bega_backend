@@ -39,6 +39,18 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class CheerServiceTest {
 
+        private static final com.example.common.service.AIModerationService.ModerationResult ALLOW =
+                        com.example.common.service.AIModerationService.ModerationResult.allow();
+
+        @Mock
+        private com.example.common.service.AIModerationService moderationService;
+
+        @org.junit.jupiter.api.BeforeEach
+        void allowModeration() {
+                org.mockito.Mockito.lenient().when(moderationService.checkContent(org.mockito.ArgumentMatchers.any()))
+                                .thenReturn(ALLOW);
+        }
+
         @InjectMocks
         private CheerService cheerService;
 
@@ -76,7 +88,7 @@ class CheerServiceTest {
                 CheerPost post = CheerPost.builder().id(1L).author(me).postType(PostType.NORMAL).build();
                 PostDetailRes detail = mock(PostDetailRes.class);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenReturn(new CheerPostCreationOutcome(post, true));
+                when(postService.createPost(req, me, ALLOW)).thenReturn(new CheerPostCreationOutcome(post, true));
                 when(postDtoMapper.toNewPostDetailRes(post, me)).thenReturn(detail);
 
                 CheerPostCreationResult result = cheerService.createPost(req);
@@ -95,7 +107,7 @@ class CheerServiceTest {
                 LinkedContentRes linkedContent = mock(LinkedContentRes.class);
                 PostDetailRes detail = mock(PostDetailRes.class);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenReturn(new CheerPostCreationOutcome(post, true));
+                when(postService.createPost(req, me, ALLOW)).thenReturn(new CheerPostCreationOutcome(post, true));
                 when(linkedPostService.resolveForPosts(anyCollection()))
                                 .thenReturn(Map.of(post.getId(), linkedContent));
                 when(postDtoMapper.toNewPostDetailRes(post, me, Map.of(post.getId(), linkedContent)))
@@ -118,7 +130,7 @@ class CheerServiceTest {
                 Map<Long, LinkedContentRes> linkedContentByPostId = Map.of(post.getId(), linkedContent);
                 PostDetailRes detail = mock(PostDetailRes.class);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenReturn(new CheerPostCreationOutcome(post, false));
+                when(postService.createPost(req, me, ALLOW)).thenReturn(new CheerPostCreationOutcome(post, false));
                 when(interactionService.isPostLikedByUser(post.getId(), me.getId())).thenReturn(true);
                 when(interactionService.isPostBookmarkedByUser(post.getId(), me.getId())).thenReturn(true);
                 when(interactionService.isPostRepostedByUser(post.getId(), me.getId())).thenReturn(true);
@@ -149,7 +161,7 @@ class CheerServiceTest {
                                 .id(7L).author(me).postType(PostType.CHECKIN).diaryId(diaryId).build();
                 PostDetailRes detail = mock(PostDetailRes.class);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me))
+                when(postService.createPost(req, me, ALLOW))
                                 .thenThrow(hibernateConflict("\"PUBLIC\".\"UQ_CHEER_POST_ACTIVE_DIARY\""));
                 when(postRepo.findFirstByDiaryIdAndDeletedFalse(diaryId)).thenReturn(java.util.Optional.of(winner));
                 when(postDtoMapper.toPostDetailRes(winner, false, false, false, false, 0)).thenReturn(detail);
@@ -171,7 +183,7 @@ class CheerServiceTest {
                                 .id(8L).author(me).postType(PostType.RECRUITMENT).partyId(partyId).build();
                 PostDetailRes detail = mock(PostDetailRes.class);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(jdbcConflict(
+                when(postService.createPost(req, me, ALLOW)).thenThrow(jdbcConflict(
                                 "ORA-00001: unique constraint (APP.UQ_CHEER_POST_ACTIVE_PARTY) violated"));
                 when(postRepo.findFirstByPartyIdAndDeletedFalse(partyId)).thenReturn(java.util.Optional.of(winner));
                 when(postDtoMapper.toPostDetailRes(winner, false, false, false, false, 0)).thenReturn(detail);
@@ -195,7 +207,7 @@ class CheerServiceTest {
                 CheerPost winner = CheerPost.builder()
                                 .id(7L).author(me).postType(PostType.CHECKIN).diaryId(diaryId).build();
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
                 when(postRepo.findFirstByDiaryIdAndDeletedFalse(diaryId)).thenReturn(java.util.Optional.of(winner));
                 when(postDtoMapper.toPostDetailRes(winner, false, false, false, false, 0))
                                 .thenReturn(mock(PostDetailRes.class));
@@ -212,7 +224,7 @@ class CheerServiceTest {
                 CreatePostReq req = linkedRequest("CHECKIN", 41L, null);
                 DataIntegrityViolationException conflict = hibernateConflict("uk_cheer_post_author");
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
 
@@ -226,7 +238,7 @@ class CheerServiceTest {
                 CreatePostReq req = linkedRequest("NORMAL", 41L, null);
                 DataIntegrityViolationException conflict = hibernateConflict("uq_cheer_post_active_diary");
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
 
@@ -240,7 +252,7 @@ class CheerServiceTest {
                 CreatePostReq req = linkedRequest("CHECKIN", 41L, 51L);
                 DataIntegrityViolationException conflict = hibernateConflict("uq_cheer_post_active_diary");
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
 
@@ -254,7 +266,7 @@ class CheerServiceTest {
                 CreatePostReq req = linkedRequest("CHECKIN", 41L, null);
                 DataIntegrityViolationException conflict = hibernateConflict("uq_cheer_post_active_party");
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
 
@@ -270,7 +282,7 @@ class CheerServiceTest {
                 DataIntegrityViolationException conflict = jdbcConflict(
                                 "duplicate key violates unique constraint " + constraintName);
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
 
@@ -282,7 +294,8 @@ class CheerServiceTest {
         void createPost_hasNoTransactionalBoundary() throws Exception {
                 assertThat(CheerService.class.getMethod("createPost", CreatePostReq.class)
                                 .getAnnotation(Transactional.class)).isNull();
-                assertThat(CheerPostService.class.getMethod("createPost", CreatePostReq.class, UserEntity.class)
+                assertThat(CheerPostService.class.getMethod("createPost", CreatePostReq.class, UserEntity.class,
+                                com.example.common.service.AIModerationService.ModerationResult.class)
                                 .getAnnotation(Transactional.class)).isNotNull();
         }
 
@@ -295,7 +308,7 @@ class CheerServiceTest {
                                 null, null, null, null, null, null, null, null, 51L);
                 DataIntegrityViolationException conflict = hibernateConflict("uq_cheer_post_active_party");
                 when(current.get()).thenReturn(me);
-                when(postService.createPost(req, me)).thenThrow(conflict);
+                when(postService.createPost(req, me, ALLOW)).thenThrow(conflict);
                 when(postRepo.findFirstByPartyIdAndDeletedFalse(51L)).thenReturn(java.util.Optional.empty());
 
                 assertThatThrownBy(() -> cheerService.createPost(req)).isSameAs(conflict);
@@ -436,7 +449,7 @@ class CheerServiceTest {
                 com.example.cheerboard.dto.QuoteRepostReq req =
                                 new com.example.cheerboard.dto.QuoteRepostReq("quote");
                 when(current.get()).thenReturn(me);
-                when(postService.createQuoteRepost(original.getId(), req, me)).thenReturn(quote);
+                when(postService.createQuoteRepost(original.getId(), req, me, ALLOW)).thenReturn(quote);
                 when(linkedPostService.resolveForPosts(anyCollection()))
                                 .thenReturn(Map.of(original.getId(), linkedContent));
 

@@ -63,7 +63,6 @@ public class CheerPostService {
     private final BlockService blockService;
     private final PermissionValidator permissionValidator;
     private final PostDtoMapper postDtoMapper;
-    private final AIModerationService moderationService;
     private final RedisPostService redisPostService;
     private final PopularFeedScoringService popularFeedScoringService;
     private final EntityManager entityManager;
@@ -87,7 +86,6 @@ public class CheerPostService {
             BlockService blockService,
             PermissionValidator permissionValidator,
             PostDtoMapper postDtoMapper,
-            AIModerationService moderationService,
             RedisPostService redisPostService,
             PopularFeedScoringService popularFeedScoringService,
             EntityManager entityManager,
@@ -108,7 +106,6 @@ public class CheerPostService {
                 blockService,
                 permissionValidator,
                 postDtoMapper,
-                moderationService,
                 redisPostService,
                 popularFeedScoringService,
                 entityManager,
@@ -134,7 +131,6 @@ public class CheerPostService {
             BlockService blockService,
             PermissionValidator permissionValidator,
             PostDtoMapper postDtoMapper,
-            AIModerationService moderationService,
             RedisPostService redisPostService,
             PopularFeedScoringService popularFeedScoringService,
             EntityManager entityManager,
@@ -156,7 +152,6 @@ public class CheerPostService {
         this.blockService = blockService;
         this.permissionValidator = permissionValidator;
         this.postDtoMapper = postDtoMapper;
-        this.moderationService = moderationService;
         this.redisPostService = redisPostService;
         this.popularFeedScoringService = popularFeedScoringService;
         this.entityManager = entityManager;
@@ -186,14 +181,14 @@ public class CheerPostService {
                         userRepo,
                         notificationService,
                         blockService,
-                        moderationService,
-                        entityManager,
+                                entityManager,
                         transactionBoundary,
                         this.deletionService);
     }
 
     @Transactional
-    public CheerPostCreationOutcome createPost(CreatePostReq req, UserEntity me) {
+    public CheerPostCreationOutcome createPost(
+            CreatePostReq req, UserEntity me, AIModerationService.ModerationResult modResult) {
         String normalizedTeamId = TeamCodeNormalizer.normalize(req.teamId());
         log.debug("createPost - requested authorId={} normalizedTeamId={}", me != null ? me.getId() : null,
                 normalizedTeamId);
@@ -214,8 +209,7 @@ public class CheerPostService {
 
         String normalizedContent = sanitizeRequiredPostContent(req.content());
 
-        // AI Moderation 체크
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
+        // AI Moderation 체크 (검수 호출은 트랜잭션 시작 전에 끝난다)
         if (!modResult.isAllowed()) {
             log.warn("Post moderation blocked on create. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
@@ -243,87 +237,16 @@ public class CheerPostService {
         return new CheerPostCreationOutcome(savedPost, true);
     }
 
-    @Transactional
-    public PostDetailRes updatePost(Long id, UpdatePostReq req, UserEntity me) {
-        UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
-        CheerPost post = findPostById(id);
-        permissionValidator.validateOwnerOrAdmin(author, post.getAuthor(), "게시글 수정");
-        String normalizedContent = sanitizeRequiredPostContent(req.content());
-
-        // AI Moderation 체크
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
-        if (!modResult.isAllowed()) {
-            log.warn("Post moderation blocked on update. source={}, riskLevel={}, category={}, reason={}",
-                    modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
-            throw new IllegalArgumentException("부적절한 내용이 포함되어 게시글을 수정할 수 없습니다.");
-        }
-        String normalizedSourceUrl = validateSharePolicy(
-                req.shareMode(),
-                req.content(),
-                req.sourceUrl(),
-                req.sourceLicense());
-        updatePostContent(post, req, normalizedContent, normalizedSourceUrl);
-
-        // and let the Facade handle response construction with user interaction states.
-        // However, to keep it simple and match the signature return type:
-
-        // Use default false for interactions, Facade can override or we fetch here.
-        // Ideally Facade should call this, get the updated post, and then build the
-        // response.
-        // But let's follow the implementation plan where this service handles the
-        // logic.
-
-        // We will return a DTO assuming no interaction changes during update.
-        // But verifying interactions requires Repo access which we don't have (LikeRepo
-        // is in InteractionService).
-        // For now, let's return a DTO with "false" for interactions and let the Facade
-        // enrich it if necessary,
-        // or better, change the return type to CheerPost and let Facade map it.
-        // The plan says "CheerPostService... Core Post CRUD...".
-        // Let's modify the signature to return PostDetailRes to match usage, but we
-        // might need to inject LikeRepo?
-        // No, we want to separate concerns.
-        // Strategy: Return PostDetailRes with known info. The update endpoint usually
-        // just needs the updated content.
-        // Actually, the original code did:
-        // boolean liked = isPostLikedByUser(id, me.getId()); ...
-
-        // To avoid circular dependency or tight coupling, lets inject the Repos here
-        // too?
-        // Or better: Change the return type to `CheerPost` and let the Facade handle
-        // the DTO conversion.
-        // But wait, `createPost` returns `PostDetailRes` using locally available info
-        // (new post = no likes).
-        // `updatePost` needs existing state.
-
-        // Let's look at `CheerService` again. `updatePost` calls `toPostDetailRes`.
-        // If I move `updatePost` here, I need to know if the user liked/bookmarked it
-        // to return the same format response.
-        // If `CheerInteractionService` holds the LikeRepo, `CheerPostService` shouldn't
-        // access it directly ideally.
-        // Maybe `CheerPostService` should just perform the update and return the
-        // `CheerPost`.
-        // The Facade then calls `postDtoMapper.toPostDetailRes(post, isLiked,
-        // isBookmarked...)`.
-
-        // Decision: `createPost`, `updatePost` will return `CheerPost`. Facade handles
-        // DTO conversion.
-        // This is cleaner.
-
-        return Objects.requireNonNull(postDtoMapper.toNewPostDetailRes(post, me)); // Fallback for now, Facade will
-                                                                                   // reconstruct if needed.
-    }
-
     // Changing return type to CheerPost to allow Facade to enrich with interaction
     // data
     @Transactional
-    public CheerPost updatePostEntity(Long id, UpdatePostReq req, UserEntity me) {
+    public CheerPost updatePostEntity(
+            Long id, UpdatePostReq req, UserEntity me, AIModerationService.ModerationResult modResult) {
         UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
         CheerPost post = findPostByIdForWrite(id);
         permissionValidator.validateOwnerOrAdmin(author, post.getAuthor(), "게시글 수정");
         String normalizedContent = sanitizeRequiredPostContent(req.content());
 
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
         if (!modResult.isAllowed()) {
             log.warn("Post moderation blocked on update entity. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
@@ -375,8 +298,10 @@ public class CheerPostService {
     }
 
     @Transactional
-    public CheerPost createQuoteRepost(Long originalPostId, QuoteRepostReq req, UserEntity me) {
-        return repostService.createQuoteRepost(originalPostId, req, me, this::sanitizePostContent, this::updateHotScore);
+    public CheerPost createQuoteRepost(
+            Long originalPostId, QuoteRepostReq req, UserEntity me, AIModerationService.ModerationResult modResult) {
+        return repostService.createQuoteRepost(
+                originalPostId, req, me, modResult, this::sanitizePostContent, this::updateHotScore);
     }
 
     @Transactional

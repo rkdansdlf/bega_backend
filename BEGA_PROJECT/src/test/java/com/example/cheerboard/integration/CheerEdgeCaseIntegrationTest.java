@@ -73,6 +73,9 @@ class CheerEdgeCaseIntegrationTest {
         private CheerPostService postService;
 
         @Autowired
+        private com.example.cheerboard.service.CheerService cheerService;
+
+        @Autowired
         private CheerPostRepo postRepo;
 
         @Autowired
@@ -187,7 +190,7 @@ class CheerEdgeCaseIntegrationTest {
                 authenticate(author1);
                 CreatePostReq req = new CreatePostReq("LG", "개새끼야 똑바로 해라", null, "NORMAL");
 
-                assertThatThrownBy(() -> postService.createPost(req, author1))
+                assertThatThrownBy(() -> cheerService.createPost(req))
                                 .isInstanceOf(IllegalArgumentException.class)
                                 .hasMessageContaining("부적절한 내용이 포함되어 게시글을 작성할 수 없습니다.");
         }
@@ -208,7 +211,7 @@ class CheerEdgeCaseIntegrationTest {
                 authenticate(author2);
                 QuoteRepostReq quoteReq = new QuoteRepostReq("이런 씨발");
 
-                assertThatThrownBy(() -> postService.createQuoteRepost(savedRootPost.getId(), quoteReq, author2))
+                assertThatThrownBy(() -> cheerService.createQuoteRepost(savedRootPost.getId(), quoteReq))
                                 .isInstanceOf(IllegalArgumentException.class)
                                 .hasMessageContaining("부적절한 내용이 포함되어 리포스트를 작성할 수 없습니다.");
         }
@@ -221,11 +224,11 @@ class CheerEdgeCaseIntegrationTest {
                                 "LG", "첫 직관 인증", List.of(), "CHECKIN", null,
                                 null, null, null, null, null, null, null, diary.getId(), null);
 
-                CheerPostCreationOutcome first = postService.createPost(req, author1);
+                CheerPostCreationOutcome first = postService.createPost(req, author1, com.example.common.service.AIModerationService.ModerationResult.allow());
                 first.post().setDeleted(true);
                 postRepo.saveAndFlush(first.post());
 
-                CheerPostCreationOutcome reshared = postService.createPost(req, author1);
+                CheerPostCreationOutcome reshared = postService.createPost(req, author1, com.example.common.service.AIModerationService.ModerationResult.allow());
 
                 assertThat(first.created()).isTrue();
                 assertThat(reshared.created()).isTrue();
@@ -255,7 +258,7 @@ class CheerEdgeCaseIntegrationTest {
                                 """;
                 UpdatePostReq update = objectMapper.readValue(rawJson, UpdatePostReq.class);
 
-                CheerPost response = postService.updatePostEntity(linked.getId(), update, author1);
+                CheerPost response = postService.updatePostEntity(linked.getId(), update, author1, com.example.common.service.AIModerationService.ModerationResult.allow());
                 postRepo.flush();
                 entityManager.clear();
                 CheerPost persisted = postRepo.findById(linked.getId()).orElseThrow();

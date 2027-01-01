@@ -140,7 +140,7 @@ class SharedLegacyMediaRaceIntegrationTest {
             return new TransactionTemplate(transactions).execute(status -> operation.get());
         });
         var postService = new com.example.cheerboard.service.CheerPostService(posts, null, teams, users, null,
-                imageService, images, null, null, null, null, null, null, null, null, mediaLinks, config,
+                imageService, images, null, null, null, null, null, null, null, mediaLinks, config,
                 null, boundary, purgeReservation);
         try (var executor = Executors.newSingleThreadExecutor()) {
             var purge = executor.submit(() -> postService.cleanupSoftDeletedPost(post.getId()));
