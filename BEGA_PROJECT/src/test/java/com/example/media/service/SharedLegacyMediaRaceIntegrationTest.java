@@ -156,7 +156,7 @@ class SharedLegacyMediaRaceIntegrationTest {
                     diary.getId(), user.getId(), List.of(path), List.of(SourceType.TICKET_SCAN)));
             verify(storage, never()).deleteChecked("synthetic-bucket", path);
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                    .deleteDiaryImages(List.of(path), user.getId(), diary.getId()).block())
+                    .requireDeletableDiaryImages(List.of(path)))
                     .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
             verify(storage, never()).delete("synthetic-bucket", path);
         } finally {

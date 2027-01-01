@@ -281,9 +281,9 @@ class BegaDiaryServiceTest {
         String legacyPath = "diary/10/100/existing.webp";
         BegaDiary diary = createDiary(100L, 10L, List.of(legacyPath));
         when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
-        when(imageService.deleteDiaryImages(List.of(legacyPath), 10L, 100L))
-                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
-                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
+        org.mockito.Mockito.doThrow(new com.example.common.exception.ConflictBusinessException(
+                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable"))
+                .when(imageService).requireDeletableDiaryImages(List.of(legacyPath));
         DiaryRequestDto request = new DiaryRequestDto();
         request.setEmojiName("즐거움");
         request.setWinningName("WIN");
@@ -303,16 +303,13 @@ class BegaDiaryServiceTest {
         when(imageService.normalizeDiaryStoragePathsForWrite(List.of(canonical), 10L, 100L, true))
                 .thenReturn(List.of(canonical));
         when(imageService.sameDiaryStorageObject(alias, canonical)).thenReturn(true);
-        org.mockito.Mockito.lenient().when(imageService.deleteDiaryImages(List.of(alias), 10L, 100L))
-                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
-                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
         DiaryRequestDto request = new DiaryRequestDto();
         request.setEmojiName("즐거움");
         request.setWinningName("WIN");
         request.setPhotos(List.of(canonical));
         BegaDiary updated = begaDiaryService.update(100L, 10L, request);
         assertThat(updated.getPhotoUrls()).containsExactly(canonical);
-        verify(imageService, org.mockito.Mockito.never()).deleteDiaryImages(any(), any(), any());
+        verify(imageService, org.mockito.Mockito.never()).requireDeletableDiaryImages(any());
     }
 
     @Test
@@ -391,11 +388,9 @@ class BegaDiaryServiceTest {
     void delete_removesOwnersDiary() {
         BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
         when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
-        when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L)).thenReturn(Mono.empty());
-
         begaDiaryService.delete(100L, 10L);
 
-        verify(imageService).deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L);
+        verify(imageService).requireDeletableDiaryImages(List.of("diary/10/100/existing.webp"));
         verify(seatViewService).deleteByDiaryId(100L);
         verify(mediaLinkService).unlinkEntity(MediaDomain.DIARY, 100L);
         verify(diaryRepository).delete(diary);
@@ -405,9 +400,9 @@ class BegaDiaryServiceTest {
     void deleteRetainsDiaryAndReferencesWhenLegacyImageCleanupIsUnavailable() {
         BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
         when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
-        when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L))
-                .thenReturn(Mono.error(new com.example.common.exception.ConflictBusinessException(
-                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable")));
+        org.mockito.Mockito.doThrow(new com.example.common.exception.ConflictBusinessException(
+                        "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "cleanup unavailable"))
+                .when(imageService).requireDeletableDiaryImages(List.of("diary/10/100/existing.webp"));
         assertThatThrownBy(() -> begaDiaryService.delete(100L, 10L))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(diaryRepository, org.mockito.Mockito.never()).delete(any());
@@ -418,8 +413,8 @@ class BegaDiaryServiceTest {
     void deleteRetainsDiaryWhenImageValidationFailsUnexpectedly() {
         BegaDiary diary = createDiary(100L, 10L, List.of("diary/10/100/existing.webp"));
         when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
-        when(imageService.deleteDiaryImages(List.of("diary/10/100/existing.webp"), 10L, 100L))
-                .thenReturn(Mono.error(new IllegalStateException("synthetic storage validation failure")));
+        org.mockito.Mockito.doThrow(new IllegalStateException("synthetic storage validation failure"))
+                .when(imageService).requireDeletableDiaryImages(List.of("diary/10/100/existing.webp"));
         assertThatThrownBy(() -> begaDiaryService.delete(100L, 10L))
                 .isInstanceOf(IllegalStateException.class);
         verify(diaryRepository, org.mockito.Mockito.never()).delete(any());
