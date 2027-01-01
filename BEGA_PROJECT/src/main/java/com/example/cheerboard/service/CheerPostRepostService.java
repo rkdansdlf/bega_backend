@@ -56,7 +56,6 @@ public class CheerPostRepostService {
     private final UserRepository userRepo;
     private final NotificationService notificationService;
     private final BlockService blockService;
-    private final AIModerationService moderationService;
     private final EntityManager entityManager;
     private final CheerPostTransactionBoundary transactionBoundary;
     private final CheerPostDeletionService deletionService;
@@ -127,11 +126,11 @@ public class CheerPostRepostService {
 
     @Transactional
     public CheerPost createQuoteRepost(Long originalPostId, QuoteRepostReq req, UserEntity me,
+            AIModerationService.ModerationResult modResult,
             Function<String, String> contentSanitizer, Consumer<CheerPost> hotScoreUpdater) {
         UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
         CheerPost original = resolveRepostActionTarget(author, originalPostId, true);
 
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
         if (!modResult.isAllowed()) {
             log.warn("Post moderation blocked on quote repost. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
