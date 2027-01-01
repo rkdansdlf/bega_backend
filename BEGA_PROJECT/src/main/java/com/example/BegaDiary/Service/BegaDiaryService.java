@@ -2,19 +2,15 @@ package com.example.BegaDiary.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
 
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
-import org.springframework.web.multipart.MultipartFile;
 
 import com.example.BegaDiary.Entity.BegaDiary;
 import com.example.BegaDiary.Entity.BegaDiary.DiaryEmoji;
@@ -27,7 +23,6 @@ import com.example.BegaDiary.Entity.SeatViewPhotoDto;
 import com.example.BegaDiary.Exception.DiaryAlreadyExistsException;
 import com.example.BegaDiary.Exception.DiaryNotFoundException;
 import com.example.BegaDiary.Exception.GameNotFoundException;
-import com.example.BegaDiary.Exception.ImageProcessingException;
 import com.example.BegaDiary.Exception.WinningNameNotFoundException;
 import com.example.BegaDiary.Repository.BegaDiaryRepository;
 import com.example.BegaDiary.Utils.BaseballConstants;
@@ -64,8 +59,6 @@ public class BegaDiaryService {
     private final AchievementService achievementService;
     private final BegaDiaryQueryService queries;
     private final BegaDiaryStatisticsService statistics;
-    @jakarta.persistence.PersistenceContext
-    private jakarta.persistence.EntityManager entityManager;
 
     public BegaDiaryService(
             BegaDiaryRepository diaryRepository,
@@ -199,61 +192,6 @@ public class BegaDiaryService {
         BegaDiary savedDiary = Objects.requireNonNull(diaryRepository.save(Objects.requireNonNull(diary)));
         mediaLinkService.syncDiaryLinks(savedDiary.getId(), userId, normalizedPhotoPaths);
         return savedDiary;
-    }
-
-    @Async
-    @Transactional
-    public CompletableFuture<List<String>> addImages(Long diaryId, Long userId, List<MultipartFile> images) {
-        if (diaryId == null) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Diary ID cannot be null"));
-        }
-        if (images == null || images.isEmpty()) {
-            return CompletableFuture.completedFuture(List.of());
-        }
-
-        try {
-            queries.requireOwnedDiary(diaryId, userId);
-
-            // 이미지 업로드
-            List<String> uploadedPaths = imageService.uploadDiaryImages(userId, diaryId, images)
-                    .block();
-
-            if (uploadedPaths == null || uploadedPaths.isEmpty()) {
-                return CompletableFuture.completedFuture(List.of());
-            }
-
-            BegaDiary diary = requireOwnedDiaryForUpdate(diaryId, userId);
-            entityManager.refresh(diary, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-
-            // DB 업데이트 (기존 이미지 + 새 이미지)
-            List<String> allPaths = new ArrayList<>();
-            if (diary.getPhotoUrls() != null) {
-                allPaths.addAll(normalizeDiaryPhotoPathsForUpdate(diary.getPhotoUrls(), userId, diaryId));
-            }
-            allPaths.addAll(uploadedPaths);
-            diary.updateDiary(
-                    diary.getMemo(),
-                    diary.getMood(),
-                    diary.getType(),
-                    allPaths,
-                    diary.getGame(),
-                    diary.getTeam(),
-                    diary.getStadium(),
-                    diary.getWinning(),
-                    diary.getSection(),
-                    diary.getBlock(),
-                    diary.getSeatRow(),
-                    diary.getSeatNumber());
-
-            mediaLinkService.syncDiaryLinks(diaryId, userId, allPaths);
-            diaryRepository.save(diary);
-            log.info("✅ [Async] 다이어리 이미지 업로드 및 DB 업데이트 성공: diaryId={}, 총 경로 수={}", diaryId, allPaths.size());
-            return CompletableFuture.completedFuture(Objects.requireNonNull(uploadedPaths));
-
-        } catch (Exception e) {
-            log.error("❌ [Async] 다이어리 이미지 추가 중 치명적 오류 발생: diaryId={}, error={}", diaryId, e.getMessage(), e);
-            return CompletableFuture.failedFuture(new ImageProcessingException(e.getMessage()));
-        }
     }
 
     // 다이어리 수정
