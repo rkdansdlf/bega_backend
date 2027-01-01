@@ -62,6 +62,8 @@ class SeatViewServiceTest {
     private ScoringService scoringService;
     @Mock
     private MediaLinkService mediaLinkService;
+    @Mock
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @Test
     void createDirectSubmissionPersistsPendingStandalonePhotoAndLinksOwnedAsset() {
@@ -182,6 +184,7 @@ class SeatViewServiceTest {
         BegaDiary diary = buildDiary(1L, 10L, "잠실", "1루", "A", "10");
         String key = "media/diary/10/synthetic.webp";
         when(diaryRepository.findByIdAndUserId(1L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(1L, 10L)).thenReturn(Optional.of(diary));
         when(seatViewPhotoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(imageService.getDiaryImageSignedUrls(anyList(), eq(10L), eq(1L), eq(300)))
                 .thenReturn(Mono.just(List.of()));
@@ -191,6 +194,43 @@ class SeatViewServiceTest {
         var order = org.mockito.Mockito.inOrder(mediaLinkService, seatViewPhotoRepository);
         order.verify(mediaLinkService).lockDiaryAssetsForSeatView(10L, List.of(key));
         order.verify(seatViewPhotoRepository).save(any(SeatViewPhoto.class));
+    }
+
+    @Test
+    void createCandidatesClassifiesBeforeOpeningTheSaveTransaction() {
+        BegaDiary diary = buildDiary(1L, 10L, "잠실", "1루", "A", "10");
+        String key = "media/diary/10/synthetic.webp";
+        MockMultipartFile image = imageFile();
+        when(diaryRepository.findByIdAndUserId(1L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(1L, 10L)).thenReturn(Optional.of(diary));
+        when(seatViewClassificationService.classify(image)).thenThrow(new IllegalStateException("AI down"));
+        when(seatViewPhotoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(imageService.getDiaryImageSignedUrls(anyList(), eq(10L), eq(1L), eq(300)))
+                .thenReturn(Mono.just(List.of()));
+
+        seatViewService.createCandidates(1L, 10L, List.of(image), List.of(key), List.of(SourceType.DIARY_UPLOAD));
+
+        var order = org.mockito.Mockito.inOrder(
+                seatViewClassificationService, transactionManager, diaryRepository, seatViewPhotoRepository);
+        order.verify(seatViewClassificationService).classify(image);
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(diaryRepository).findOwnedByIdForUpdate(1L, 10L);
+        order.verify(seatViewPhotoRepository).save(any(SeatViewPhoto.class));
+        order.verify(transactionManager).commit(any());
+    }
+
+    @Test
+    void createCandidatesDoesNotSaveWhenDiaryDisappearsDuringClassification() {
+        BegaDiary diary = buildDiary(1L, 10L, "잠실", "1루", "A", "10");
+        when(diaryRepository.findByIdAndUserId(1L, 10L)).thenReturn(Optional.of(diary));
+        when(diaryRepository.findOwnedByIdForUpdate(1L, 10L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> seatViewService.createCandidates(1L, 10L, List.of(imageFile()),
+                List.of("media/diary/10/synthetic.webp"), List.of(SourceType.TICKET_SCAN)))
+                .isInstanceOf(DiaryNotFoundException.class);
+
+        verifyNoInteractions(seatViewPhotoRepository);
+        verify(transactionManager).rollback(any());
     }
 
     @Test

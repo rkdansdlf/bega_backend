@@ -13,7 +13,10 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -62,6 +65,7 @@ public class SeatViewService {
     private final SeatViewClassificationService seatViewClassificationService;
     private final ScoringService scoringService;
     private final MediaLinkService mediaLinkService;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional
     public SeatViewSubmissionDto createDirectSubmission(Long userId, SeatViewSubmissionRequest request) {
@@ -96,7 +100,8 @@ public class SeatViewService {
         return toSubmissionDto(saved, tags);
     }
 
-    @Transactional
+    // 원격 다운로드와 AI 분류 동안 DB 커넥션을 잡지 않는다. 저장만 짧은 트랜잭션으로 묶는다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<SeatViewCandidateDto> createCandidates(
             Long diaryId,
             Long userId,
@@ -107,12 +112,13 @@ public class SeatViewService {
             throw new IllegalArgumentException("업로드한 이미지와 저장 경로 수가 일치하지 않습니다.");
         }
 
-        BegaDiary diary = requireOwnedDiary(diaryId, userId);
+        requireOwnedDiary(diaryId, userId);
 
-        return createCandidatesInternal(diary, userId, images, storagePaths, sourceTypes);
+        List<Suggestion> suggestions = classify(diaryId, images, storagePaths, sourceTypes);
+        return saveCandidates(diaryId, userId, storagePaths, sourceTypes, suggestions, false);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public List<SeatViewCandidateDto> createCandidatesFromStoragePaths(
             Long diaryId,
             Long userId,
@@ -122,7 +128,7 @@ public class SeatViewService {
             return List.of();
         }
 
-        BegaDiary diary = requireOwnedDiary(diaryId, userId);
+        requireOwnedDiary(diaryId, userId);
         List<String> normalizedStoragePaths = imageService.normalizeDiaryStoragePathsForWrite(
                 storagePaths,
                 userId,
@@ -138,7 +144,8 @@ public class SeatViewService {
             images.add(new ByteArrayMultipartFile(filename, "image/jpeg", bytes));
         }
 
-        return createCandidatesInternal(diary, userId, images, normalizedStoragePaths, sourceTypes);
+        List<Suggestion> suggestions = classify(diaryId, images, normalizedStoragePaths, sourceTypes);
+        return saveCandidates(diaryId, userId, normalizedStoragePaths, sourceTypes, suggestions, true);
     }
 
     @Transactional
@@ -509,48 +516,78 @@ public class SeatViewService {
         return sourceTypes.get(index);
     }
 
-    private List<SeatViewCandidateDto> createCandidatesInternal(
-            BegaDiary diary,
-            Long userId,
+    private record Suggestion(ClassificationLabel label, Double confidence, String reason) {
+    }
+
+    /** 이미지 순서대로 분류 결과를 돌려준다. 분류에 실패한 항목은 null 이다. */
+    private List<Suggestion> classify(
+            Long diaryId,
             List<MultipartFile> images,
             List<String> storagePaths,
             List<SourceType> sourceTypes) {
-        List<SeatViewPhoto> candidates = new ArrayList<>();
         for (int index = 0; index < images.size(); index++) {
-            MultipartFile image = images.get(index);
-            String storagePath = storagePaths.get(index);
-            SourceType sourceType = resolveSourceType(sourceTypes, index);
-            if (sourceType == SourceType.SEATMAP_UPLOAD) {
+            if (resolveSourceType(sourceTypes, index) == SourceType.SEATMAP_UPLOAD) {
                 throw new IllegalArgumentException("SEATMAP_UPLOAD은 독립 시야뷰 등록 경로에서만 사용할 수 있습니다.");
             }
+        }
 
-            SeatViewPhoto candidate = SeatViewPhoto.builder()
-                    .diary(diary)
-                    .userId(userId)
-                    .storagePath(storagePath)
-                    .sourceType(sourceType)
-                    .userSelected(false)
-                    .rewardGranted(false)
-                    .build();
-
-            if (sourceType == SourceType.TICKET_SCAN) {
-                candidate.updateSuggestion(ClassificationLabel.TICKET, 1.0d, "티켓 스캔 이미지로 업로드되었습니다.");
+        List<Suggestion> suggestions = new ArrayList<>(images.size());
+        for (int index = 0; index < images.size(); index++) {
+            Suggestion suggestion = null;
+            if (resolveSourceType(sourceTypes, index) == SourceType.TICKET_SCAN) {
+                suggestion = new Suggestion(ClassificationLabel.TICKET, 1.0d, "티켓 스캔 이미지로 업로드되었습니다.");
             } else {
                 try {
-                    var classification = seatViewClassificationService.classify(image);
-                    ClassificationLabel label = parseClassificationLabel(classification.getLabel());
-                    candidate.updateSuggestion(label, classification.getConfidence(), classification.getReason());
+                    var classification = seatViewClassificationService.classify(images.get(index));
+                    suggestion = new Suggestion(
+                            parseClassificationLabel(classification.getLabel()),
+                            classification.getConfidence(),
+                            classification.getReason());
                 } catch (Exception ex) {
                     log.warn("Seat-view AI classification skipped for diaryId={} path={} cause={}",
-                            diary.getId(), storagePath, ex.getMessage());
+                            diaryId, storagePaths.get(index), ex.getMessage());
                 }
             }
-
-            candidates.add(candidate);
+            suggestions.add(suggestion);
         }
-        mediaLinkService.lockDiaryAssetsForSeatView(userId, storagePaths);
-        List<SeatViewPhoto> savedCandidates = candidates.stream().map(seatViewPhotoRepository::save).toList();
-        return toCandidateDtos(savedCandidates);
+        return suggestions;
+    }
+
+    private List<SeatViewCandidateDto> saveCandidates(
+            Long diaryId,
+            Long userId,
+            List<String> storagePaths,
+            List<SourceType> sourceTypes,
+            List<Suggestion> suggestions,
+            boolean recheckStoragePaths) {
+        List<SeatViewPhoto> saved = new TransactionTemplate(transactionManager).execute(status -> {
+            // 분류하는 동안 일지가 삭제·수정됐을 수 있으므로 락을 잡고 다시 확인한다.
+            BegaDiary diary = diaryRepository.findOwnedByIdForUpdate(diaryId, userId)
+                    .orElseThrow(() -> new DiaryNotFoundException(diaryId));
+            if (recheckStoragePaths) {
+                imageService.normalizeDiaryStoragePathsForWrite(storagePaths, userId, diaryId, true);
+            }
+            mediaLinkService.lockDiaryAssetsForSeatView(userId, storagePaths);
+
+            List<SeatViewPhoto> candidates = new ArrayList<>(storagePaths.size());
+            for (int index = 0; index < storagePaths.size(); index++) {
+                SeatViewPhoto candidate = SeatViewPhoto.builder()
+                        .diary(diary)
+                        .userId(userId)
+                        .storagePath(storagePaths.get(index))
+                        .sourceType(resolveSourceType(sourceTypes, index))
+                        .userSelected(false)
+                        .rewardGranted(false)
+                        .build();
+                Suggestion suggestion = suggestions.get(index);
+                if (suggestion != null) {
+                    candidate.updateSuggestion(suggestion.label(), suggestion.confidence(), suggestion.reason());
+                }
+                candidates.add(seatViewPhotoRepository.save(candidate));
+            }
+            return candidates;
+        });
+        return toCandidateDtos(saved);
     }
 
     private ClassificationLabel parseClassificationLabel(String value) {
