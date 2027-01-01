@@ -405,6 +405,11 @@ class BegaDiaryStatisticsCacheTest {
         }
 
         @Bean
+        org.springframework.transaction.PlatformTransactionManager transactionManager() {
+            return mock(org.springframework.transaction.PlatformTransactionManager.class);
+        }
+
+        @Bean
         BegaDiaryService diaryService(
                 BegaDiaryRepository diaryRepository,
                 BegaGameService gameService,

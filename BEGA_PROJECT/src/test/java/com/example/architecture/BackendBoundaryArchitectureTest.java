@@ -1,15 +1,25 @@
 package com.example.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -122,5 +132,92 @@ class BackendBoundaryArchitectureTest {
                 .because("Pass a dedicated bounded ExecutorService instead of ForkJoinPool.commonPool().");
 
         rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void productionCodeMustNotCallCompletableFutureRunAsyncWithoutExecutor() {
+        ArchRule rule = noClasses()
+                .should().callMethod(CompletableFuture.class, "runAsync", Runnable.class)
+                .because("Pass a dedicated bounded ExecutorService instead of ForkJoinPool.commonPool().");
+
+        rule.check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void transactionalCodeMustNotCallHttpClientsDirectly() {
+        ArchCondition<JavaMethod> notCallHttpClients = new ArchCondition<>("not call HTTP clients directly") {
+            @Override
+            public void check(JavaMethod method, ConditionEvents events) {
+                boolean transactional = method.isAnnotatedWith(Transactional.class)
+                        || method.getOwner().isAnnotatedWith(Transactional.class);
+                if (!transactional) {
+                    return;
+                }
+                for (JavaMethodCall call : method.getMethodCallsFromSelf()) {
+                    if (isHttpClientTarget(call.getTargetOwner().getName())) {
+                        events.add(SimpleConditionEvent.violated(method, call.getDescription()));
+                    }
+                }
+            }
+        };
+
+        methods().should(notCallHttpClients)
+                .because("Remote I/O inside a transaction holds a DB connection.")
+                .check(PRODUCTION_CLASSES);
+    }
+
+    @Test
+    void asyncAnnotationsMustSpecifyExplicitExecutorBeanName() {
+        ArchCondition<JavaMethod> specifyExplicitExecutorOnMethod =
+                new ArchCondition<>("specify an explicit executor bean name on @Async") {
+                    @Override
+                    public void check(JavaMethod method, ConditionEvents events) {
+                        Async annotation = method.getAnnotationOfType(Async.class);
+                        if (annotation.value() == null || annotation.value().isBlank()) {
+                            events.add(SimpleConditionEvent.violated(
+                                    method,
+                                    method.getFullName()
+                                            + " declares @Async without an explicit executor bean name"));
+                        }
+                    }
+                };
+
+        ArchCondition<JavaClass> specifyExplicitExecutorOnClass =
+                new ArchCondition<>("specify an explicit executor bean name on @Async") {
+                    @Override
+                    public void check(JavaClass javaClass, ConditionEvents events) {
+                        Async annotation = javaClass.getAnnotationOfType(Async.class);
+                        if (annotation.value() == null || annotation.value().isBlank()) {
+                            events.add(SimpleConditionEvent.violated(
+                                    javaClass,
+                                    javaClass.getName()
+                                            + " declares @Async without an explicit executor bean name"));
+                        }
+                    }
+                };
+
+        ArchRule methodRule = methods()
+                .that().areAnnotatedWith(Async.class)
+                .should(specifyExplicitExecutorOnMethod)
+                .allowEmptyShould(true)
+                .because("Specify a dedicated bounded TaskExecutor bean name on @Async instead of relying on the default executor.");
+
+        ArchRule classRule = classes()
+                .that().areAnnotatedWith(Async.class)
+                .should(specifyExplicitExecutorOnClass)
+                .allowEmptyShould(true)
+                .because("Specify a dedicated bounded TaskExecutor bean name on @Async instead of relying on the default executor.");
+
+        methodRule.check(PRODUCTION_CLASSES);
+        classRule.check(PRODUCTION_CLASSES);
+    }
+
+    private static boolean isHttpClientTarget(String targetOwnerName) {
+        return Stream.of(
+                        "org.springframework.web.reactive.function.client.WebClient",
+                        "org.springframework.web.client.RestClient",
+                        "org.springframework.web.client.RestTemplate",
+                        "java.net.http.HttpClient")
+                .anyMatch(type -> targetOwnerName.equals(type) || targetOwnerName.startsWith(type + "$"));
     }
 }

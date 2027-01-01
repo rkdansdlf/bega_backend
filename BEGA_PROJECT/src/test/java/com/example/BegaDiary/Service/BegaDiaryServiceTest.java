@@ -81,11 +81,18 @@ class BegaDiaryServiceTest {
         when(diaryRepository.findOwnedByIdForUpdate(100L, 10L)).thenReturn(Optional.of(diary));
         when(imageService.uploadDiaryImages(10L, 100L, List.of(file))).thenReturn(reactor.core.publisher.Mono.just(List.of(key)));
         org.springframework.test.util.ReflectionTestUtils.setField(begaDiaryService, "entityManager", org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
+        var transactions = org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(begaDiaryService, "transactionManager", transactions);
 
         assertThat(begaDiaryService.addImages(100L, 10L, List.of(file)).join()).containsExactly(key);
         var order = org.mockito.Mockito.inOrder(mediaLinkService, diaryRepository);
         order.verify(mediaLinkService).syncDiaryLinks(100L, 10L, List.of(key));
         order.verify(diaryRepository).save(diary);
+        // 업로드는 트랜잭션이 열리기 전에 끝난다.
+        var boundary = org.mockito.Mockito.inOrder(imageService, transactions);
+        boundary.verify(imageService).uploadDiaryImages(10L, 100L, List.of(file));
+        boundary.verify(transactions).getTransaction(org.mockito.ArgumentMatchers.any());
+        boundary.verify(transactions).commit(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

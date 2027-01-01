@@ -10,12 +10,17 @@ import java.util.concurrent.CompletableFuture;
 
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.example.BegaDiary.Config.DiaryImageAsyncConfig;
 import com.example.BegaDiary.Entity.BegaDiary;
 import com.example.BegaDiary.Entity.BegaDiary.DiaryEmoji;
 import com.example.BegaDiary.Entity.BegaDiary.DiaryType;
@@ -66,6 +71,8 @@ public class BegaDiaryService {
     private final BegaDiaryStatisticsService statistics;
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     public BegaDiaryService(
             BegaDiaryRepository diaryRepository,
@@ -201,8 +208,9 @@ public class BegaDiaryService {
         return savedDiary;
     }
 
-    @Async
-    @Transactional
+    // 원격 업로드 동안 DB 커넥션을 잡지 않도록 메서드 전체 트랜잭션을 끄고, 저장만 트랜잭션으로 묶는다.
+    @Async(DiaryImageAsyncConfig.DIARY_IMAGE_TASK_EXECUTOR)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public CompletableFuture<List<String>> addImages(Long diaryId, Long userId, List<MultipartFile> images) {
         if (diaryId == null) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Diary ID cannot be null"));
@@ -222,38 +230,43 @@ public class BegaDiaryService {
                 return CompletableFuture.completedFuture(List.of());
             }
 
-            BegaDiary diary = requireOwnedDiaryForUpdate(diaryId, userId);
-            entityManager.refresh(diary, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-
-            // DB 업데이트 (기존 이미지 + 새 이미지)
-            List<String> allPaths = new ArrayList<>();
-            if (diary.getPhotoUrls() != null) {
-                allPaths.addAll(normalizeDiaryPhotoPathsForUpdate(diary.getPhotoUrls(), userId, diaryId));
-            }
-            allPaths.addAll(uploadedPaths);
-            diary.updateDiary(
-                    diary.getMemo(),
-                    diary.getMood(),
-                    diary.getType(),
-                    allPaths,
-                    diary.getGame(),
-                    diary.getTeam(),
-                    diary.getStadium(),
-                    diary.getWinning(),
-                    diary.getSection(),
-                    diary.getBlock(),
-                    diary.getSeatRow(),
-                    diary.getSeatNumber());
-
-            mediaLinkService.syncDiaryLinks(diaryId, userId, allPaths);
-            diaryRepository.save(diary);
-            log.info("✅ [Async] 다이어리 이미지 업로드 및 DB 업데이트 성공: diaryId={}, 총 경로 수={}", diaryId, allPaths.size());
+            new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> appendDiaryImages(diaryId, userId, uploadedPaths));
+            log.info("✅ [Async] 다이어리 이미지 업로드 및 DB 업데이트 성공: diaryId={}, 추가 경로 수={}", diaryId, uploadedPaths.size());
             return CompletableFuture.completedFuture(Objects.requireNonNull(uploadedPaths));
 
         } catch (Exception e) {
             log.error("❌ [Async] 다이어리 이미지 추가 중 치명적 오류 발생: diaryId={}, error={}", diaryId, e.getMessage(), e);
             return CompletableFuture.failedFuture(new ImageProcessingException(e.getMessage()));
         }
+    }
+
+    private void appendDiaryImages(Long diaryId, Long userId, List<String> uploadedPaths) {
+        BegaDiary diary = requireOwnedDiaryForUpdate(diaryId, userId);
+        entityManager.refresh(diary, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+
+        // DB 업데이트 (기존 이미지 + 새 이미지)
+        List<String> allPaths = new ArrayList<>();
+        if (diary.getPhotoUrls() != null) {
+            allPaths.addAll(normalizeDiaryPhotoPathsForUpdate(diary.getPhotoUrls(), userId, diaryId));
+        }
+        allPaths.addAll(uploadedPaths);
+        diary.updateDiary(
+                diary.getMemo(),
+                diary.getMood(),
+                diary.getType(),
+                allPaths,
+                diary.getGame(),
+                diary.getTeam(),
+                diary.getStadium(),
+                diary.getWinning(),
+                diary.getSection(),
+                diary.getBlock(),
+                diary.getSeatRow(),
+                diary.getSeatNumber());
+
+        mediaLinkService.syncDiaryLinks(diaryId, userId, allPaths);
+        diaryRepository.save(diary);
     }
 
     // 다이어리 수정
