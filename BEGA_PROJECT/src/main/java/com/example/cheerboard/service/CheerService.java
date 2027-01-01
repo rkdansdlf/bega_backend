@@ -1,5 +1,10 @@
 package com.example.cheerboard.service;
 
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.beans.factory.annotation.Autowired;
+import java.util.function.Supplier;
+import com.example.common.service.AIModerationService;
 import com.example.cheerboard.domain.CheerPost;
 import com.example.cheerboard.dto.BookmarkResponse;
 import com.example.cheerboard.dto.CommentRes;
@@ -59,6 +64,10 @@ public class CheerService {
     private final PermissionValidator permissionValidator;
     private final CheerLinkedPostService linkedPostService;
     private final CheerPostRepo postRepo;
+    private final AIModerationService moderationService;
+
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
 
     // --- Feed Operations ---
 
@@ -130,8 +139,9 @@ public class CheerService {
 
     public CheerPostCreationResult createPost(CreatePostReq req) {
         UserEntity me = current.get();
+        AIModerationService.ModerationResult moderation = moderationService.checkContent(req.content());
         try {
-            CheerPostCreationOutcome outcome = postService.createPost(req, me);
+            CheerPostCreationOutcome outcome = postService.createPost(req, me, moderation);
             return toCreationResult(outcome.post(), me, outcome.created());
         } catch (DataIntegrityViolationException exception) {
             CheerPost winner = reloadActiveLinkedPost(req, exception);
@@ -147,12 +157,14 @@ public class CheerService {
         return linkedPostService.lookup(diaryId, partyId, current.get());
     }
 
-    @Transactional
     public PostDetailRes updatePost(Long id, UpdatePostReq req) {
         UserEntity me = current.get();
-        CheerPost post = postService.updatePostEntity(id, req, me);
-        // Reconstruct DTO with interaction status
-        return reconstructPostDetailRes(post, me);
+        AIModerationService.ModerationResult moderation = moderationService.checkContent(req.content());
+        return inTransaction(() -> {
+            CheerPost post = postService.updatePostEntity(id, req, me, moderation);
+            // Reconstruct DTO with interaction status
+            return reconstructPostDetailRes(post, me);
+        });
     }
 
     @Transactional
@@ -203,14 +215,16 @@ public class CheerService {
         return postService.cancelRepost(id, me);
     }
 
-    @Transactional
     public PostDetailRes createQuoteRepost(Long originalPostId, QuoteRepostReq req) {
         UserEntity me = current.get();
-        CheerPost quoteRepost = postService.createQuoteRepost(originalPostId, req, me);
-        Map<Long, LinkedContentRes> linkedContentByPostId = resolveLinkedContent(quoteRepost);
-        return linkedContentByPostId.isEmpty()
-                ? postDtoMapper.toNewPostDetailRes(quoteRepost, me)
-                : postDtoMapper.toNewPostDetailRes(quoteRepost, me, linkedContentByPostId);
+        AIModerationService.ModerationResult moderation = moderationService.checkContent(req.content());
+        return inTransaction(() -> {
+            CheerPost quoteRepost = postService.createQuoteRepost(originalPostId, req, me, moderation);
+            Map<Long, LinkedContentRes> linkedContentByPostId = resolveLinkedContent(quoteRepost);
+            return linkedContentByPostId.isEmpty()
+                    ? postDtoMapper.toNewPostDetailRes(quoteRepost, me)
+                    : postDtoMapper.toNewPostDetailRes(quoteRepost, me, linkedContentByPostId);
+        });
     }
 
     @Transactional
@@ -227,16 +241,16 @@ public class CheerService {
         return commentService.listComments(postId, pageable, me);
     }
 
-    @Transactional
     public CommentRes addComment(Long postId, CreateCommentReq req) {
         UserEntity me = current.get();
-        return commentService.addComment(postId, req, me);
+        AIModerationService.ModerationResult moderation = moderationService.checkContent(req.content());
+        return inTransaction(() -> commentService.addComment(postId, req, me, moderation));
     }
 
-    @Transactional
     public CommentRes addReply(Long postId, Long parentCommentId, CreateCommentReq req) {
         UserEntity me = current.get();
-        return commentService.addReply(postId, parentCommentId, req, me);
+        AIModerationService.ModerationResult moderation = moderationService.checkContent(req.content());
+        return inTransaction(() -> commentService.addReply(postId, parentCommentId, req, me, moderation));
     }
 
     @Transactional
@@ -335,5 +349,12 @@ public class CheerService {
             return postRepo.findFirstByPartyIdAndDeletedFalse(req.partyId()).orElse(null);
         }
         return null;
+    }
+
+    private <T> T inTransaction(Supplier<T> action) {
+        if (transactionManager == null) {
+            return action.get();
+        }
+        return new TransactionTemplate(transactionManager).execute(status -> action.get());
     }
 }

@@ -182,7 +182,7 @@ class CheerPurgedAssetReuseProbeTest {
         org.mockito.Mockito.doReturn(true).when(imageService).deleteImagesByPostId(ids[0]);
         assertThat(images.findByPostIdOrderByCreatedAtAsc(ids[0])).hasSize(1);
         CheerPostService service = new CheerPostService(posts, null, null, users, null, imageService, images,
-                null, null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
+                null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
 
         assertThat(service.cleanupSoftDeletedPost(ids[0])).isTrue();
         assertThat(links.findById(ids[2])).isEmpty();
@@ -229,7 +229,7 @@ class CheerPurgedAssetReuseProbeTest {
             return false;
         });
         CheerPostService service = new CheerPostService(posts, null, null, users, null, imageService, images,
-                null, null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
+                null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
         try (var executor = Executors.newSingleThreadExecutor()) {
             var cleanup = executor.submit(() -> service.cleanupSoftDeletedPost(ids[0]));
             try {
@@ -284,7 +284,7 @@ class CheerPurgedAssetReuseProbeTest {
         ImageService imageService = mock(ImageService.class);
         when(imageService.deleteImagesByPostId(ids[0])).thenReturn(false);
         CheerPostService service = new CheerPostService(posts, null, null, users, null, imageService, images,
-                null, null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
+                null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
         CountDownLatch ownerLocked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         var ownerSession = new java.util.concurrent.atomic.AtomicLong();
@@ -346,7 +346,7 @@ class CheerPurgedAssetReuseProbeTest {
         ImageService imageService = mock(ImageService.class);
         when(imageService.deleteImagesByPostId(ids[0])).thenReturn(true);
         CheerPostService service = new CheerPostService(posts, null, null, users, null, imageService, images,
-                null, null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
+                null, null, null, null, null, null, entityManager, mediaLinks, null, null, boundary, reservation);
 
         assertThat(service.cleanupSoftDeletedPost(ids[0])).isTrue();
         MediaAsset tombstone = assets.findById(ids[1]).orElseThrow();

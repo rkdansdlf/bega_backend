@@ -10,7 +10,6 @@ import com.example.cheerboard.dto.CommentRes;
 import com.example.cheerboard.repo.CheerCommentLikeRepo;
 import com.example.cheerboard.repo.CheerCommentRepo;
 import com.example.cheerboard.repo.CheerPostRepo;
-import com.example.common.service.AIModerationService;
 import com.example.notification.service.NotificationService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
@@ -65,9 +64,6 @@ class CheerCommentServiceTest {
 
     @Mock
     private PermissionValidator permissionValidator;
-
-    @Mock
-    private AIModerationService moderationService;
 
     @Mock
     private CommentDtoMapper commentDtoMapper;

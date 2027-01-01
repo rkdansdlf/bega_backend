@@ -199,7 +199,7 @@ class CheerCommentDuplicateRacePostgresIntegrationTest {
                             new UsernamePasswordAuthenticationToken(commenter.getId(), null, List.of()));
                     ready.countDown();
                     start.await(5, TimeUnit.SECONDS);
-                    successIds.add(commentService.addComment(postId, req, commenter).id());
+                    successIds.add(commentService.addComment(postId, req, commenter, com.example.common.service.AIModerationService.ModerationResult.allow()).id());
                 } catch (Exception e) {
                     errors.add(e);
                 } finally {
