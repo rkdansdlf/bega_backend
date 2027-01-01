@@ -74,8 +74,10 @@ class DiaryManagedUploadRollbackIntegrationTest {
         var realImages = new ImageService(null, null, storage, null, config, null, null, null, null, null, null,
                 null, new com.example.media.service.MediaObjectKeyGuard(mediaLinks), null, transactionManager,
                 assets, links, null, null);
-        when(images.deleteDiaryImages(List.of(path), user.getId(), diary.getId()))
-                .thenAnswer(invocation -> realImages.deleteDiaryImages(List.of(path), user.getId(), diary.getId()));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            realImages.requireDeletableDiaryImages(List.of(path));
+            return null;
+        }).when(images).requireDeletableDiaryImages(List.of(path));
         try {
             assertThatThrownBy(() -> diariesService.delete(diary.getId(), user.getId()))
                     .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);

@@ -388,13 +388,13 @@ class MediaOrphanLinkRaceProbeTest {
                 org.mockito.Mockito.mock(DiaryDirectMediaUploadService.class));
         try {
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                imageService.deleteDiaryImages(java.util.List.of(key), 7L, 101L).block();
+                imageService.requireDeletableDiaryImages(java.util.List.of(key));
                 linkService.unlinkEntity(MediaDomain.DIARY, 101L);
                 status.setRollbackOnly();
             });
             assertThat(links.existsByAssetId(id)).isTrue();
             new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                imageService.deleteDiaryImages(java.util.List.of(key), 7L, 101L).block();
+                imageService.requireDeletableDiaryImages(java.util.List.of(key));
                 linkService.unlinkEntity(MediaDomain.DIARY, 101L);
             });
             assertThat(links.existsByAssetId(id)).isFalse();

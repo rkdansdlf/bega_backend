@@ -104,27 +104,27 @@ class DiaryImageStorageServiceTest {
 
     @Test
     void deleteDiaryImages_allowsManagedPathsAndHoldsLegacyOrUnverifiedPaths() {
-        assertThat(service.deleteDiaryImages(List.of(), 1L, 10L).block()).isNull();
+        service.requireDeletableDiaryImages(List.of());
 
         when(config.getDiaryBucket()).thenReturn("diary-bucket");
-        assertThat(service.deleteDiaryImages(List.of("media/diary/1/a.webp"), 1L, 10L).block()).isNull();
+        service.requireDeletableDiaryImages(List.of("media/diary/1/a.webp"));
         verify(storageStrategy, never()).delete(anyString(), anyString());
 
-        assertThatThrownBy(() -> service.deleteDiaryImages(List.of("diary/1/10/a.webp"), 1L, 10L).block())
+        assertThatThrownBy(() -> service.requireDeletableDiaryImages(List.of("diary/1/10/a.webp")))
                 .isInstanceOfSatisfying(ConflictBusinessException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE"));
 
-        assertThatThrownBy(() -> service.deleteDiaryImages(
-                List.of("https://cdn.example/diary/1/10/a.webp"), 1L, 10L).block())
+        assertThatThrownBy(() -> service.requireDeletableDiaryImages(
+                List.of("https://cdn.example/diary/1/10/a.webp")))
                 .isInstanceOfSatisfying(ConflictBusinessException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE"));
 
-        assertThatThrownBy(() -> service.deleteDiaryImages(List.of("/"), 1L, 10L).block())
+        assertThatThrownBy(() -> service.requireDeletableDiaryImages(List.of("/")))
                 .isInstanceOfSatisfying(ConflictBusinessException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE"));
 
         when(config.getDiaryBucket()).thenReturn(null);
-        assertThatThrownBy(() -> service.deleteDiaryImages(List.of("media/diary/1/a.webp"), 1L, 10L).block())
+        assertThatThrownBy(() -> service.requireDeletableDiaryImages(List.of("media/diary/1/a.webp")))
                 .isInstanceOfSatisfying(ConflictBusinessException.class,
                         ex -> assertThat(ex.getCode()).isEqualTo("LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE"));
     }
