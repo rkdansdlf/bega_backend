@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -217,29 +218,18 @@ public class ImageService {
      * 게시글 이미지 업로드 (여러 파일)
      */
     @CacheEvict(value = POST_IMAGE_URLS, key = "#postId")
-    @Transactional
     public List<PostImageDto> uploadPostImages(Long postId, List<MultipartFile> files) {
         int fileCount = files == null ? 0 : files.size();
         log.info("이미지 업로드 시작 (Parallel): postId={}, 파일 수={}", postId, fileCount);
         metricsService.recordRequest("cheer_post");
         metricsService.recordLegacyEndpoint("cheer_post_images");
         UserEntity me = currentUser.get();
-        CheerPost post = findPostByIdForImageWrite(postId);
 
-        // 권한 체크: 작성자 또는 관리자만
-        permissionValidator.validateOwnerOrAdmin(me, post.getAuthor(), "이미지 업로드");
-
-        // 현재 이미지 개수 확인
-        long currentCount = postImageRepo.countByPostId(Objects.requireNonNull(postId).longValue());
-        log.debug("현재 저장된 이미지 수: {}", currentCount);
-        try {
-            validator.validateFiles(files, (int) currentCount);
-        } catch (IllegalArgumentException e) {
-            metricsService.recordReject("cheer_post", "invalid_post_image_request");
-            throw new BadRequestBusinessException("INVALID_POST_IMAGE_REQUEST", e.getMessage());
-        }
-
-        Long ownerId = Objects.requireNonNull(post.getAuthor().getId());
+        // 원격 업로드 동안 게시글 락과 DB 커넥션을 잡지 않도록 사전 확인만 짧은 트랜잭션으로 수행한다.
+        Long ownerId = inImageUrlTransaction(() -> {
+            CheerPost post = requireUploadablePost(postId, me, files);
+            return Objects.requireNonNull(post.getAuthor().getId());
+        });
 
         // 1. Parallel Process & Upload
         List<CompletableFuture<UploadResult>> futures = files.stream()
@@ -296,14 +286,37 @@ public class ImageService {
 
         List<PostImageDto> uploadedImages;
         try {
-            uploadedImages = inImageUrlTransaction(() -> savePostImages(post, ownerId, results));
+            // 업로드 중 게시글 삭제·권한 변경·다른 업로드가 있었을 수 있으므로 락을 다시 잡고 확인한다.
+            uploadedImages = inImageUrlTransaction(
+                    () -> savePostImages(requireUploadablePost(postId, me, files), ownerId, results));
         } catch (RuntimeException e) {
             compensateUploadFailure(results.stream().map(UploadResult::path).toList());
+            if (e instanceof com.example.common.exception.BusinessException || e instanceof AccessDeniedException) {
+                throw e;
+            }
             throw new InternalServerBusinessException("POST_IMAGE_UPLOAD_FAILED", "이미지 업로드 중 오류가 발생했습니다.");
         }
 
         log.info("이미지 업로드 완료: postId={}, 성공 {}개", postId, uploadedImages.size());
         return uploadedImages;
+    }
+
+    private CheerPost requireUploadablePost(Long postId, UserEntity me, List<MultipartFile> files) {
+        CheerPost post = findPostByIdForImageWrite(postId);
+
+        // 권한 체크: 작성자 또는 관리자만
+        permissionValidator.validateOwnerOrAdmin(me, post.getAuthor(), "이미지 업로드");
+
+        // 현재 이미지 개수 확인
+        long currentCount = postImageRepo.countByPostId(Objects.requireNonNull(postId).longValue());
+        log.debug("현재 저장된 이미지 수: {}", currentCount);
+        try {
+            validator.validateFiles(files, (int) currentCount);
+        } catch (IllegalArgumentException e) {
+            metricsService.recordReject("cheer_post", "invalid_post_image_request");
+            throw new BadRequestBusinessException("INVALID_POST_IMAGE_REQUEST", e.getMessage());
+        }
+        return post;
     }
 
     /**

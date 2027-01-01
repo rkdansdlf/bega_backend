@@ -253,7 +253,6 @@ public class CheerService {
 
     // --- Image ---
 
-    @Transactional
     public List<PostImageDto> uploadImages(Long postId, List<MultipartFile> files) {
         return postService.uploadImages(postId, files);
     }

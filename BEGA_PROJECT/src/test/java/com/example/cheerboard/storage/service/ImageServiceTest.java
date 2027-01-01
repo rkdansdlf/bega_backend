@@ -149,6 +149,32 @@ class ImageServiceTest {
     }
 
     @Test
+    @DisplayName("업로드 후 저장 시점에 개수 제한을 넘으면 저장하지 않고 업로드한 객체를 지운다")
+    void uploadPostImages_rechecksLimitBeforeSavingAndCompensates() throws Exception {
+        UserEntity postOwner = UserEntity.builder().id(1L).role("ROLE_USER").build();
+        CheerPost post = CheerPost.builder().id(100L).author(postOwner).build();
+        var file = new org.springframework.mock.web.MockMultipartFile("files", "a.png", "image/png", new byte[] {1});
+        java.util.List<org.springframework.web.multipart.MultipartFile> files = java.util.List.of(file);
+
+        when(currentUser.get()).thenReturn(postOwner);
+        when(postRepo.findByIdForWrite(100L)).thenReturn(Optional.of(post));
+        when(postImageRepo.countByPostId(100L)).thenReturn(0L, 10L);
+        org.mockito.Mockito.doNothing().when(validator).validateFiles(files, 0);
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("limit")).when(validator).validateFiles(files, 10);
+        when(imageUtil.process(file, "cheer_post"))
+                .thenReturn(org.mockito.Mockito.mock(com.example.common.image.ImageUtil.ProcessedImage.class));
+        when(storageStrategy.uploadBytes(any(), any(), any(), anyString()))
+                .thenReturn(reactor.core.publisher.Mono.just("media/cheer/1/a.webp"));
+        when(storageStrategy.delete(any(), anyString())).thenReturn(reactor.core.publisher.Mono.empty());
+
+        assertThrows(com.example.common.exception.BadRequestBusinessException.class,
+                () -> imageService.uploadPostImages(100L, files));
+
+        verify(storageStrategy).delete(any(), org.mockito.ArgumentMatchers.eq("media/cheer/1/a.webp"));
+        verify(postImageRepo, never()).save(any(PostImage.class));
+    }
+
+    @Test
     @DisplayName("I-04: 다른 게시글 소유자의 이미지 삭제 시도는 차단된다")
     void deleteImage_forbidden_for_non_owner() {
         UserEntity postOwner = UserEntity.builder().id(1L).role("ROLE_USER").build();

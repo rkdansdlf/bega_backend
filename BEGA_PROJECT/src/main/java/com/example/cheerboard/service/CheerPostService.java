@@ -384,7 +384,6 @@ public class CheerPostService {
         return repostService.cancelRepost(repostId, me, this::updateHotScore);
     }
 
-    @Transactional
     public List<PostImageDto> uploadImages(Long postId, List<MultipartFile> files) {
         return imageService.uploadPostImages(postId, files);
     }
