@@ -18,6 +18,7 @@ import com.example.notification.service.NotificationService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.Hibernate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -148,6 +149,9 @@ public class CheerPostRepostService {
                     .postType(PostType.NORMAL)
                     .build();
             postRepo.save(Objects.requireNonNull(quoteRepost));
+            // incrementRepostCount clears the persistence context; the response still reads these.
+            Hibernate.initialize(original.getAuthor());
+            Hibernate.initialize(original.getTeam());
             postRepo.incrementRepostCount(original.getId());
             int updatedRepostCount = readRepostCount(original.getId());
             original.setRepostCount(updatedRepostCount);
