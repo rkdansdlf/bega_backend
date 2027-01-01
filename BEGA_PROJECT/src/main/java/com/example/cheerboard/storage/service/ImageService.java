@@ -873,17 +873,8 @@ public class ImageService {
         return diaryImageStorageService.uploadDiaryImages(userId, diaryId, files, imageUploadExecutor());
     }
 
-    Mono<Void> deleteDiaryImagesUnchecked(List<String> storagePaths) {
-        return diaryImageStorageService.deleteDiaryImagesUnchecked(storagePaths);
-    }
-
-    @Deprecated(forRemoval = false)
-    public Mono<Void> deleteDiaryImages(List<String> storagePaths) {
-        return diaryImageStorageService.deleteDiaryImages(storagePaths);
-    }
-
-    public Mono<Void> deleteDiaryImages(List<String> storagePaths, Long ownerUserId, Long diaryId) {
-        return diaryImageStorageService.deleteDiaryImages(storagePaths, ownerUserId, diaryId);
+    public void requireDeletableDiaryImages(List<String> storagePaths) {
+        diaryImageStorageService.requireDeletableDiaryImages(storagePaths);
     }
 
     public boolean sameDiaryStorageObject(String first, String second) {

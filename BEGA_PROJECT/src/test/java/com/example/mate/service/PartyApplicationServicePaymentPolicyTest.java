@@ -249,7 +249,7 @@ class PartyApplicationServicePaymentPolicyTest {
                 .isInstanceOf(InvalidApplicationStatusException.class)
                 .hasMessageContaining("경기 하루 전");
 
-        verify(paymentTransactionService, never()).processCancellation(any(), any());
+        verify(paymentTransactionService, never()).prepareCancellation(any(), any());
         verify(applicationRepository, never()).delete(any());
     }
 
@@ -281,7 +281,8 @@ class PartyApplicationServicePaymentPolicyTest {
         given(applicationRepository.findByIdAndApplicantIdForUpdate(applicationId, applicantId))
                 .willReturn(Optional.of(application));
         given(partyRepository.findById(6L)).willReturn(Optional.of(party));
-        given(paymentTransactionService.processCancellation(any(), any())).willReturn(cancelResponse);
+        given(paymentTransactionService.prepareCancellation(any(), any())).willReturn(pendingRefund());
+        given(paymentTransactionService.executeCancellation(any())).willReturn(cancelResponse);
 
         partyApplicationService.cancelApplication(
                 applicationId,
@@ -293,7 +294,7 @@ class PartyApplicationServicePaymentPolicyTest {
 
         ArgumentCaptor<PartyApplicationDTO.CancelRequest> requestCaptor =
                 ArgumentCaptor.forClass(PartyApplicationDTO.CancelRequest.class);
-        verify(paymentTransactionService).processCancellation(any(), requestCaptor.capture());
+        verify(paymentTransactionService).prepareCancellation(any(), requestCaptor.capture());
         assertThat(requestCaptor.getValue().getCancelReasonType())
                 .isEqualTo(CancelReasonType.BUYER_CHANGED_MIND);
         assertThat(requestCaptor.getValue().getCancelMemo()).isEqualTo("개인 일정이 생겼습니다.");
@@ -376,7 +377,7 @@ class PartyApplicationServicePaymentPolicyTest {
                 .isInstanceOf(PartyApplicationNotFoundException.class);
 
         verify(applicationRepository, never()).save(any());
-        verify(paymentTransactionService, never()).processCancellation(any(), any());
+        verify(paymentTransactionService, never()).prepareCancellation(any(), any());
     }
 
     @Test
@@ -396,7 +397,8 @@ class PartyApplicationServicePaymentPolicyTest {
         given(applicationRepository.findByIdAndPartyHostIdForUpdate(12L, 99L))
                 .willReturn(Optional.of(application));
         given(applicationRepository.save(application)).willReturn(application);
-        given(paymentTransactionService.processCancellation(any(), any()))
+        given(paymentTransactionService.prepareCancellation(any(), any())).willReturn(pendingRefund());
+        given(paymentTransactionService.executeCancellation(any()))
                 .willReturn(PartyApplicationDTO.CancelResponse.builder()
                         .applicationId(12L)
                         .paymentStatus(PaymentStatus.CANCELED)
@@ -426,7 +428,8 @@ class PartyApplicationServicePaymentPolicyTest {
         given(partyRepository.findByIdForUpdate(8L)).willReturn(Optional.of(party));
         given(applicationRepository.findByIdAndPartyHostIdForUpdate(14L, 99L))
                 .willReturn(Optional.of(application));
-        given(paymentTransactionService.processCancellation(any(), any()))
+        given(paymentTransactionService.prepareCancellation(any(), any())).willReturn(pendingRefund());
+        given(paymentTransactionService.executeCancellation(any()))
                 .willReturn(PartyApplicationDTO.CancelResponse.builder()
                         .applicationId(14L)
                         .refundPolicyApplied("NO_PAYMENT")
@@ -457,7 +460,8 @@ class PartyApplicationServicePaymentPolicyTest {
         given(partyRepository.findByIdForUpdate(7L)).willReturn(Optional.of(party));
         given(applicationRepository.findByIdAndPartyHostIdForUpdate(13L, 99L))
                 .willReturn(Optional.of(application));
-        given(paymentTransactionService.processCancellation(any(), any()))
+        given(paymentTransactionService.prepareCancellation(any(), any())).willReturn(pendingRefund());
+        given(paymentTransactionService.executeCancellation(any()))
                 .willThrow(new RuntimeException("temporary Toss failure"));
 
         assertThatThrownBy(() -> partyApplicationService.rejectApplication(13L, 99L))
@@ -482,7 +486,11 @@ class PartyApplicationServicePaymentPolicyTest {
                         .build()))
                 .isInstanceOf(PartyApplicationNotFoundException.class);
 
-        verify(paymentTransactionService, never()).processCancellation(any(), any());
+        verify(paymentTransactionService, never()).prepareCancellation(any(), any());
         verify(applicationRepository, never()).delete(any());
+    }
+
+    private PaymentTransactionService.CancellationPlan pendingRefund() {
+        return new PaymentTransactionService.CancellationPlan(null, null, null, null);
     }
 }

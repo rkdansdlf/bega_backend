@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -198,6 +199,15 @@ public class PaymentTransactionService {
         }
     }
 
+    /** 환불이 진행 중이거나 끝난 결제인지 확인한다. */
+    @Transactional(readOnly = true)
+    public boolean isRefundStarted(PartyApplication application) {
+        return findByOrderId(application.getOrderId())
+                .map(PaymentTransaction::getPaymentStatus)
+                .filter(status -> status == PaymentStatus.REFUND_REQUESTED || status == PaymentStatus.CANCELED)
+                .isPresent();
+    }
+
     @Transactional(readOnly = true)
     public boolean isVerifiedCancellationFor(PartyApplication application) {
         if (application == null
@@ -231,20 +241,39 @@ public class PaymentTransactionService {
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = RuntimeException.class)
+    /** 호출자가 이미 환불을 선점한 경우(거절 신청 자동 환불)에 사용한다. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PartyApplicationDTO.CancelResponse processCancellation(
             PartyApplication application,
             PartyApplicationDTO.CancelRequest request) {
+        return executeCancellation(prepare(application, request, cancellationIntentService::prepare));
+    }
+
+    /**
+     * 환불 요청을 저장하고 REFUND_REQUESTED 로 선점한다. 결제사는 호출하지 않으므로
+     * 신청 행을 잠근 트랜잭션 안에서 호출할 수 있다.
+     */
+    public CancellationPlan prepareCancellation(
+            PartyApplication application,
+            PartyApplicationDTO.CancelRequest request) {
+        return prepare(application, request, cancellationIntentService::claim);
+    }
+
+    private CancellationPlan prepare(
+            PartyApplication application,
+            PartyApplicationDTO.CancelRequest request,
+            BiFunction<PaymentTransaction, PaymentCancellationIntentService.CancellationIntent,
+                    PaymentCancellationIntentService.PreparedCancellation> persistIntent) {
         readOnlyVerificationPolicy.requireWritable();
         if (application == null || !Boolean.TRUE.equals(application.getIsPaid())) {
-            return PartyApplicationDTO.CancelResponse.builder()
+            return CancellationPlan.completed(PartyApplicationDTO.CancelResponse.builder()
                     .applicationId(application != null ? application.getId() : null)
                     .refundAmount(0)
                     .feeCharged(0)
                     .refundPolicyApplied("NO_PAYMENT")
                     .paymentStatus(null)
                     .settlementStatus(null)
-                    .build();
+                    .build());
         }
 
         if (application.getOrderId() == null || application.getOrderId().isBlank()) {
@@ -267,25 +296,34 @@ public class PaymentTransactionService {
         if (tx.getPaymentStatus() == PaymentStatus.CANCELED) {
             validator.requireCompleteTransactionMatchesApplication(tx, application);
             validator.requirePersistedProviderCancellationProof(tx);
-            return buildExistingCanceledResponse(application.getId(), tx);
+            return CancellationPlan.completed(buildExistingCanceledResponse(application.getId(), tx));
         }
 
         PaymentCancellationIntentService.CancellationIntent proposed = resolveCancellationIntent(tx, request);
-        PaymentCancellationIntentService.PreparedCancellation prepared = cancellationIntentService.prepare(
+        PaymentCancellationIntentService.PreparedCancellation prepared = persistIntent.apply(
                 tx,
                 proposed);
         tx = prepared.transaction();
         PaymentCancellationIntentService.CancellationIntent intent = prepared.intent();
         validator.requireTransactionMatchesApplication(tx, application);
-        if (entityManager != null) {
-            entityManager.clear();
-        }
         if (tx.getPaymentStatus() == PaymentStatus.CANCELED) {
             validator.requireCompleteTransactionMatchesApplication(tx, application);
             validator.requirePersistedProviderCancellationProof(tx);
-            return buildExistingCanceledResponse(application.getId(), tx);
+            return CancellationPlan.completed(buildExistingCanceledResponse(application.getId(), tx));
         }
 
+        return new CancellationPlan(application.getId(), tx, intent, null);
+    }
+
+    /** 결제사 환불을 실행한다. 저장 단계는 각자 짧은 트랜잭션을 사용한다. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PartyApplicationDTO.CancelResponse executeCancellation(CancellationPlan plan) {
+        if (plan.completed() != null) {
+            return plan.completed();
+        }
+        Long applicationId = plan.applicationId();
+        PaymentTransaction tx = plan.transaction();
+        PaymentCancellationIntentService.CancellationIntent intent = plan.intent();
         try {
             PaymentProviderCancellationVerifier.ProviderCancellation currentCancellation =
                     cancellationVerifier.resolveProviderCancellation(
@@ -296,7 +334,7 @@ public class PaymentTransactionService {
             }
             if (currentCancellation.provesAtLeast(intent.refundAmount())) {
                 return finalizeReconciledCancellation(
-                        application.getId(),
+                        applicationId,
                         tx,
                         intent,
                         currentCancellation);
@@ -316,7 +354,7 @@ public class PaymentTransactionService {
                         tx,
                         tossPaymentService.getPayment(tx.getPaymentKey()));
             }
-            return finalizeReconciledCancellation(application.getId(), tx, intent, cancellation);
+            return finalizeReconciledCancellation(applicationId, tx, intent, cancellation);
         } catch (RuntimeException e) {
             if (cancellationVerifier.isAlreadyCancelledByProvider(e)) {
                 try {
@@ -324,7 +362,7 @@ public class PaymentTransactionService {
                             cancellationVerifier.resolveProviderCancellation(
                                     tx,
                                     tossPaymentService.getPayment(tx.getPaymentKey()));
-                    return finalizeReconciledCancellation(application.getId(), tx, intent, cancellation);
+                    return finalizeReconciledCancellation(applicationId, tx, intent, cancellation);
                 } catch (RuntimeException reconciliationFailure) {
                     tx = cancellationIntentService.markRefundFailed(tx);
                     metricsService.recordRefund("failed");
@@ -431,5 +469,16 @@ public class PaymentTransactionService {
 
         return paymentTransactionRepository.findByPaymentKeyForUpdate(paymentKey)
                 .orElse(null);
+    }
+
+    public record CancellationPlan(
+            Long applicationId,
+            PaymentTransaction transaction,
+            PaymentCancellationIntentService.CancellationIntent intent,
+            PartyApplicationDTO.CancelResponse completed) {
+
+        static CancellationPlan completed(PartyApplicationDTO.CancelResponse response) {
+            return new CancellationPlan(response.getApplicationId(), null, null, response);
+        }
     }
 }

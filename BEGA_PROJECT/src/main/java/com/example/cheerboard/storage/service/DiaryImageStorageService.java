@@ -91,22 +91,13 @@ public class DiaryImageStorageService {
         });
     }
 
-    Mono<Void> deleteDiaryImagesUnchecked(List<String> storagePaths) {
-        return deleteDiaryImages(storagePaths, null, null);
-    }
-
-    @Deprecated(forRemoval = false)
-    public Mono<Void> deleteDiaryImages(List<String> storagePaths) {
-        return deleteDiaryImagesUnchecked(storagePaths);
-    }
-
-    public Mono<Void> deleteDiaryImages(List<String> storagePaths, Long ownerUserId, Long diaryId) {
-        log.info("다이어리 이미지 삭제 시작: 총 {}개", storagePaths != null ? storagePaths.size() : 0);
-
-        // 빈 리스트 체크
+    /**
+     * 사진 참조를 지워도 되는지 검사한다. 스토리지 파일은 여기서 삭제하지 않으며,
+     * 관리 대상 파일은 링크가 끊긴 뒤 정리 작업이 회수한다.
+     */
+    public void requireDeletableDiaryImages(List<String> storagePaths) {
         if (storagePaths == null || storagePaths.isEmpty()) {
-            log.debug("삭제할 파일이 없습니다.");
-            return Mono.empty();
+            return;
         }
 
         boolean hasUnverifiedObject = storagePaths.stream().filter(StringUtils::hasText)
@@ -123,10 +114,9 @@ public class DiaryImageStorageService {
                 .filter(path -> !MediaDomain.DIARY.isManagedPath(path))
                 .findAny().isPresent();
         if (hasLegacyObject || hasUnverifiedObject) {
-            return Mono.error(new com.example.common.exception.ConflictBusinessException(
-                    "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "확인이 필요한 이미지가 있어 현재 직관일지를 삭제할 수 없습니다."));
+            throw new com.example.common.exception.ConflictBusinessException(
+                    "LEGACY_DIARY_MEDIA_DELETE_UNAVAILABLE", "확인이 필요한 이미지가 있어 현재 직관일지를 삭제할 수 없습니다.");
         }
-        return Mono.empty();
     }
 
     private boolean mayBeManagedDiaryObject(String pathOrUrl) {

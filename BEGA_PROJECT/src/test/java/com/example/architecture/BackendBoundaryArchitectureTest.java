@@ -17,7 +17,6 @@ import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.transaction.annotation.Transactional;
@@ -144,26 +143,28 @@ class BackendBoundaryArchitectureTest {
     }
 
     @Test
-    void transactionalCodeMustNotCallHttpClientsDirectly() {
-        ArchCondition<JavaMethod> notCallHttpClients = new ArchCondition<>("not call HTTP clients directly") {
+    void transactionalMethodsMustNotInvokeHttpClientsDirectly() {
+        ArchCondition<JavaMethod> notCallHttpClients = new ArchCondition<>("not invoke HTTP clients directly") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
-                boolean transactional = method.isAnnotatedWith(Transactional.class)
-                        || method.getOwner().isAnnotatedWith(Transactional.class);
-                if (!transactional) {
-                    return;
-                }
                 for (JavaMethodCall call : method.getMethodCallsFromSelf()) {
-                    if (isHttpClientTarget(call.getTargetOwner().getName())) {
-                        events.add(SimpleConditionEvent.violated(method, call.getDescription()));
+                    String targetOwnerName = call.getTargetOwner().getName();
+                    if (isHttpClientTarget(targetOwnerName)) {
+                        events.add(SimpleConditionEvent.violated(
+                                method,
+                                method.getFullName() + " invokes HTTP client " + call.getDescription()));
                     }
                 }
             }
         };
 
-        methods().should(notCallHttpClients)
-                .because("Remote I/O inside a transaction holds a DB connection.")
-                .check(PRODUCTION_CLASSES);
+        ArchRule rule = methods()
+                .that().areAnnotatedWith(Transactional.class)
+                .or().areDeclaredInClassesThat().areAnnotatedWith(Transactional.class)
+                .should(notCallHttpClients)
+                .because("Keep remote HTTP I/O outside @Transactional boundaries to avoid holding DB connections.");
+
+        rule.check(PRODUCTION_CLASSES);
     }
 
     @Test
@@ -213,11 +214,11 @@ class BackendBoundaryArchitectureTest {
     }
 
     private static boolean isHttpClientTarget(String targetOwnerName) {
-        return Stream.of(
-                        "org.springframework.web.reactive.function.client.WebClient",
-                        "org.springframework.web.client.RestClient",
-                        "org.springframework.web.client.RestTemplate",
-                        "java.net.http.HttpClient")
-                .anyMatch(type -> targetOwnerName.equals(type) || targetOwnerName.startsWith(type + "$"));
+        return targetOwnerName.equals("org.springframework.web.reactive.function.client.WebClient")
+                || targetOwnerName.startsWith("org.springframework.web.reactive.function.client.WebClient$")
+                || targetOwnerName.equals("org.springframework.web.client.RestClient")
+                || targetOwnerName.startsWith("org.springframework.web.client.RestClient$")
+                || targetOwnerName.equals("org.springframework.web.client.RestTemplate")
+                || targetOwnerName.equals("java.net.http.HttpClient");
     }
 }

@@ -228,7 +228,7 @@ public class BegaDiaryService {
                 .filter(path -> !MediaDomain.DIARY.isManagedPath(path))
                 .toList();
         if (!removedUnmanagedPaths.isEmpty()) {
-            imageService.deleteDiaryImages(removedUnmanagedPaths, userId, diary.getId()).block();
+            imageService.requireDeletableDiaryImages(removedUnmanagedPaths);
         }
         mediaLinkService.resolveReadyAssets(userId, MediaDomain.DIARY, normalizedPhotoPaths);
 
@@ -270,7 +270,7 @@ public class BegaDiaryService {
         BegaDiary diary = requireOwnedDiaryForUpdate(id, userId);
 
         if (diary.getPhotoUrls() != null && !diary.getPhotoUrls().isEmpty()) {
-            imageService.deleteDiaryImages(diary.getPhotoUrls(), userId, diary.getId()).block();
+            imageService.requireDeletableDiaryImages(diary.getPhotoUrls());
         }
 
         seatViewService.deleteByDiaryId(id);

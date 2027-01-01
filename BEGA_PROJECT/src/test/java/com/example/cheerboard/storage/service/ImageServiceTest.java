@@ -360,7 +360,7 @@ class ImageServiceTest {
         lenient().when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
         lenient().when(mediaObjectKeyGuard.canReadDiaryKey("media/diary/10/shared.webp", 10L, 100L)).thenReturn(true);
         lenient().when(storageStrategy.delete("synthetic-bucket", "media/diary/10/shared.webp")).thenReturn(Mono.empty());
-        imageService.deleteDiaryImages(List.of("media/diary/10/shared.webp"), 10L, 100L).block();
+        imageService.requireDeletableDiaryImages(List.of("media/diary/10/shared.webp"));
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
 
@@ -370,7 +370,7 @@ class ImageServiceTest {
         lenient().when(storageStrategy.delete("synthetic-bucket", "diary/10/100/shared.webp")).thenReturn(Mono.empty());
 
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                .deleteDiaryImages(List.of("diary/10/100/shared.webp"), 10L, 100L).block())
+                .requireDeletableDiaryImages(List.of("diary/10/100/shared.webp")))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -379,7 +379,7 @@ class ImageServiceTest {
     void diaryDeleteHoldsLegacyPathWhenBucketConfigurationIsUnavailable() {
         when(config.getDiaryBucket()).thenReturn(null);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                .deleteDiaryImages(List.of("diary/10/100/shared.webp"), 10L, 100L).block())
+                .requireDeletableDiaryImages(List.of("diary/10/100/shared.webp")))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -388,7 +388,7 @@ class ImageServiceTest {
     void diaryDeleteHoldsUnverifiedUrlInsteadOfLosingItsOnlyReference() {
         lenient().when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                .deleteDiaryImages(List.of("https://example.invalid/diary/10/100/shared.webp"), 10L, 100L).block())
+                .requireDeletableDiaryImages(List.of("https://example.invalid/diary/10/100/shared.webp")))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -397,7 +397,7 @@ class ImageServiceTest {
     void diaryDeleteHoldsLegacyPathWhoseOwnershipCannotBeVerified() {
         when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                .deleteDiaryImages(List.of("diary/999/100/shared.webp"), 10L, 100L).block())
+                .requireDeletableDiaryImages(List.of("diary/999/100/shared.webp")))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -406,7 +406,7 @@ class ImageServiceTest {
     void diaryDeleteHoldsNonblankPathThatNormalizesToEmpty() {
         when(config.getDiaryBucket()).thenReturn("synthetic-bucket");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> imageService
-                .deleteDiaryImages(List.of("/"), 10L, 100L).block())
+                .requireDeletableDiaryImages(List.of("/")))
                 .isInstanceOf(com.example.common.exception.ConflictBusinessException.class);
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -432,8 +432,8 @@ class ImageServiceTest {
         lenient().when(mediaObjectKeyGuard.canReadDiaryKey("diary/7/123/image.webp", 7L, 123L)).thenReturn(true);
         lenient().when(storageStrategy.delete("media", "diary/7/123/image.webp")).thenReturn(Mono.empty());
 
-        imageService.deleteDiaryImages(List.of("media/diary/7/123/image.webp",
-                "/media/diary/7/123/image.webp", "diary/7/123/image.webp"), 7L, 123L).block();
+        imageService.requireDeletableDiaryImages(List.of("media/diary/7/123/image.webp",
+                "/media/diary/7/123/image.webp", "diary/7/123/image.webp"));
 
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -443,14 +443,12 @@ class ImageServiceTest {
         lenient().when(config.getDiaryBucket()).thenReturn("media");
         lenient().when(storageStrategy.delete("media", "/diary/7/123/image.webp")).thenReturn(Mono.empty());
         lenient().when(mediaObjectKeyGuard.canReadDiaryKey("/diary/7/123/image.webp", 7L, 123L)).thenReturn(true);
-        imageService.deleteDiaryImages(List.of("//diary/7/123/image.webp")).block();
-        imageService.deleteDiaryImages(List.of("//diary/7/123/image.webp"), 7L, 123L).block();
+        imageService.requireDeletableDiaryImages(List.of("//diary/7/123/image.webp"));
 
         lenient().when(config.getDiaryBucket()).thenReturn("shared");
         lenient().when(storageStrategy.delete("shared", "shared/media/diary/7/123/image.webp")).thenReturn(Mono.empty());
         lenient().when(mediaObjectKeyGuard.canReadDiaryKey("shared/media/diary/7/123/image.webp", 7L, 123L)).thenReturn(true);
-        imageService.deleteDiaryImages(List.of("shared/shared/media/diary/7/123/image.webp")).block();
-        imageService.deleteDiaryImages(List.of("shared/shared/media/diary/7/123/image.webp"), 7L, 123L).block();
+        imageService.requireDeletableDiaryImages(List.of("shared/shared/media/diary/7/123/image.webp"));
 
         verify(storageStrategy, never()).delete(anyString(), anyString());
     }
@@ -957,19 +955,13 @@ class ImageServiceTest {
                 .getMethod("uploadDiaryImages", Long.class, Long.class, List.class)
                 .isAnnotationPresent(Transactional.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(ImageService.class
-                .getDeclaredMethod("deleteDiaryImagesUnchecked", List.class)
-                .isAnnotationPresent(Transactional.class)).isFalse();
-        org.assertj.core.api.Assertions.assertThat(ImageService.class
-                .getMethod("deleteDiaryImages", List.class, Long.class, Long.class)
+                .getMethod("requireDeletableDiaryImages", List.class)
                 .isAnnotationPresent(Transactional.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
                 .getMethod("uploadDiaryImages", Long.class, Long.class, List.class, java.util.concurrent.ExecutorService.class)
                 .isAnnotationPresent(Transactional.class)).isFalse();
         org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
-                .getDeclaredMethod("deleteDiaryImagesUnchecked", List.class)
-                .isAnnotationPresent(Transactional.class)).isFalse();
-        org.assertj.core.api.Assertions.assertThat(DiaryImageStorageService.class
-                .getMethod("deleteDiaryImages", List.class, Long.class, Long.class)
+                .getMethod("requireDeletableDiaryImages", List.class)
                 .isAnnotationPresent(Transactional.class)).isFalse();
     }
 }
