@@ -431,8 +431,8 @@ class CheerConcurrencyIntegrationTest {
     }
 
     @Test
-    @DisplayName("Post deletion waits for an in-flight image upload and deletes its committed image outside a DB transaction")
-    void deletePost_waitsForConcurrentImageUploadAndCleansItsCommittedImage() throws Exception {
+    @DisplayName("게시글 삭제는 이미지 업로드를 기다리지 않고, 뒤늦은 업로드는 보상 삭제된다")
+    void deletePost_doesNotWaitForImageUploadAndUploadIsCompensated() throws Exception {
         CheerPost post = postRepo.saveAndFlush(CheerPost.builder()
                 .author(author)
                 .team(team)
@@ -451,8 +451,6 @@ class CheerConcurrencyIntegrationTest {
         CountDownLatch uploadReachedStorage = new CountDownLatch(1);
         CountDownLatch releaseUploader = new CountDownLatch(1);
         CountDownLatch deletionStarted = new CountDownLatch(1);
-        CountDownLatch storageDeleteStarted = new CountDownLatch(1);
-        AtomicBoolean storageDeleteHadTransaction = new AtomicBoolean(true);
         AtomicReference<String> uploadedStoragePath = new AtomicReference<>();
         ExecutorService executor = Executors.newFixedThreadPool(2);
 
@@ -465,11 +463,8 @@ class CheerConcurrencyIntegrationTest {
             }
             return reactor.core.publisher.Mono.just(storagePath);
         }).when(storageStrategy).uploadBytes(any(byte[].class), anyString(), anyString(), anyString());
-        doAnswer(invocation -> {
-            storageDeleteStarted.countDown();
-            storageDeleteHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
-            return reactor.core.publisher.Mono.empty();
-        }).when(storageStrategy).deleteChecked(anyString(), anyString());
+        doAnswer(invocation -> reactor.core.publisher.Mono.empty())
+                .when(storageStrategy).delete(anyString(), anyString());
 
         Future<?> upload = executor.submit(() -> {
             RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
@@ -483,7 +478,7 @@ class CheerConcurrencyIntegrationTest {
             }
         });
 
-        Future<?> deletion = null;
+        Future<?> deletion;
         try {
             assertThat(uploadReachedStorage.await(5, TimeUnit.SECONDS)).isTrue();
             deletion = executor.submit(() -> {
@@ -492,15 +487,15 @@ class CheerConcurrencyIntegrationTest {
             });
 
             assertThat(deletionStarted.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(storageDeleteStarted.await(500, TimeUnit.MILLISECONDS)).isFalse();
-            assertThat(deletion.isDone()).isFalse();
+            // 업로드가 스토리지에 머무는 동안에도 삭제는 끝나야 한다.
+            deletion.get(5, TimeUnit.SECONDS);
+            assertThat(upload.isDone()).isFalse();
 
             releaseUploader.countDown();
-            upload.get(10, TimeUnit.SECONDS);
-            deletion.get(10, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> upload.get(10, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(com.example.common.exception.NotFoundBusinessException.class);
 
-            verify(storageStrategy).deleteChecked(anyString(), org.mockito.ArgumentMatchers.eq(uploadedStoragePath.get()));
-            assertThat(storageDeleteHadTransaction).isFalse();
+            verify(storageStrategy).delete(anyString(), org.mockito.ArgumentMatchers.eq(uploadedStoragePath.get()));
             assertThat(postImageRepository.countByPostId(postId)).isZero();
             assertThat(postRepo.findById(postId)).isEmpty();
         } finally {
