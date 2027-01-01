@@ -133,7 +133,7 @@ class SharedLegacyMediaRaceIntegrationTest {
                 mock(com.example.auth.service.PublicVisibilityVerifier.class), keyGuard, mock(CheerIndividualMediaDeletion.class),
                 transactions, assets, assetLinks, guard, mock(DiaryDirectMediaUploadService.class));
         var seatService = new SeatViewService(seatViews, diaries, imageService, mock(SeatViewClassificationService.class),
-                mock(com.example.leaderboard.service.ScoringService.class), mediaLinks);
+                mock(com.example.leaderboard.service.ScoringService.class), mediaLinks, transactions);
         var boundary = mock(com.example.cheerboard.service.CheerPostTransactionBoundary.class);
         when(boundary.inWriteTransaction(any())).thenAnswer(invocation -> {
             java.util.function.Supplier<?> operation = invocation.getArgument(0);
