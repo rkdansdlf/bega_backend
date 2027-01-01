@@ -58,6 +58,9 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class CheerPostServiceTest {
 
+    private static final com.example.common.service.AIModerationService.ModerationResult ALLOW =
+            com.example.common.service.AIModerationService.ModerationResult.allow();
+
         @InjectMocks
         private CheerPostService postService;
 
@@ -85,8 +88,6 @@ class CheerPostServiceTest {
         @Mock
         private PermissionValidator permissionValidator;
 
-        @Mock
-        private com.example.common.service.AIModerationService moderationService;
 
         @Mock
         private PostDtoMapper postDtoMapper;
@@ -635,7 +636,7 @@ class CheerPostServiceTest {
 
                 RepostNotAllowedException ex = assertThrows(
                                 RepostNotAllowedException.class,
-                                () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me));
+                                () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me, ALLOW));
                 assertThat(ex.getErrorCode()).isEqualTo(REPOST_QUOTE_NOT_ALLOWED_CODE);
                 verify(postRepo, never()).save(any(CheerPost.class));
         }
@@ -657,7 +658,7 @@ class CheerPostServiceTest {
 
                 RepostSelfNotAllowedException ex = assertThrows(
                                 RepostSelfNotAllowedException.class,
-                                () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me));
+                                () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me, ALLOW));
                 assertThat(ex.getErrorCode()).isEqualTo(REPOST_SELF_NOT_ALLOWED_CODE);
                 verify(postRepo, never()).save(any(CheerPost.class));
         }
@@ -681,7 +682,7 @@ class CheerPostServiceTest {
 
             RepostNotAllowedException ex = assertThrows(
                             RepostNotAllowedException.class,
-                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me));
+                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me, ALLOW));
             assertThat(ex.getErrorCode()).isEqualTo(REPOST_NOT_ALLOWED_PRIVATE_CODE);
             verify(postRepo, never()).save(any(CheerPost.class));
     }
@@ -705,7 +706,7 @@ class CheerPostServiceTest {
 
             RepostNotAllowedException ex = assertThrows(
                             RepostNotAllowedException.class,
-                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me));
+                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me, ALLOW));
             assertThat(ex.getErrorCode()).isEqualTo(REPOST_NOT_ALLOWED_BLOCKED_CODE);
             verify(postRepo, never()).save(any(CheerPost.class));
     }
@@ -721,7 +722,7 @@ class CheerPostServiceTest {
 
             RepostTargetNotFoundException ex = assertThrows(
                             RepostTargetNotFoundException.class,
-                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me));
+                            () -> postService.createQuoteRepost(postId, new QuoteRepostReq("인용 내용"), me, ALLOW));
             assertThat(ex.getErrorCode()).isEqualTo(REPOST_TARGET_NOT_FOUND_CODE);
             verify(postRepo, never()).save(any(CheerPost.class));
     }
@@ -1020,8 +1021,6 @@ class CheerPostServiceTest {
                 mockWriteEnabledAuthor(me);
                 when(teamRepo.findById("LG")).thenReturn(Optional.of(team));
                 doNothing().when(permissionValidator).validateTeamAccess(any(), any(), any());
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 when(linkedPostService.validateCreate(eq(PostType.NORMAL), eq(req), eq(me)))
                                 .thenReturn(new CheerLinkedPostService.ValidatedTarget(PostType.NORMAL, null, null));
 
@@ -1035,7 +1034,7 @@ class CheerPostServiceTest {
                 when(postRepo.saveAndFlush(any(CheerPost.class))).thenReturn(savedPost);
 
                 // When
-                CheerPostCreationOutcome outcome = postService.createPost(req, me);
+                CheerPostCreationOutcome outcome = postService.createPost(req, me, ALLOW);
 
                 // Then
                 assertThat(outcome.created()).isTrue();
@@ -1067,12 +1066,10 @@ class CheerPostServiceTest {
                                 null);
 
                 mockWriteEnabledAuthor(me);
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
 
                 IllegalArgumentException exception = assertThrows(
                                 IllegalArgumentException.class,
-                                () -> postService.createPost(req, me));
+                                () -> postService.createPost(req, me, ALLOW));
 
                 assertThat(exception).hasMessageContaining("http/https");
                 verify(postRepo, never()).saveAndFlush(any(CheerPost.class));
@@ -1101,13 +1098,11 @@ class CheerPostServiceTest {
                 mockWriteEnabledAuthor(me);
                 when(teamRepo.findById("LG")).thenReturn(Optional.of(team));
                 doNothing().when(permissionValidator).validateTeamAccess(any(), any(), any());
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 when(linkedPostService.validateCreate(eq(PostType.NORMAL), eq(req), eq(me)))
                                 .thenReturn(new CheerLinkedPostService.ValidatedTarget(PostType.NORMAL, null, null));
                 when(postRepo.saveAndFlush(any(CheerPost.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-                postService.createPost(req, me);
+                postService.createPost(req, me, ALLOW);
 
                 org.mockito.ArgumentCaptor<CheerPost> postCaptor = org.mockito.ArgumentCaptor.forClass(CheerPost.class);
                 verify(postRepo).saveAndFlush(postCaptor.capture());
@@ -1138,8 +1133,6 @@ class CheerPostServiceTest {
                 mockWriteEnabledAuthor(me);
                 when(teamRepo.findById("LG")).thenReturn(Optional.of(team));
                 doNothing().when(permissionValidator).validateTeamAccess(any(), any(), any());
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 when(linkedPostService.validateCreate(eq(PostType.NORMAL), eq(req), eq(me)))
                                 .thenReturn(new CheerLinkedPostService.ValidatedTarget(PostType.NORMAL, null, null));
                 when(postRepo.countByAuthor_IdAndSourceUrlAndCreatedAtAfter(eq(userId), eq(sourceUrl), any()))
@@ -1151,7 +1144,7 @@ class CheerPostServiceTest {
                 appender.start();
                 logger.addAppender(appender);
                 try {
-                        postService.createPost(req, me);
+                        postService.createPost(req, me, ALLOW);
 
                         assertThat(appender.list)
                                         .extracting(ILoggingEvent::getFormattedMessage)
@@ -1182,8 +1175,6 @@ class CheerPostServiceTest {
 
                 mockWriteEnabledAuthor(owner);
                 when(teamRepo.findById("LG")).thenReturn(Optional.of(team));
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 when(linkedPostService.validateCreate(PostType.CHECKIN, req, owner)).thenReturn(target);
                 when(linkedPostService.findActivePost(target)).thenReturn(Optional.empty());
                 when(postRepo.saveAndFlush(any(CheerPost.class))).thenAnswer(invocation -> {
@@ -1192,7 +1183,7 @@ class CheerPostServiceTest {
                         return post;
                 });
 
-                CheerPostCreationOutcome outcome = postService.createPost(req, owner);
+                CheerPostCreationOutcome outcome = postService.createPost(req, owner, ALLOW);
 
                 assertThat(outcome.created()).isTrue();
                 assertThat(outcome.post().getDiaryId()).isEqualTo(diaryId);
@@ -1218,7 +1209,7 @@ class CheerPostServiceTest {
                 when(linkedPostService.validateCreate(PostType.RECRUITMENT, req, owner)).thenReturn(target);
                 when(linkedPostService.findActivePost(target)).thenReturn(Optional.of(existing));
 
-                CheerPostCreationOutcome outcome = postService.createPost(req, owner);
+                CheerPostCreationOutcome outcome = postService.createPost(req, owner, ALLOW);
 
                 assertThat(outcome.created()).isFalse();
                 assertThat(outcome.post()).isSameAs(existing);
@@ -1232,7 +1223,7 @@ class CheerPostServiceTest {
                 CreatePostReq req = new CreatePostReq("LG", "content", null, "CHEER");
                 mockWriteEnabledAuthor(owner);
 
-                assertThatThrownBy(() -> postService.createPost(req, owner))
+                assertThatThrownBy(() -> postService.createPost(req, owner, ALLOW))
                                 .isInstanceOf(BadRequestBusinessException.class)
                                 .satisfies(error -> assertThat(((BadRequestBusinessException) error).getCode())
                                                 .isEqualTo("INVALID_LINKED_POST_REQUEST"));
@@ -1247,19 +1238,19 @@ class CheerPostServiceTest {
                 CreatePostReq blank = new CreatePostReq("LG", "content", null, "   ");
                 mockWriteEnabledAuthor(member);
                 when(linkedPostService.validateCreate(PostType.NORMAL, blank, member)).thenThrow(marker);
-                assertThatThrownBy(() -> postService.createPost(blank, member)).isSameAs(marker);
+                assertThatThrownBy(() -> postService.createPost(blank, member, ALLOW)).isSameAs(marker);
 
                 reset(linkedPostService, userRepo, entityManager);
                 UserEntity admin = UserEntity.builder().id(101L).name("Admin").role("ROLE_ADMIN").build();
                 CreatePostReq notice = new CreatePostReq("LG", "content", null, "NOTICE");
                 mockWriteEnabledAuthor(admin);
                 when(linkedPostService.validateCreate(PostType.NOTICE, notice, admin)).thenThrow(marker);
-                assertThatThrownBy(() -> postService.createPost(notice, admin)).isSameAs(marker);
+                assertThatThrownBy(() -> postService.createPost(notice, admin, ALLOW)).isSameAs(marker);
 
                 reset(linkedPostService, userRepo, entityManager);
                 mockWriteEnabledAuthor(member);
                 when(linkedPostService.validateCreate(PostType.NORMAL, notice, member)).thenThrow(marker);
-                assertThatThrownBy(() -> postService.createPost(notice, member)).isSameAs(marker);
+                assertThatThrownBy(() -> postService.createPost(notice, member, ALLOW)).isSameAs(marker);
         }
 
         @Test
@@ -1273,12 +1264,10 @@ class CheerPostServiceTest {
                                 new CheerLinkedPostService.ValidatedTarget(PostType.NORMAL, null, null);
                 mockWriteEnabledAuthor(owner);
                 when(linkedPostService.validateCreate(PostType.NORMAL, req, owner)).thenReturn(target);
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 when(teamRepo.findById("LG")).thenReturn(Optional.of(team));
                 when(postRepo.saveAndFlush(any())).thenThrow(conflict);
 
-                assertThatThrownBy(() -> postService.createPost(req, owner)).isSameAs(conflict);
+                assertThatThrownBy(() -> postService.createPost(req, owner, ALLOW)).isSameAs(conflict);
                 verify(postRepo, never()).findFirstByDiaryIdAndDeletedFalse(anyLong());
                 verify(postRepo, never()).findFirstByPartyIdAndDeletedFalse(anyLong());
         }
@@ -1302,10 +1291,9 @@ class CheerPostServiceTest {
 
                 IllegalArgumentException exception = assertThrows(
                                 IllegalArgumentException.class,
-                                () -> postService.updatePostEntity(postId, req, me));
+                                () -> postService.updatePostEntity(postId, req, me, ALLOW));
 
                 assertThat(exception).hasMessageContaining("내용은 필수입니다.");
-                verify(moderationService, never()).checkContent(any());
         }
 
         @Test
@@ -1324,13 +1312,11 @@ class CheerPostServiceTest {
 
                 when(postRepo.findByIdForWrite(postId)).thenReturn(Optional.of(existing));
                 doNothing().when(permissionValidator).validateOwnerOrAdmin(any(), any(), any());
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
 
                 mockWriteEnabledAuthor(me); // updatePostEntity calls resolveWriteAuthor
 
                 // When
-                CheerPost updated = postService.updatePostEntity(postId, req, me);
+                CheerPost updated = postService.updatePostEntity(postId, req, me, ALLOW);
 
                 // Then
                 assertThat(updated.getContent()).isEqualTo("New Content");
@@ -1350,11 +1336,9 @@ class CheerPostServiceTest {
                                 "New Content", List.of(), null, null, null, null, null, null, null, null);
 
                 when(postRepo.findByIdForWrite(postId)).thenReturn(Optional.of(existing));
-                when(moderationService.checkContent(any()))
-                                .thenReturn(com.example.common.service.AIModerationService.ModerationResult.allow());
                 mockWriteEnabledAuthor(me);
 
-                postService.updatePostEntity(postId, req, me);
+                postService.updatePostEntity(postId, req, me, ALLOW);
 
                 org.mockito.InOrder writeOrder = inOrder(postRepo, postImageRepository);
                 writeOrder.verify(postRepo).findByIdForWrite(postId);

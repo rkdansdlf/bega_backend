@@ -18,6 +18,7 @@ import com.example.notification.service.NotificationService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.Hibernate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -55,7 +56,6 @@ public class CheerPostRepostService {
     private final UserRepository userRepo;
     private final NotificationService notificationService;
     private final BlockService blockService;
-    private final AIModerationService moderationService;
     private final EntityManager entityManager;
     private final CheerPostTransactionBoundary transactionBoundary;
     private final CheerPostDeletionService deletionService;
@@ -126,11 +126,11 @@ public class CheerPostRepostService {
 
     @Transactional
     public CheerPost createQuoteRepost(Long originalPostId, QuoteRepostReq req, UserEntity me,
+            AIModerationService.ModerationResult modResult,
             Function<String, String> contentSanitizer, Consumer<CheerPost> hotScoreUpdater) {
         UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
         CheerPost original = resolveRepostActionTarget(author, originalPostId, true);
 
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
         if (!modResult.isAllowed()) {
             log.warn("Post moderation blocked on quote repost. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
@@ -148,6 +148,9 @@ public class CheerPostRepostService {
                     .postType(PostType.NORMAL)
                     .build();
             postRepo.save(Objects.requireNonNull(quoteRepost));
+            // incrementRepostCount clears the persistence context; the response still reads these.
+            Hibernate.initialize(original.getAuthor());
+            Hibernate.initialize(original.getTeam());
             postRepo.incrementRepostCount(original.getId());
             int updatedRepostCount = readRepostCount(original.getId());
             original.setRepostCount(updatedRepostCount);

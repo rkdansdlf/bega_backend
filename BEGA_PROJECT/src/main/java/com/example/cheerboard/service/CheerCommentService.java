@@ -58,7 +58,6 @@ public class CheerCommentService {
     private final BlockService blockService;
     private final PublicVisibilityVerifier publicVisibilityVerifier;
     private final PermissionValidator permissionValidator;
-    private final AIModerationService moderationService;
     private final CommentDtoMapper commentDtoMapper;
     private final EntityManager entityManager;
     private final StringRedisTemplate stringRedisTemplate;
@@ -111,7 +110,8 @@ public class CheerCommentService {
     }
 
     @Transactional
-    public CommentRes addComment(Long postId, CreateCommentReq req, UserEntity me) {
+    public CommentRes addComment(
+            Long postId, CreateCommentReq req, UserEntity me, AIModerationService.ModerationResult modResult) {
         UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
         CheerPost post = postService.findPostById(postId);
         CheerPost targetPost = CheerRepostTargetResolver.resolveActionTargetPost(post);
@@ -121,7 +121,6 @@ public class CheerCommentService {
 
         permissionValidator.validateTeamAccess(author, targetPost.getTeamId(), "댓글 작성");
 
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
         if (!modResult.isAllowed()) {
             log.warn("Comment moderation blocked. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
@@ -171,7 +170,8 @@ public class CheerCommentService {
     }
 
     @Transactional
-    public CommentRes addReply(Long postId, Long parentCommentId, CreateCommentReq req, UserEntity me) {
+    public CommentRes addReply(Long postId, Long parentCommentId, CreateCommentReq req, UserEntity me,
+            AIModerationService.ModerationResult modResult) {
         UserEntity author = CheerAuthorWriteGuard.resolveWriteAuthor(me, userRepo, entityManager);
         CheerPost post = postService.findPostById(postId);
         CheerPost targetPost = CheerRepostTargetResolver.resolveActionTargetPost(post);
@@ -187,7 +187,6 @@ public class CheerCommentService {
 
         permissionValidator.validateTeamAccess(author, targetPost.getTeamId(), "대댓글 작성");
 
-        AIModerationService.ModerationResult modResult = moderationService.checkContent(req.content());
         if (!modResult.isAllowed()) {
             log.warn("Reply moderation blocked. source={}, riskLevel={}, category={}, reason={}",
                     modResult.decisionSource(), modResult.riskLevel(), modResult.category(), modResult.reason());
