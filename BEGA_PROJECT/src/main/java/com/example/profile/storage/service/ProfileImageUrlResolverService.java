@@ -40,6 +40,7 @@ public class ProfileImageUrlResolverService {
     private final CacheManager cacheManager;
     private final MediaObjectKeyGuard mediaObjectKeyGuard;
     private final ProfileImagePathService profileImagePathService;
+    private final ProfileThumbnailPresence thumbnailPresence;
 
     String getProfileImageUrlUnchecked(String pathOrUrl) {
         if (pathOrUrl == null || pathOrUrl.isEmpty()) {
@@ -202,13 +203,7 @@ public class ProfileImageUrlResolverService {
             return false;
         }
 
-        try {
-            Boolean exists = storageStrategy.exists(config.getProfileBucket(), storagePath).block();
-            return exists != null && exists;
-        } catch (Exception e) {
-            log.warn("프로필 썸네일 존재 여부 확인 실패: path={}, error={}", storagePath, e.getMessage());
-            return false;
-        }
+        return thumbnailPresence.isKnownPresent(config.getProfileBucket(), storagePath);
     }
 
     private String resolveProfilePathToUrl(String rawPath) {

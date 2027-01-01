@@ -101,7 +101,8 @@ public class ProfileImageService {
                         config,
                         cacheManager,
                         mediaObjectKeyGuard,
-                        resolvedPathService);
+                        resolvedPathService,
+                        new ProfileThumbnailPresence(storageStrategy, Runnable::run));
     }
 
     /**
