@@ -161,6 +161,8 @@ class BackendBoundaryArchitectureTest {
         ArchRule rule = methods()
                 .that().areAnnotatedWith(Transactional.class)
                 .or().areDeclaredInClassesThat().areAnnotatedWith(Transactional.class)
+                .or().areAnnotatedWith(jakarta.transaction.Transactional.class)
+                .or().areDeclaredInClassesThat().areAnnotatedWith(jakarta.transaction.Transactional.class)
                 .should(notCallHttpClients)
                 .because("Keep remote HTTP I/O outside @Transactional boundaries to avoid holding DB connections.");
 
