@@ -2,7 +2,6 @@ package com.example.cheerboard.service;
 
 import com.example.cheerboard.domain.CheerPost;
 import com.example.cheerboard.domain.PostType;
-import com.example.cheerboard.dto.EmbeddedPostDto;
 import com.example.cheerboard.dto.LinkedContentRes;
 import com.example.cheerboard.dto.PostChangesResponse;
 import com.example.cheerboard.dto.PostLightweightSummaryRes;
@@ -38,14 +37,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -69,11 +61,12 @@ public class CheerFeedService {
     private final UserService userService;
     private final PermissionValidator permissionValidator;
     private final PostDtoMapper postDtoMapper;
-    private final ProfileImageService profileImageService;
     private final com.example.cheerboard.repo.CheerBookmarkRepo bookmarkRepo;
     private final CheerMonitoringMetricsService metricsService;
     private final CheerLinkedPostService linkedPostService;
     private final CheerHotPostService cheerHotPostService;
+    private final CheerFeedEnrichmentBulkhead enrichmentBulkhead;
+    private final CheerFeedFallbackMapper fallbackMapper;
 
     public CheerFeedService(
             CheerPostRepo postRepo,
@@ -139,18 +132,20 @@ public class CheerFeedService {
         this.userService = userService;
         this.permissionValidator = permissionValidator;
         this.postDtoMapper = postDtoMapper;
-        this.profileImageService = profileImageService;
         this.bookmarkRepo = bookmarkRepo;
         this.metricsService = metricsService;
         this.linkedPostService = linkedPostService;
         this.cheerHotPostService = cheerHotPostService != null
                 ? cheerHotPostService
                 : new CheerHotPostService(postRepo, redisPostService, popularFeedScoringService, followService);
+        this.enrichmentBulkhead = new CheerFeedEnrichmentBulkhead(
+                metricsService,
+                DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY,
+                () -> feedEnrichmentMaxConcurrency,
+                () -> feedEnrichmentPermitWaitTimeoutMs,
+                () -> feedEnrichmentTaskTimeoutMs);
+        this.fallbackMapper = new CheerFeedFallbackMapper(profileImageService, permissionValidator);
     }
-
-    private ExecutorService feedEnrichmentExecutor = Executors.newVirtualThreadPerTaskExecutor();
-    private volatile Semaphore feedEnrichmentBulkhead = new Semaphore(DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY);
-    private volatile int feedEnrichmentBulkheadPermits = DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY;
 
     @Value("${app.cheer.feed.enrichment.max-concurrency:32}")
     private int feedEnrichmentMaxConcurrency = DEFAULT_FEED_ENRICHMENT_MAX_CONCURRENCY;
@@ -174,7 +169,7 @@ public class CheerFeedService {
 
     @PreDestroy
     private void shutdownExecutor() {
-        feedEnrichmentExecutor.shutdownNow();
+        enrichmentBulkhead.shutdown();
     }
 
     /**
@@ -182,7 +177,19 @@ public class CheerFeedService {
      * Direct executor는 호출 스레드에서 작업을 실행하므로 비동기 타임아웃 동작을 재현하지 않는다.
      */
     public void setFeedEnrichmentExecutorForTest(ExecutorService executor) {
-        this.feedEnrichmentExecutor = executor;
+        enrichmentBulkhead.setExecutor(executor);
+    }
+
+    private <T> CompletableFuture<T> supplyEnrichmentAsync(Supplier<T> supplier, T fallback) {
+        return enrichmentBulkhead.supplyAsync(supplier, fallback);
+    }
+
+    private double activeFeedEnrichmentBulkheadPermits() {
+        return enrichmentBulkhead.activePermits();
+    }
+
+    private double feedEnrichmentBulkheadLimit() {
+        return enrichmentBulkhead.limit();
     }
 
     // We need to resolve Normalized Team ID, so call utility directly or via helper
@@ -281,14 +288,14 @@ public class CheerFeedService {
             List<Long> postIds = !visiblePosts.isEmpty()
                     ? visiblePosts.stream().map(CheerPost::getId).toList()
                     : Collections.emptyList();
-            List<UserEntity> feedProfileAuthors = feedProfileAuthors(visiblePosts);
+            List<UserEntity> feedProfileAuthors = fallbackMapper.feedProfileAuthors(visiblePosts);
 
             CompletableFuture<Map<Long, List<String>>> imageFuture = postIds.isEmpty()
                     ? CompletableFuture.completedFuture(Collections.emptyMap())
                     : supplyEnrichmentAsync(() -> getPostImageUrls(postIds), Collections.emptyMap());
             CompletableFuture<Map<Long, String>> feedProfileImageFuture = feedProfileAuthors.isEmpty()
                     ? CompletableFuture.completedFuture(Collections.emptyMap())
-                    : supplyEnrichmentAsync(() -> resolveFeedProfileImageUrls(feedProfileAuthors), Collections.emptyMap());
+                    : supplyEnrichmentAsync(() -> fallbackMapper.resolveProfileImageUrls(feedProfileAuthors), Collections.emptyMap());
             CompletableFuture.allOf(imageFuture, feedProfileImageFuture).join();
 
             Map<Long, List<String>> imageUrlsByPostId = imageFuture.join();
@@ -332,21 +339,11 @@ public class CheerFeedService {
         }
     }
 
-    private com.example.cheerboard.dto.PostLightweightSummaryRes buildFallbackPostLightweightSummary(
+    private PostLightweightSummaryRes buildFallbackPostLightweightSummary(
             CheerPost post,
             Map<Long, String> feedProfileImageUrls,
             Map<Long, LinkedContentRes> linkedContentByPostId) {
-        return com.example.cheerboard.dto.PostLightweightSummaryRes.of(
-                post.getId(),
-                post.getContent(),
-                null,
-                post.getLikeCount(),
-                post.getCommentCount(),
-                post.getCreatedAt(),
-                resolveDisplayName(post.getAuthor()),
-                resolveAuthorProfileImageUrl(post.getAuthor(), feedProfileImageUrls),
-                post.getPostType().name(),
-                linkedContentByPostId.get(post.getId()));
+        return fallbackMapper.lightweightSummary(post, feedProfileImageUrls, linkedContentByPostId);
     }
 
     @Transactional(readOnly = true)
@@ -538,7 +535,7 @@ public class CheerFeedService {
 
         List<Long> postIds = mappedPosts.stream().map(CheerPost::getId).toList();
         List<Long> repostOriginalIds = repostOriginalIds(mappedPosts);
-        List<UserEntity> feedProfileAuthors = feedProfileAuthors(mappedPosts);
+        List<UserEntity> feedProfileAuthors = fallbackMapper.feedProfileAuthors(mappedPosts);
         Map<Long, LinkedContentRes> linkedContentByPostId = resolveLinkedContent(mappedPosts);
 
         // enrichment 병렬 실행. 인스턴스 전체 동시성은 bulkhead로 제한해 Redis/DB fan-out을 완화한다.
@@ -562,7 +559,7 @@ public class CheerFeedService {
                 : CompletableFuture.completedFuture(Collections.emptySet());
         CompletableFuture<Map<Long, String>> feedProfileImageFuture = feedProfileAuthors.isEmpty()
                 ? CompletableFuture.completedFuture(Collections.emptyMap())
-                : supplyEnrichmentAsync(() -> resolveFeedProfileImageUrls(feedProfileAuthors), Collections.emptyMap());
+                : supplyEnrichmentAsync(() -> fallbackMapper.resolveProfileImageUrls(feedProfileAuthors), Collections.emptyMap());
 
         CompletableFuture.allOf(
                 imageFuture, repostImageFuture, viewCountFuture,
@@ -592,7 +589,7 @@ public class CheerFeedService {
                     } catch (Exception e) {
                         log.warn("Cheer feed summary enrichment failed for postId={}, fallback to minimal response",
                                 post.getId(), e);
-                        return buildFallbackPostSummary(post, me,
+                        return fallbackMapper.summary(post, me,
                                 likedPostIds.contains(post.getId()),
                                 bookmarkedPostIds.contains(post.getId()),
                                 repostedPostIds.contains(post.getId()),
@@ -627,141 +624,6 @@ public class CheerFeedService {
         return post.getPostType() == PostType.CHECKIN || post.getPostType() == PostType.RECRUITMENT;
     }
 
-    private <T> CompletableFuture<T> supplyEnrichmentAsync(Supplier<T> supplier, T fallback) {
-        CompletableFuture<T> taskResult = new CompletableFuture<>();
-        Future<?> submittedTask = submitEnrichmentTask(taskResult, supplier);
-        CompletableFuture<T> timedResult = taskResult.orTimeout(
-                normalizedFeedEnrichmentTaskTimeoutMs(),
-                TimeUnit.MILLISECONDS);
-
-        timedResult.whenComplete((value, exception) -> {
-            if (submittedTask != null
-                    && exception != null
-                    && unwrapAsyncException(exception) instanceof TimeoutException) {
-                submittedTask.cancel(true);
-            }
-        });
-
-        return timedResult.handle((value, exception) -> {
-            if (exception == null) {
-                metricsService.recordFeedEnrichment("success");
-                return value;
-            }
-
-            Throwable cause = unwrapAsyncException(exception);
-            String result = cause instanceof TimeoutException
-                    ? "timeout"
-                    : cause instanceof FeedEnrichmentBusyException ? "busy" : "failure";
-            metricsService.recordFeedEnrichment(result);
-            log.debug("Cheer feed enrichment returned fallback: {}", cause.toString());
-            if (cause instanceof FeedEnrichmentDegradedException degradedException) {
-                return degradedException.fallbackValue();
-            }
-            return fallback;
-        });
-    }
-
-    private <T> Future<?> submitEnrichmentTask(CompletableFuture<T> taskResult, Supplier<T> supplier) {
-        try {
-            return feedEnrichmentExecutor.submit(() -> {
-                try {
-                    taskResult.complete(runWithEnrichmentPermit(supplier));
-                } catch (Throwable exception) {
-                    taskResult.completeExceptionally(exception);
-                }
-            });
-        } catch (RejectedExecutionException exception) {
-            taskResult.completeExceptionally(new FeedEnrichmentBusyException("Cheer feed enrichment executor is busy"));
-            return null;
-        }
-    }
-
-    private <T> T runWithEnrichmentPermit(Supplier<T> supplier) {
-        Semaphore bulkhead = currentFeedEnrichmentBulkhead();
-        boolean acquired = false;
-        try {
-            acquired = bulkhead.tryAcquire(
-                    normalizedFeedEnrichmentPermitWaitTimeoutMs(),
-                    TimeUnit.MILLISECONDS);
-            if (!acquired) {
-                throw new FeedEnrichmentBusyException("Cheer feed enrichment bulkhead is busy");
-            }
-            return supplier.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while waiting for cheer feed enrichment permit", e);
-        } finally {
-            if (acquired) {
-                bulkhead.release();
-            }
-        }
-    }
-
-    private Throwable unwrapAsyncException(Throwable exception) {
-        Throwable current = exception;
-        while (current instanceof CompletionException && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
-    }
-
-    private static final class FeedEnrichmentBusyException extends RuntimeException {
-        private FeedEnrichmentBusyException(String message) {
-            super(message);
-        }
-    }
-
-    private static final class FeedEnrichmentDegradedException extends RuntimeException {
-        private final Object fallbackValue;
-
-        private FeedEnrichmentDegradedException(Object fallbackValue, Throwable cause) {
-            super("Cheer feed enrichment completed with a degraded fallback", cause);
-            this.fallbackValue = fallbackValue;
-        }
-
-        @SuppressWarnings("unchecked")
-        private <T> T fallbackValue() {
-            return (T) fallbackValue;
-        }
-    }
-
-    private Semaphore currentFeedEnrichmentBulkhead() {
-        int permits = normalizedFeedEnrichmentMaxConcurrency();
-        Semaphore localBulkhead = feedEnrichmentBulkhead;
-        if (feedEnrichmentBulkheadPermits == permits) {
-            return localBulkhead;
-        }
-
-        synchronized (this) {
-            if (feedEnrichmentBulkheadPermits != permits) {
-                feedEnrichmentBulkhead = new Semaphore(permits);
-                feedEnrichmentBulkheadPermits = permits;
-            }
-            return feedEnrichmentBulkhead;
-        }
-    }
-
-    private int normalizedFeedEnrichmentMaxConcurrency() {
-        return Math.max(1, feedEnrichmentMaxConcurrency);
-    }
-
-    private long normalizedFeedEnrichmentPermitWaitTimeoutMs() {
-        return Math.max(1L, feedEnrichmentPermitWaitTimeoutMs);
-    }
-
-    private long normalizedFeedEnrichmentTaskTimeoutMs() {
-        return Math.max(1L, feedEnrichmentTaskTimeoutMs);
-    }
-
-    private double activeFeedEnrichmentBulkheadPermits() {
-        Semaphore bulkhead = currentFeedEnrichmentBulkhead();
-        return Math.max(0, normalizedFeedEnrichmentMaxConcurrency() - bulkhead.availablePermits());
-    }
-
-    private double feedEnrichmentBulkheadLimit() {
-        return normalizedFeedEnrichmentMaxConcurrency();
-    }
-
     private List<CheerPost> filterVisiblePosts(List<CheerPost> posts, UserEntity me) {
         if (posts == null || posts.isEmpty()) {
             return Collections.emptyList();
@@ -787,221 +649,6 @@ public class CheerFeedService {
                     return true;
                 })
                 .toList();
-    }
-
-    private PostSummaryRes buildFallbackPostSummary(
-            CheerPost post,
-            UserEntity me,
-            boolean likedByMe,
-            boolean bookmarkedByMe,
-            boolean repostedByMe,
-            int bookmarkCount,
-            Map<Long, String> feedProfileImageUrls,
-            Map<Long, LinkedContentRes> linkedContentByPostId) {
-        boolean isOwner = me != null && permissionValidator.isOwnerOrAdmin(me, post.getAuthor());
-        CheerPost original = post.isRepost() ? post.getRepostOf() : null;
-        EmbeddedPostDto originalPost = original != null
-                ? buildFallbackEmbeddedPost(original, feedProfileImageUrls, linkedContentByPostId)
-                : null;
-        return new PostSummaryRes(
-                post.getId(),
-                post.getTeamId(),
-                resolveTeamName(post.getTeam()),
-                resolveTeamShortName(post.getTeam()),
-                resolveTeamColor(post.getTeam()),
-                post.getContent(),
-                resolveDisplayName(post.getAuthor()),
-                resolveAuthorHandle(post.getAuthor()),
-                resolveAuthorProfileImageUrl(post.getAuthor(), feedProfileImageUrls),
-                resolveAuthorTeamId(post.getAuthor()),
-                post.getCreatedAt(),
-                post.getCommentCount(),
-                post.getLikeCount(),
-                bookmarkCount,
-                likedByMe,
-                safeInt(post.getViews()),
-                false,
-                bookmarkedByMe,
-                isOwner,
-                post.getRepostCount(),
-                repostedByMe,
-                resolvePostTypeName(post),
-                Collections.emptyList(),
-                original != null ? original.getId() : null,
-                post.getRepostType() != null ? post.getRepostType().name() : null,
-                originalPost,
-                post.isRepost() && original == null,
-                null,
-                null,
-                linkedContentByPostId.get(post.getId()));
-    }
-
-    private EmbeddedPostDto buildFallbackEmbeddedPost(
-            CheerPost original,
-            Map<Long, String> feedProfileImageUrls,
-            Map<Long, LinkedContentRes> linkedContentByPostId) {
-        return EmbeddedPostDto.of(
-                original.getId(),
-                original.getTeamId(),
-                resolveTeamColor(original.getTeam()),
-                original.getContent(),
-                resolveDisplayName(original.getAuthor()),
-                resolveAuthorHandle(original.getAuthor()),
-                resolveAuthorProfileImageUrl(original.getAuthor(), feedProfileImageUrls),
-                original.getCreatedAt(),
-                Collections.emptyList(),
-                original.getLikeCount(),
-                original.getCommentCount(),
-                original.getRepostCount(),
-                resolvePostTypeName(original),
-                linkedContentByPostId.get(original.getId()));
-    }
-
-    private int safeInt(Integer value) {
-        return value == null ? 0 : value;
-    }
-
-    private String resolveTeamName(com.example.kbo.entity.TeamEntity team) {
-        return team != null ? team.getTeamName() : null;
-    }
-
-    private String resolveTeamShortName(com.example.kbo.entity.TeamEntity team) {
-        return team != null ? team.getTeamShortName() : null;
-    }
-
-    private String resolveTeamColor(com.example.kbo.entity.TeamEntity team) {
-        return team != null ? team.getColor() : null;
-    }
-
-    private String resolveDisplayName(com.example.auth.entity.UserEntity author) {
-        if (author == null) {
-            return "사용자";
-        }
-        if (author.getName() != null && !author.getName().isBlank()) {
-            return author.getName();
-        }
-        if (author.getHandle() != null && !author.getHandle().isBlank()) {
-            return author.getHandle();
-        }
-        return "사용자";
-    }
-
-    private String resolveAuthorProfileImageUrl(com.example.auth.entity.UserEntity author) {
-        if (author == null) {
-            return null;
-        }
-        try {
-            return resolveAuthorProfileImageUrlOrThrow(author);
-        } catch (Exception e) {
-            log.warn("Cheer feed profile image URL 정규화 실패: userId={}, error={}", author.getId(), e.getMessage());
-        }
-        return rawProfileImageFallback(author.getProfileImageUrl());
-    }
-
-    private String resolveAuthorProfileImageUrlOrThrow(UserEntity author) {
-        String rawValue = author.getProfileImageUrl();
-        String resolved = profileImageService.getProfileImageUrlForCheerFeed(
-                author.getId(),
-                rawValue,
-                author.getProfileFeedImageUrl());
-        if (resolved != null && !resolved.isBlank()) {
-            return resolved;
-        }
-        return rawProfileImageFallback(rawValue);
-    }
-
-    private String rawProfileImageFallback(String rawValue) {
-        if (rawValue != null && !rawValue.isBlank()) {
-            if (rawValue.startsWith("http://") || rawValue.startsWith("https://") || rawValue.startsWith("/")) {
-                return rawValue;
-            }
-        }
-        return null;
-    }
-
-    private String resolveAuthorProfileImageUrl(UserEntity author, Map<Long, String> preloadedUrls) {
-        if (author == null) {
-            return null;
-        }
-        if (preloadedUrls != null && preloadedUrls.containsKey(author.getId())) {
-            return preloadedUrls.get(author.getId());
-        }
-        return resolveAuthorProfileImageUrl(author);
-    }
-
-    private List<UserEntity> feedProfileAuthors(List<CheerPost> posts) {
-        if (posts == null || posts.isEmpty()) {
-            return Collections.emptyList();
-        }
-        java.util.LinkedHashMap<Long, UserEntity> authorsById = new java.util.LinkedHashMap<>();
-        for (CheerPost post : posts) {
-            if (post == null) {
-                continue;
-            }
-            addAuthorById(authorsById, post.getAuthor());
-            if (post.isRepost() && post.getRepostOf() != null) {
-                addAuthorById(authorsById, post.getRepostOf().getAuthor());
-            }
-        }
-        return List.copyOf(authorsById.values());
-    }
-
-    private void addAuthorById(Map<Long, UserEntity> authorsById, UserEntity author) {
-        if (author == null || author.getId() == null) {
-            return;
-        }
-        authorsById.putIfAbsent(author.getId(), author);
-    }
-
-    private Map<Long, String> resolveFeedProfileImageUrls(List<UserEntity> authors) {
-        if (authors == null || authors.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        Map<Long, String> urlsByAuthorId = new java.util.HashMap<>();
-        Throwable firstFailure = null;
-        for (UserEntity author : authors) {
-            if (author == null || author.getId() == null) {
-                continue;
-            }
-            try {
-                urlsByAuthorId.put(author.getId(), resolveAuthorProfileImageUrlOrThrow(author));
-            } catch (Exception exception) {
-                log.warn(
-                        "Cheer feed profile image URL 정규화 실패: userId={}, error={}",
-                        author.getId(),
-                        exception.getMessage());
-                urlsByAuthorId.put(author.getId(), rawProfileImageFallback(author.getProfileImageUrl()));
-                if (firstFailure == null) {
-                    firstFailure = exception;
-                }
-            }
-        }
-        if (firstFailure != null) {
-            throw new FeedEnrichmentDegradedException(urlsByAuthorId, firstFailure);
-        }
-        return urlsByAuthorId;
-    }
-
-    private String resolveAuthorHandle(com.example.auth.entity.UserEntity author) {
-        if (author == null) {
-            return null;
-        }
-        String handle = author.getHandle();
-        return handle == null || handle.isBlank() ? null : handle;
-    }
-
-    private String resolveAuthorTeamId(com.example.auth.entity.UserEntity author) {
-        if (author == null) {
-            return null;
-        }
-        return author.getFavoriteTeamId();
-    }
-
-    private String resolvePostTypeName(CheerPost post) {
-        if (post == null || post.getPostType() == null) {
-            return PostType.NORMAL.name();
-        }
-        return post.getPostType().name();
     }
 
     private List<Long> repostOriginalIds(List<CheerPost> posts) {
